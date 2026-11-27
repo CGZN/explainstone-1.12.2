@@ -1,0 +1,218 @@
+package com.ginka.explainstone.client;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.media.CatalogAssembler;
+import com.ginka.explainstone.media.TrackEntry;
+import com.ginka.explainstone.media.TrackId;
+import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.net.PacketCatalogDigest;
+import com.ginka.explainstone.net.PacketCatalogRequest;
+
+import net.minecraft.client.Minecraft;
+
+/**
+ * 客户端保存的**服务端音频文件列表**（R4a）。
+ *
+ * <p>它回答一个问题：**服务端现在有什么歌可以给我**。之前的答案是"我本地目录里有什么"，
+ * 于是在多人下"别人能点的歌我这里根本没有"，管理员补歌要等玩家重进世界。
+ *
+ * <p><b>它不取代 `TrackLibrary`</b>：{@code TrackLibrary} 仍然只负责"本地磁盘上有什么"
+ * （能不能播、文件在不在、下到哪了），这份列表负责"能点什么"（`/es list`、`/es add`、`/es all`
+ * 的数据源）。两者混在一起，就会再次出现"列表里有、点下去没文件"和它的反面。
+ *
+ * <p><b>什么时候要</b>：进服后没人主动推全量——服务端只在目录变化时广播一个版本号，
+ * 落后的客户端自己带着 {@code knownVersion} 去问（`PacketCatalogRequest`）。
+ * 所以这里有一个 40 tick 的重试：老服务端不回包、或登录瞬间的包丢了，都不会永久卡在"未知"。
+ *
+ * <p>线程：全部在客户端主线程（包的 Handler 会切回来）。
+ */
+public final class ClientCatalog {
+
+    /** 未知版本：还没收到过任何一份列表。 */
+    public static final int UNKNOWN = -1;
+    /** 没收到答案时重问的间隔（tick）。 */
+    private static final int RETRY_TICKS = 40;
+
+    private static int version = UNKNOWN;
+    private static List<TrackEntry> entries = Collections.emptyList();
+    /**
+     * 名字 → 条目。为什么要一张表：{@code TrackLibrary.fileOf} 每个方块每 tick 都会问一次名字对应的 id，
+     * 线性扫 73 条再乘上方块数就是 O(n²)。列表本身很小，但这条路径在 tick 里。
+     */
+    private static Map<String, TrackEntry> byName = Collections.emptyMap();
+
+    /** 正在拼的这一份（分批到达）；拼装规则本身在 {@link CatalogAssembler}，那边有单测。 */
+    private static final CatalogAssembler ASSEMBLER = new CatalogAssembler();
+
+    private static boolean wantRefresh;
+    private static long lastRequestTick = Long.MIN_VALUE;
+    /**
+     * 收到过几次"答复"（{@code UNCHANGED} 或整份列表都算一次）。
+     *
+     * <p>为什么要一个计数器而不是看 {@link #version()}：服务端回"你手上就是最新的"时版本不变，
+     * 「应用更改」若只盯着版本号就会一直等下去，直到超时。计数一变就说明"问过、答了"。
+     */
+    private static long answers;
+    private ClientCatalog() {
+    }
+
+    /** 当前版本；{@link #UNKNOWN} 表示还没收到过。 */
+    public static int version() {
+        return version;
+    }
+
+    public static boolean isKnown() {
+        return version != UNKNOWN;
+    }
+
+    /** 收到的答复次数（见字段注释）。界面用它判断"我刚要的那份回来了没有"。 */
+    public static long answers() {
+        return answers;
+    }
+
+    /** 可点的曲目名（按服务端给的顺序）。不知道列表时返回空。 */
+    public static List<String> names() {
+        List<String> names = new ArrayList<String>(entries.size());
+        for (TrackEntry entry : entries) {
+            names.add(entry.name());
+        }
+        return Collections.unmodifiableList(names);
+    }
+
+    public static boolean contains(String name) {
+        return entry(name) != null;
+    }
+
+    /** 名字 → 条目（含 id）；列表里没有返回 null。 */
+    public static TrackEntry entry(String name) {
+        return name == null ? null : byName.get(name);
+    }
+
+    /**
+     * 名字 → id；列表里没有、或列表还没到，都返回 null。
+     *
+     * <p>这是**名字与身份之间唯一的桥**（决策 V：NBT 存名字，运行期解析成 id）。
+     * 调用方拿到 null 时的正确反应是"先别动，等下一轮"——而不是当成"服务端没有这首"
+     * （列表没到的那一瞬间两者长得一样，但含义完全不同）。
+     */
+    public static TrackId idOf(String name) {
+        TrackEntry entry = entry(name);
+        return entry == null ? null : entry.id();
+    }
+
+    /** 收一份列表/通告（客户端线程）。 */
+    public static void accept(PacketCatalogDigest message) {
+        if (message.total() == PacketCatalogDigest.UNCHANGED) {
+            // 服务端说"你手上的就是最新的"：什么都不用做，但要停止重试
+            wantRefresh = false;
+            answers++;
+            return;
+        }
+        if (message.total() == PacketCatalogDigest.ANNOUNCE) {
+            // 服务端有新版本：版本不同才去要，避免"它一变，所有客户端立刻排队问"
+            if (message.version() != version) {
+                wantRefresh = true;
+                requestNow(nowTick(Minecraft.getMinecraft()), false);
+            }
+            return;
+        }
+        if (message.total() >= 0) {
+            // 拼装前先判断"要不要从头来"：换了版本、或中间丢了一批。
+            // 真正拼的状态机在 CatalogAssembler（纯逻辑，单测覆盖丢批/换版本/空列表）。
+            boolean restart = message.version() != ASSEMBLER.version()
+                || message.offset() != ASSEMBLER.received();
+            List<TrackEntry> complete = ASSEMBLER.accept(message.version(),
+                message.total(), message.offset(), message.entries());
+            if (complete != null) {
+                apply(message.version(), complete);
+            } else if (restart && message.offset() != 0) {
+                // 中间丢了一批：从 0 重新要（节流，避免畸形包把这里变成请求风暴）
+                requestNow(nowTick(Minecraft.getMinecraft()), false);
+            }
+        }
+    }
+
+    private static void apply(int newVersion, List<TrackEntry> received) {
+        answers++;
+        // 同一版重复到达（进服时"登录补推"与"我自己去要"会各回一份）：
+        // 内容一样就只更新指针，不重复打日志、不重复触发引擎重扫
+        boolean unchanged = newVersion == version && received.size() == entries.size();
+        version = newVersion;
+        entries = Collections.unmodifiableList(new ArrayList<TrackEntry>(received));
+        Map<String, TrackEntry> index = new LinkedHashMap<String, TrackEntry>();
+        for (TrackEntry entry : entries) {
+            // 同名重复：后来者覆盖（服务端不会发这种列表，客户端也不该因此崩掉）
+            index.put(entry.name(), entry);
+        }
+        byName = index;
+        wantRefresh = false;
+        if (unchanged) {
+            return;
+        }
+        // 字段名用 ASCII：latest.log 是平台默认编码（中文 Windows = GBK），中文 grep 不到（见附录 C）
+        System.err.println("[Explainstone] catalog version=" + version + " tracks=" + entries.size()
+            + " (client)");
+        // 列表变了可能带来新的可播文件，也可能让某些名字消失：让引擎立刻重扫一次
+        PlaybackEngine.requestScan();
+    }
+
+    /**
+     * 引擎每 tick 调一次。
+     *
+     * <p>换世界/断线时整份作废：不同服务端的两份列表混在一起，比"没有列表"更糟。
+     */
+    public static void tick(Minecraft minecraft) {
+        if (minecraft == null || minecraft.world == null) {
+            reset();
+            return;
+        }
+        if (!wantRefresh && version != UNKNOWN) {
+            return;
+        }
+        requestNow(nowTick(minecraft), false);
+    }
+
+    /** `/es reload` 用：**绕过节流**强制重问一次。 */
+    public static void requestRefresh() {
+        wantRefresh = true;
+        requestNow(nowTick(Minecraft.getMinecraft()), true);
+    }
+
+    private static long nowTick(Minecraft minecraft) {
+        return minecraft == null || minecraft.world == null
+            ? Long.MIN_VALUE : minecraft.world.getTotalWorldTime();
+    }
+
+    /**
+     * 发一次请求。
+     *
+     * <p>`force=false` 时按 {@link #RETRY_TICKS} 节流。<b>节流对"通告"也生效</b>——
+     * 否则进服那一刻"我主动要"和"服务端登录补推"会各触发一次，服务端回两份整列表
+     * （0.9.0 实测：客户端日志里同一条 `catalog version=1` 出现两次）。
+     */
+    private static void requestNow(long nowTick, boolean force) {
+        if (!force && lastRequestTick != Long.MIN_VALUE && nowTick != Long.MIN_VALUE
+            && nowTick >= lastRequestTick && nowTick - lastRequestTick < RETRY_TICKS) {
+            return;
+        }
+        lastRequestTick = nowTick;
+        // 未知时发哨兵值而不是 -1：服务端的版本从 1 开始，但哨兵能让"未知"这件事在协议里显式化
+        ModNetwork.sendToServer(new PacketCatalogRequest(
+            version == UNKNOWN ? PacketCatalogRequest.UNKNOWN : version));
+    }
+
+    private static void reset() {
+        version = UNKNOWN;
+        entries = Collections.emptyList();
+        byName = Collections.emptyMap();
+        ASSEMBLER.reset();
+        wantRefresh = false;
+        lastRequestTick = Long.MIN_VALUE;
+    }
+}

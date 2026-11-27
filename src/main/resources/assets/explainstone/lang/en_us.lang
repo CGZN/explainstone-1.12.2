@@ -1,0 +1,154 @@
+itemGroup.explainstone=Explainstone and Songmelyn
+tile.explainstone.speaker_block.name=Explainstone
+tile.explainstone.songmelyn_block.name=Songmelyn
+
+# ---- GUI (the R5 screen reads these; there is no screen yet, keys are kept) ----
+gui.explainstone.title=Explainstone
+gui.explainstone.status.playing=Playing
+gui.explainstone.status.paused=Paused
+gui.explainstone.status.stopped=Stopped
+gui.explainstone.play=Play
+gui.explainstone.pause=Pause
+gui.explainstone.stop=Stop
+gui.explainstone.mode=Mode: %1$s
+gui.explainstone.mode.sequence=Sequence (stop at end)
+gui.explainstone.mode.repeat_one=Repeat one
+gui.explainstone.mode.shuffle=Shuffle
+gui.explainstone.mode.short.sequence=Sequence
+gui.explainstone.mode.short.repeat_one=Repeat one
+gui.explainstone.volume=Volume
+gui.explainstone.range=Range
+gui.explainstone.block_missing=Block entity is gone
+gui.explainstone.send=Send
+gui.explainstone.send.nochange=Nothing to send: the draft already matches this block's playlist
+gui.explainstone.status.cached=cached
+gui.explainstone.status.pending=not downloaded
+gui.explainstone.waiting_catalog=Waiting for the server's audio file list...
+
+# ---- Chat and hints (/es, block right-click, server replies; rendered by each client) ----
+msg.explainstone.target.not_speaker=That is not an Explainstone: %1$s
+msg.explainstone.target.set=Target = %1$s
+msg.explainstone.target.need_three_ints=Coordinates must be three integers
+msg.explainstone.target.none_near=No Explainstone within 8 blocks: step closer, or use /es target x y z
+msg.explainstone.target.missing=Pick a target first: stand next to an Explainstone, or use /es target
+msg.explainstone.target.gone=The target block is gone; run /es target again
+msg.explainstone.target.gone_at=The target block is gone: %1$s
+
+msg.explainstone.list.empty=The audio file list is empty: %1$s
+msg.explainstone.list.header=Audio file list %1$s/%2$s (%3$s tracks):
+msg.explainstone.list.header_server=Audio file list %1$s/%2$s (%3$s tracks · version %4$s):
+msg.explainstone.list.empty_server=The audio file list is empty (no .ogg in the server's config/explainstone/music/)
+
+msg.explainstone.edit.usage_add=Usage: /es add <index|file name> ...
+msg.explainstone.edit.usage_del=Usage: /es del <index|file name> ...
+msg.explainstone.edit.not_found=Track not found: %1$s (run /es list for indexes)
+msg.explainstone.edit.unchanged=The list did not change
+msg.explainstone.edit.now=The list now has %1$s tracks
+
+msg.explainstone.select.all=Selected all %1$s tracks
+msg.explainstone.select.cleared=The list is now empty
+
+msg.explainstone.number.usage_volume=Usage: /es vol <0-100>
+msg.explainstone.number.usage_range=Usage: /es range <8-48>
+msg.explainstone.number.not_int=An integer is required
+msg.explainstone.mode.usage=Usage: /es mode <seq|repeat|shuffle>
+
+msg.explainstone.show.empty=The list is empty. Add tracks with /es add <index>, or select all with /es all
+msg.explainstone.show.header=%1$s tracks in the list (current = "%2$s"):
+
+msg.explainstone.status.line=%1$s state=%2$s block=%3$s list=%4$s track="%5$s" position=%6$s/%7$s volume=%8$s range=%9$s mode=%10$s distance=%11$s
+msg.explainstone.status.device=This device: %1$s (%2$s active sources)
+msg.explainstone.status.device_position=This device: %1$s, source position %2$s (%3$s active sources)
+msg.explainstone.status.snapshot_pending=§7[Snapshot] Not received yet; asked the server once. Run /es status again
+msg.explainstone.status.list_empty=§eThe list is empty: add tracks with /es add <index> or /es all first
+msg.explainstone.status.too_far=§eDistance over %1$s blocks; the server will reject actions. Step closer
+msg.explainstone.status.duration_measured=§7Duration measured: %1$s — full status below
+
+msg.explainstone.near.none=No Explainstones nearby
+msg.explainstone.near.header=%1$s Explainstones nearby:
+msg.explainstone.near.line=%1$s %2$s "%3$s" volume %4$s this device: %5$s
+
+
+msg.explainstone.send.sent=Sent %1$s; check back with /es status in two seconds
+msg.explainstone.query.sent=Asked the server about %1$s; the reply appears in chat
+msg.explainstone.reload.done=Rescanned the audio file folder (%1$s tracks); missing audio files will be requested again
+
+msg.explainstone.audible.audible=Audible
+msg.explainstone.audible.file_missing=The current audio file is not on this device
+msg.explainstone.audible.file_missing_downloading=The current audio file is not on this device (downloading %1$s%%)
+msg.explainstone.audible.file_missing_absent=The current audio file is not on this device (not on the server either)
+msg.explainstone.audible.volume_zero=Volume is 0
+msg.explainstone.audible.out_of_range=Out of audible range
+msg.explainstone.audible.finished=This file has finished playing (waiting for the server)
+msg.explainstone.audible.suspended=Suspended by Esc (the server keeps playing)
+msg.explainstone.audible.block_missing=Block is gone
+msg.explainstone.audible.starting=Starting
+
+msg.explainstone.download.done=Downloaded track from the server: %1$s
+msg.explainstone.download.absent=The server does not have this track either: %1$s (put it into the server's config/explainstone/music/)
+msg.explainstone.download.timeout=Download failed, the server stopped responding: %1$s (/es reload to retry)
+
+# ---- Upload (b3; /es upload) ----
+msg.explainstone.usage=/explainstone <target|list|add|del|all|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload> (alias /es)
+msg.explainstone.upload.usage=Usage: /es upload <file> (sends a file from this device's config/explainstone/music/ to the server)
+msg.explainstone.upload.busy=Another upload is already running: %1$s (wait for it to finish)
+msg.explainstone.upload.not_found=This device does not have that audio file: %1$s
+msg.explainstone.upload.bad_name=Unusable file name: %1$s (single file name, .ogg extension, at most 128 characters)
+msg.explainstone.upload.empty=That is an empty file, the server will not take it: %1$s
+msg.explainstone.upload.too_large=File too large: %1$s, limit %2$s MiB
+msg.explainstone.upload.started=Upload started: %1$s
+msg.explainstone.upload.progress=Uploading %1$s…
+msg.explainstone.upload.done=Upload finished: %1$s
+msg.explainstone.upload.read_failed=Cannot read that file: %1$s
+msg.explainstone.upload.timeout=Upload timed out: the server did not answer (see the server log [Explainstone])
+msg.explainstone.upload.duplicate=The server already has this content: %1$s (no need to upload it again)
+msg.explainstone.upload.duplicate_other=The server already has this content as "%1$s"; it is not renamed automatically (others may still reference that name)
+msg.explainstone.upload.name_taken=That name belongs to another content (id %1$s); rename the file and upload again
+msg.explainstone.upload.quota_bytes=Not enough upload quota: this would make %1$s MiB, limit %2$s MiB
+msg.explainstone.upload.quota_tracks=Track quota reached: %1$s uploaded, limit %2$s
+msg.explainstone.upload.hash_mismatch=The server's recomputed content id does not match: was the file changed during the upload? Try again
+msg.explainstone.upload.short=The server only received %1$s of %2$s bytes (a chunk was lost); upload again
+msg.explainstone.upload.no_session=The server has no record of this upload (timed out or replaced); run /es upload again
+msg.explainstone.upload.io_error=The server failed to write the file (see the server log [Explainstone])
+msg.explainstone.upload.aborted=The server aborted the upload: %1$s
+msg.explainstone.upload.not_ogg=That is not a valid ogg audio file: %1$s (right extension, wrong content; the server checks the first 4 bytes)
+msg.explainstone.upload.not_ogg_hint=That does not look like a real ogg audio file: %1$s (right extension, wrong content). It will still be uploaded, but the server will most likely reject it
+
+msg.explainstone.too_far=§c[Explainstone] Too far: %1$s blocks away, limit is %2$s; step closer and try again
+msg.explainstone.server_status=§7[Explainstone·server] %1$s state=%2$s playing=%3$s list=%4$s track=%5$s position=%6$s/%7$s anchor=%8$s
+
+# ---- 0.12.0 简单界面 / 上传界面 ----
+gui.explainstone.ui.upload=Upload...
+gui.explainstone.ui.close=Close
+gui.explainstone.ui.back=Back
+gui.explainstone.ui.rescan=Rescan local
+gui.explainstone.simple.committed=Sent: the block now has %1$s tracks
+gui.explainstone.simple.submitting=Sending, waiting for the server...
+gui.explainstone.simple.submit_timeout=No reply from the server; the send may not have applied. Try again.
+gui.explainstone.simple.empty=The server has no tracks yet (drop .ogg files on it, or press Upload...)
+gui.explainstone.simple.no_snapshot=No state from the block yet
+gui.explainstone.simple.line=Playing: %1$s  |  ticked %2$s
+gui.explainstone.upload.title=Local tracks (upload)
+gui.explainstone.upload.hint=Click a "ready" row to upload (rows that are already uploaded are not sent again). States: uploaded / uploading / retrying / blocked / ready
+gui.explainstone.upload.state.uploaded=uploaded
+gui.explainstone.upload.state.uploading=uploading
+gui.explainstone.upload.state.retrying=retrying
+gui.explainstone.upload.state.blocked=blocked
+gui.explainstone.upload.state.ready=ready
+gui.explainstone.upload.blocked.bad_name=bad file name: %1$s
+gui.explainstone.upload.blocked.not_ogg=not .ogg: %1$s
+gui.explainstone.upload.blocked.empty=empty file: %1$s
+gui.explainstone.upload.blocked.too_large=over 32 MiB: %1$s
+gui.explainstone.upload.already=already uploaded, it will not be sent again: %1$s
+gui.explainstone.upload.catalog_pending=The server's file list has not arrived yet; wait for it (rows get their state then)
+gui.explainstone.upload.in_progress=uploading this one: %1$s
+gui.explainstone.upload.progress=uploading: %1$s (%2$s%%)
+gui.explainstone.upload.progress_unknown=uploading: %1$s
+gui.explainstone.upload.queued_line=queued: %1$s
+gui.explainstone.upload.idle=Click a ready row to upload
+gui.explainstone.upload.empty=No .ogg files in local music/
+gui.explainstone.upload.rescanned=Rescan done: %1$s files
+msg.explainstone.upload.queued=Queued: %1$s (after the current one)
+gui.explainstone.cache_all.not_ready=The server's track list has not arrived yet
+gui.explainstone.cache_all.started=Caching: %1$s to download, %2$s to verify
+gui.explainstone.cache_all.done=Done: %1$s downloaded, %2$s verified, %3$s failed

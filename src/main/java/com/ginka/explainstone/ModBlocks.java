@@ -1,0 +1,81 @@
+package com.ginka.explainstone;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import com.ginka.explainstone.block.SongmelynBlock;
+import com.ginka.explainstone.block.SpeakerBlock;
+import com.ginka.explainstone.tile.SpeakerTileEntity;
+
+import net.minecraft.block.Block;
+import net.minecraft.init.Blocks;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemBlock;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.event.RegistryEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+import net.minecraftforge.fml.common.registry.GameRegistry;
+
+/**
+ * 方块注册。1.12.2 的流程是：先在 preInit 构造实例，再由
+ * {@link RegistryEvent.Register} 统一塞进注册表——没有 1.13+ 的 DeferredRegister。
+ */
+@Mod.EventBusSubscriber(modid = Explainstone.MODID)
+public final class ModBlocks {
+
+    private static final List<Block> BLOCKS = new ArrayList<>();
+
+    public static Block songmelynBlock;
+    /** P3 阶段启用广播发信器时在这里补一个字段。 */
+    public static Block broadcastTransmitterBlock;
+
+    private ModBlocks() {
+    }
+
+    public static void register() {
+        if (!BLOCKS.isEmpty()) {
+            return;
+        }
+        for (SpeakerVariant variant : SpeakerVariant.ACTIVE) {
+            Block block = new SpeakerBlock();
+            block.setRegistryName(Explainstone.MODID, variant.registryName);
+            block.setUnlocalizedName(Explainstone.MODID + "." + variant.registryName);
+            block.setCreativeTab(ExplainstoneTab.INSTANCE);
+            BLOCKS.add(block);
+        }
+
+        songmelynBlock = new SongmelynBlock();
+        songmelynBlock.setRegistryName(Explainstone.MODID, "songmelyn_block");
+        songmelynBlock.setUnlocalizedName(Explainstone.MODID + ".songmelyn_block");
+        songmelynBlock.setCreativeTab(ExplainstoneTab.INSTANCE);
+        BLOCKS.add(songmelynBlock);
+    }
+
+    public static List<Block> allBlocks() {
+        return Collections.unmodifiableList(BLOCKS);
+    }
+
+    /** 创造模式标签页图标用第一个启用的讲解石。 */
+    public static Block iconBlock() {
+        return BLOCKS.isEmpty() ? Blocks.STONE : BLOCKS.get(0);
+    }
+
+    @SubscribeEvent
+    public static void onRegisterBlocks(RegistryEvent.Register<Block> event) {
+        for (Block block : BLOCKS) {
+            event.getRegistry().register(block);
+        }
+        GameRegistry.registerTileEntity(SpeakerTileEntity.class,
+            new ResourceLocation(Explainstone.MODID, "speaker"));
+    }
+
+    @SubscribeEvent
+    public static void onRegisterItems(RegistryEvent.Register<Item> event) {
+        for (Block block : BLOCKS) {
+            event.getRegistry().register(
+                new ItemBlock(block).setRegistryName(block.getRegistryName()));
+        }
+    }
+}

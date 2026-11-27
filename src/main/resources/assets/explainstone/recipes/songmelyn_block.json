@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["SSS", "SRS"],
+  "key": {
+    "S": { "item": "minecraft:stone", "data": 0 },
+    "R": { "item": "minecraft:redstone", "data": 0 }
+  },
+  "result": { "item": "explainstone:songmelyn_block", "data": 0, "count": 1 }
+}

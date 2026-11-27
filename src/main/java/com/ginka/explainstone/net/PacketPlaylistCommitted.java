@@ -1,0 +1,88 @@
+package com.ginka.explainstone.net;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import com.ginka.explainstone.client.gui.SpeakerScreen;
+
+import io.netty.buffer.ByteBuf;
+import net.minecraft.client.Minecraft;
+import net.minecraft.util.math.BlockPos;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
+import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
+
+/**
+ * 服务端 → 客户端：**你提交的列表已经落盘**（R5 的 `Send` 回执）。
+ *
+ * <p>为什么需要它（PLAN 4.7）：客户端**不做乐观更新**——点了 `Send` 只把按钮变灰、
+ * 状态行写"等待服务器确认"，收到这条回执才把草稿转正。没有回执，就可能出现
+ * "我这儿显示已生效、服务端其实没收到"；回执比"下一次状态快照"更明确，因为它只回应
+ * **这一次**提交，不会与别人的改动混淆。
+ *
+ * <p>带整份列表回来（而不是只带回执）：服务端已经按自己的规则清洗过（去重、限长、只认列表里
+ * 有的名字），客户端直接采信这份结果即可，不必自己再算一遍"哪些被拒了"。
+ */
+public class PacketPlaylistCommitted implements IMessage {
+
+    private long pos;
+    private List<String> tracks = Collections.emptyList();
+
+    public PacketPlaylistCommitted() {
+    }
+
+    public PacketPlaylistCommitted(BlockPos pos, List<String> tracks) {
+        this.pos = pos.toLong();
+        this.tracks = tracks == null ? Collections.<String>emptyList() : new ArrayList<String>(tracks);
+    }
+
+    public BlockPos getPos() {
+        return BlockPos.fromLong(pos);
+    }
+
+    public List<String> tracks() {
+        return tracks;
+    }
+
+    @Override
+    public void fromBytes(ByteBuf buffer) {
+        pos = buffer.readLong();
+        int count = Math.max(0, Math.min(buffer.readInt(), 512));
+        List<String> names = new ArrayList<String>(count);
+        for (int i = 0; i < count; i++) {
+            int length = Math.max(0, Math.min(buffer.readInt(), 64 * 1024));
+            byte[] bytes = new byte[length];
+            buffer.readBytes(bytes);
+            names.add(new String(bytes, StandardCharsets.UTF_8));
+        }
+        tracks = names;
+    }
+
+    @Override
+    public void toBytes(ByteBuf buffer) {
+        buffer.writeLong(pos);
+        buffer.writeInt(tracks.size());
+        for (String name : tracks) {
+            byte[] bytes = name.getBytes(StandardCharsets.UTF_8);
+            buffer.writeInt(bytes.length);
+            buffer.writeBytes(bytes);
+        }
+    }
+
+    public static class Handler implements IMessageHandler<PacketPlaylistCommitted, IMessage> {
+
+        @Override
+        public IMessage onMessage(final PacketPlaylistCommitted message, MessageContext context) {
+            // 换掉勾选要碰界面状态，回主线程
+            Minecraft.getMinecraft().addScheduledTask(new Runnable() {
+                @Override
+                public void run() {
+                    SpeakerScreen.onCommitted(message.getPos(), message.tracks());
+                }
+            });
+            return null;
+        }
+    }
+}

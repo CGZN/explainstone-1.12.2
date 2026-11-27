@@ -1,0 +1,135 @@
+package com.ginka.explainstone.net;
+
+import java.util.ArrayList;
+
+import com.ginka.explainstone.Explainstone;
+
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+import net.minecraftforge.fml.common.network.NetworkRegistry;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
+import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;
+import net.minecraftforge.fml.relauncher.Side;
+
+/**
+ * 本模组唯一的网络通道。
+ *
+ * <p>1.12.2 用 {@link SimpleNetworkWrapper}，没有 1.13+ 的 {@code CustomPacketPayload}。
+ * 通道在 preInit 建一次（两个端都要建，具体消息各自带 {@link Side}），之后各处只调
+ * 这里的方法，不直接碰 wrapper。
+ *
+ * <p><b>可扩展约定</b>：新增消息只需两件事——这里 {@code registerMessage} 加一个不重复
+ * 的 id，再写一个实现 {@code IMessage} 的类。id 一旦发布就不要改（老客户端按 id 反序列化）。
+ */
+public final class ModNetwork {
+
+    private static final String CHANNEL_NAME = Explainstone.MODID;
+    /** 客户端 → 服务端：界面上的所有操作。 */
+    private static final int ID_SPEAKER_ACTION = 0;
+    /** 服务端 → 客户端的状态快照（0.8.8）。id 1 退役不复用，新通道从 2 开始。 */
+    private static final int ID_SPEAKER_STATE = 2;
+    /**
+     * 客户端 → 服务端：要**按 id** 的文件的一片（b2）。id 7 是旧的"按名字要"，**已退役、不复用**。
+     */
+    private static final int ID_FILE_REQUEST = 12;
+    /** 服务端 → 客户端：按 id 的文件的一片（b2）。id 8 同上，已退役。 */
+    private static final int ID_FILE_CHUNK = 13;
+    /**
+     * 9/10/11：上传三步（b3）。id 从 0.9.8 起占用，**不要再拿去干别的**。
+     * 语义分别是"收不收"、第 N 片、收尾；方向全是 C→S，回话另用 14。
+     */
+    private static final int ID_UPLOAD_QUERY = 9;
+    private static final int ID_UPLOAD_CHUNK = 10;
+    private static final int ID_UPLOAD_DONE = 11;
+    /**
+     * 14：服务端对上传的唯一回话（S→C）。**不复用 1/7/8**（都已退役）；也不占用 12/13
+     * ——那两个已经是按 id 的文件收发（b2）。
+     */
+    private static final int ID_UPLOAD_REPLY = 14;
+    /** 服务端 → 客户端：音频文件列表（整份或分批，或只有版本号）。R4a。 */
+    private static final int ID_CATALOG_DIGEST = 5;
+    /** 客户端 → 服务端：我手上是第几版音频文件列表。R4a。 */
+    private static final int ID_CATALOG_REQUEST = 6;
+    /** 服务端 → 客户端：请你打开这个方块的界面（R5）。 */
+    private static final int ID_OPEN_SPEAKER = 15;
+    /** 服务端 → 客户端：你提交的列表已落盘（R5 的 Send 回执）。 */
+    private static final int ID_PLAYLIST_COMMITTED = 16;
+    /** 服务端 → 客户端：请打开讲解石界面。 */
+    /**
+     * id 1 曾是 {@code PacketOpenSpeaker}（旧界面）。**已退役，不要复用**——
+     * 复用会让"旧客户端 + 新服务端"的错配从崩溃变成灵异（0.8.7 删除旧界面时保留这条注释）。
+     */
+
+    private static SimpleNetworkWrapper channel;
+
+    private ModNetwork() {
+    }
+
+    public static void init() {
+        SimpleNetworkWrapper net = NetworkRegistry.INSTANCE.newSimpleChannel(CHANNEL_NAME);
+        net.registerMessage(PacketSpeakerAction.Handler.class, PacketSpeakerAction.class,
+            ID_SPEAKER_ACTION, Side.SERVER);
+        net.registerMessage(PacketSpeakerState.Handler.class, PacketSpeakerState.class,
+            ID_SPEAKER_STATE, Side.CLIENT);
+        net.registerMessage(PacketFileRequest.Handler.class, PacketFileRequest.class,
+            ID_FILE_REQUEST, Side.SERVER);
+        net.registerMessage(PacketFileChunk.Handler.class, PacketFileChunk.class,
+            ID_FILE_CHUNK, Side.CLIENT);
+        // R4a：音频文件列表的热更新。id 5/6 自 0.9.0 起占用，不要复用
+        net.registerMessage(PacketCatalogDigest.Handler.class, PacketCatalogDigest.class,
+            ID_CATALOG_DIGEST, Side.CLIENT);
+        net.registerMessage(PacketCatalogRequest.Handler.class, PacketCatalogRequest.class,
+            ID_CATALOG_REQUEST, Side.SERVER);
+        // R5：界面。15 = 服务端让客户端开界面（必须由服务端发起，距离校验在服务端），
+        // 16 = Send 的回执（客户端不做乐观更新，只认这条才把草稿转正）
+        net.registerMessage(PacketOpenSpeaker.Handler.class, PacketOpenSpeaker.class,
+            ID_OPEN_SPEAKER, Side.CLIENT);
+        net.registerMessage(PacketPlaylistCommitted.Handler.class, PacketPlaylistCommitted.class,
+            ID_PLAYLIST_COMMITTED, Side.CLIENT);
+        // b3：上传三步（C→S）+ 唯一一句回话（S→C）。9/10/11/14 自 0.9.8 起占用
+        net.registerMessage(PacketUploadQuery.Handler.class, PacketUploadQuery.class,
+            ID_UPLOAD_QUERY, Side.SERVER);
+        net.registerMessage(PacketUploadChunk.Handler.class, PacketUploadChunk.class,
+            ID_UPLOAD_CHUNK, Side.SERVER);
+        net.registerMessage(PacketUploadDone.Handler.class, PacketUploadDone.class,
+            ID_UPLOAD_DONE, Side.SERVER);
+        net.registerMessage(PacketUploadReply.Handler.class, PacketUploadReply.class,
+            ID_UPLOAD_REPLY, Side.CLIENT);
+        channel = net;
+    }
+
+    public static SimpleNetworkWrapper channel() {
+        if (channel == null) {
+            throw new IllegalStateException("ModNetwork 尚未初始化（应在 preInit 调 init）");
+        }
+        return channel;
+    }
+
+    public static void sendToServer(IMessage message) {
+        channel().sendToServer(message);
+    }
+
+    public static void sendTo(EntityPlayerMP player, IMessage message) {
+        channel().sendTo(message, player);
+    }
+
+    /** 把状态快照推给"能看到这个方块"的玩家（64 格内，够覆盖可听范围上限 48）。 */
+    public static void broadcastSpeakerState(World world, BlockPos pos,
+                                             IMessage message) {
+        if (world == null || world.isRemote) {
+            return;
+        }
+        double limitSq = 64.0D * 64.0D;
+        for (EntityPlayer raw : new ArrayList<EntityPlayer>(world.playerEntities)) {
+            if (!(raw instanceof EntityPlayerMP)) {
+                continue;
+            }
+            if (raw.getDistanceSq(pos) <= limitSq) {
+                sendTo((EntityPlayerMP) raw, message);
+            }
+        }
+    }
+
+}

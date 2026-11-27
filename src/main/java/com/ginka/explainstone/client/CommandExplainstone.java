@@ -1,0 +1,836 @@
+package com.ginka.explainstone.client;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+import com.ginka.explainstone.block.SpeakerBlock;
+import com.ginka.explainstone.client.audio.PcmCache;
+import com.ginka.explainstone.client.audio.PcmData;
+import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.logic.TrackNames;
+import com.ginka.explainstone.media.TrackId;
+import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.net.PacketSpeakerAction;
+import com.ginka.explainstone.playback.PlaybackState;
+import com.ginka.explainstone.speaker.PlayMode;
+import com.ginka.explainstone.tile.SpeakerTileEntity;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.command.CommandException;
+import net.minecraft.command.ICommand;
+import net.minecraft.command.ICommandSender;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.RayTraceResult;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraft.world.World;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
+
+/**
+ * 客户端控制台：**方块的全部操作都能用命令完成，完全不依赖界面**。
+ *
+ * <p>为什么要有它（2026-11-25）：旧界面（{@code GuiSpeaker}，950 行）烂到无法做验收——
+ * 玩家连"暂停再播放"都点不利索，X2/P1b/P2 测不了。与其继续修那个类，不如先把**能力**从界面里
+ * 剥出来：命令直接调 {@link PacketSpeakerAction}，与界面走**完全相同的服务端路径**。
+ * 于是"功能能不能用"与"界面好不好看"彻底解耦。
+ *
+ * <p>它也是 R5 新界面的地基：新 GUI 只允许做两件事——调同一组动作（发包）、读只读快照（显示）。
+ * 逻辑一行都不许写在界面里，这样**界面写废了，模组仍然完整可用**。
+ *
+ * <pre>
+ *   /es target            选中正对的讲解石（8 格内），或最近的
+ *   /es target x y z      直接指定坐标
+ *   /es list [页码]       音频文件列表（带编号）
+ *   /es add 1 3           把编号 1、3 加进目标方块
+ *   /es del 2             从列表里去掉编号 2
+ *   /es all | /es none    全选 / 清空
+ *   /es show              目标方块的列表（* = 当前）
+ *   /es play | pause | stop
+ *   /es vol 80 | range 32 | mode repeat
+ *   /es status            目标状态 + 本设备是否出声 + 本设备播到第几秒
+ *   /es query             让服务端把这块此刻的实况回到聊天栏（排障用）
+ *   /es near              附近所有讲解石一览
+ *   /es test C418.ogg     调试：本设备直放一个文件（不经过方块）
+ *   /es upload C418.ogg   把本设备 music/ 里的文件上传到服务端（b3）
+ *   /es reload            重扫音频文件目录
+ * </pre>
+ */
+public class CommandExplainstone implements ICommand {
+
+    private static final int LIST_PAGE_SIZE = 10;
+    private static final double TARGET_RANGE = 8.0D;
+
+    private final File musicDir;
+    /** 当前操作目标；null 表示还没选。跨命令保留，免得每次都要重选。 */
+    private static BlockPos target;
+
+    public CommandExplainstone(File musicDir) {
+        this.musicDir = musicDir;
+    }
+
+    @Override
+    public String getName() {
+        return "explainstone";
+    }
+
+    @Override
+    public String getUsage(ICommandSender sender) {
+        // 面向玩家的用法串走语言文件：命令名可以硬编码（它就是命令），后面的说明不写死在代码里
+        return I18n.format("msg.explainstone.usage");
+    }
+
+    @Override
+    public List<String> getAliases() {
+        return Collections.singletonList("es");
+    }
+
+    @Override
+    public void execute(MinecraftServer server, ICommandSender sender, String[] args) throws CommandException {
+        EntityPlayer player = Minecraft.getMinecraft().player;
+        if (player == null || player.world == null) {
+            return;
+        }
+        if (args.length == 0) {
+            replyRaw(player, getUsage(sender));
+            return;
+        }
+
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        switch (sub) {
+            case "target":
+                cmdTarget(player, args);
+                return;
+            case "list":
+                cmdList(player, args);
+                return;
+            case "add":
+                cmdEdit(player, args, true);
+                return;
+            case "del":
+            case "remove":
+                cmdEdit(player, args, false);
+                return;
+            case "all":
+                cmdSelectAll(player, true);
+                return;
+            case "none":
+            case "clear":
+                cmdSelectAll(player, false);
+                return;
+            case "show":
+                cmdShow(player);
+                return;
+            case "play": {
+                BlockPos pos = target(player);
+                if (pos != null) {
+                    resume(player, pos);
+                }
+                return;
+            }
+            case "pause": {
+                BlockPos pos = target(player);
+                if (pos != null) {
+                    pause(player, pos);
+                }
+                return;
+            }
+            case "stop": {
+                BlockPos pos = target(player);
+                if (pos != null) {
+                    send(player, "stop", PacketSpeakerAction.stop(pos));
+                }
+                return;
+            }
+            case "vol":
+                cmdNumber(player, args, true);
+                return;
+            case "range":
+                cmdNumber(player, args, false);
+                return;
+            case "mode":
+                cmdMode(player, args);
+                return;
+            case "status":
+                cmdStatus(player);
+                return;
+            case "query":
+                cmdQuery(player);
+                return;
+            case "near":
+                cmdNear(player);
+                return;
+            case "upload":
+                cmdUpload(player, args);
+                return;
+            case "reload":
+                PcmCache.clear();
+                // 也清掉"服务端没有 / 失败冷却"这类记忆：服务端补了歌之后要能立刻重试
+                FileFetcher.clearState();
+                // 玩家可能刚手工换过缓存里的文件，允许再校验一遍（决策 AQ）
+                CacheVerifier.reset();
+                TrackLibrary.rescan();
+                // 也重新问一次服务端列表：管理员刚补的歌要能立刻看见
+                ClientCatalog.requestRefresh();
+                PlaybackEngine.requestScan();
+                reply(player, "msg.explainstone.reload.done",
+                    String.valueOf(availableTracks().size()));
+                return;
+            default:
+                replyRaw(player, getUsage(sender));
+        }
+    }
+
+    // ------------------------------------------------------------------ 子命令
+
+    private void cmdTarget(EntityPlayer player, String[] args) {
+        if (args.length >= 4) {
+            try {
+                BlockPos pos = new BlockPos(Integer.parseInt(args[1]), Integer.parseInt(args[2]),
+                    Integer.parseInt(args[3]));
+                if (!(player.world.getBlockState(pos).getBlock() instanceof SpeakerBlock)) {
+                    reply(player, "msg.explainstone.target.not_speaker", fmt(pos));
+                    return;
+                }
+                target = pos;
+                reply(player, "msg.explainstone.target.set", fmt(pos));
+                printStatus(player);
+                return;
+            } catch (NumberFormatException e) {
+                reply(player, "msg.explainstone.target.need_three_ints");
+                return;
+            }
+        }
+        BlockPos found = resolveTarget(player);
+        if (found == null) {
+            reply(player, "msg.explainstone.target.none_near");
+            return;
+        }
+        target = found;
+        reply(player, "msg.explainstone.target.set", fmt(found));
+        printStatus(player);
+    }
+
+    private void cmdList(EntityPlayer player, String[] args) {
+        List<String> tracks = availableTracks();
+        if (tracks.isEmpty()) {
+            // 两种"空"要说清是哪一种：服务端列表空 -> 让管理员放歌；本地目录空 -> 那是回落模式
+            if (ClientCatalog.isKnown()) {
+                reply(player, "msg.explainstone.list.empty_server");
+            } else {
+                reply(player, "msg.explainstone.list.empty", musicDir.getAbsolutePath());
+            }
+            return;
+        }
+        int pages = (tracks.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE;
+        int page = 1;
+        if (args.length >= 2) {
+            try {
+                page = Math.max(1, Math.min(pages, Integer.parseInt(args[1])));
+            } catch (NumberFormatException ignored) {
+                page = 1;
+            }
+        }
+        StringBuilder builder = new StringBuilder(ClientCatalog.isKnown()
+            // 收到过服务端列表就把版本号亮出来：**这是判断"热重扫有没有生效"最快的一眼**
+            // （补歌后敲一次 /es list，版本没变就是服务端那边没扫到）
+            ? I18n.format("msg.explainstone.list.header_server", String.valueOf(page),
+                String.valueOf(pages), String.valueOf(tracks.size()),
+                String.valueOf(ClientCatalog.version()))
+            : I18n.format("msg.explainstone.list.header", String.valueOf(page), String.valueOf(pages),
+                String.valueOf(tracks.size())));
+        int from = (page - 1) * LIST_PAGE_SIZE;
+        for (int i = from; i < Math.min(tracks.size(), from + LIST_PAGE_SIZE); i++) {
+            String name = tracks.get(i);
+            builder.append('\n').append(i + 1).append(". ");
+            // 带上 id 前 8 位：怀疑"列表里的名字和实际播的不是同一份内容"时，这是唯一能对的锚
+            TrackId id = ClientCatalog.idOf(name);
+            if (id != null) {
+                builder.append(id.shortHex()).append("  ");
+            }
+            builder.append(name);
+        }
+        replyRaw(player, builder.toString());
+    }
+
+    private void cmdEdit(EntityPlayer player, String[] args, boolean add) {
+        BlockPos pos = target(player);
+        if (pos == null) {
+            return;
+        }
+        if (args.length < 2) {
+            reply(player, add ? "msg.explainstone.edit.usage_add" : "msg.explainstone.edit.usage_del");
+            return;
+        }
+        List<String> library = availableTracks();
+        List<String> current = new ArrayList<String>(tracksOf(player, pos));
+        boolean changed = false;
+        for (int i = 1; i < args.length; i++) {
+            String name = resolveName(library, args[i]);
+            if (name == null) {
+                reply(player, "msg.explainstone.edit.not_found", args[i]);
+                continue;
+            }
+            if (add) {
+                if (!current.contains(name)) {
+                    current.add(name);
+                    changed = true;
+                }
+            } else {
+                changed |= current.remove(name);
+            }
+        }
+        if (!changed) {
+            reply(player, "msg.explainstone.edit.unchanged");
+            return;
+        }
+        // 按音频文件列表顺序重排：列表顺序 = 播放顺序（与旧界面一致）
+        List<String> ordered = new ArrayList<String>();
+        for (String name : library) {
+            if (current.contains(name)) {
+                ordered.add(name);
+            }
+        }
+        // **列表外的名字要留着**（R4a）：服务端删掉一首歌之后，方块列表里引用它的条目
+        // 属于"缺失"（决策 V / D5 / AE），不能因为一次 `/es add` 就把它顺手删掉。
+        for (String name : current) {
+            if (!ordered.contains(name)) {
+                ordered.add(name);
+            }
+        }
+        send(player, "tracks", PacketSpeakerAction.tracks(pos, ordered));
+        reply(player, "msg.explainstone.edit.now", String.valueOf(ordered.size()));
+        printShow(player, pos);
+    }
+
+    private void cmdSelectAll(EntityPlayer player, boolean selectAll) {
+        BlockPos pos = target(player);
+        if (pos == null) {
+            return;
+        }
+        List<String> list = selectAll ? new ArrayList<String>(availableTracks())
+            : new ArrayList<String>();
+        send(player, "tracks", PacketSpeakerAction.tracks(pos, list));
+        if (selectAll) {
+            reply(player, "msg.explainstone.select.all", String.valueOf(list.size()));
+        } else {
+            reply(player, "msg.explainstone.select.cleared");
+        }
+    }
+
+    private void cmdShow(EntityPlayer player) {
+        BlockPos pos = target(player);
+        if (pos != null) {
+            printShow(player, pos);
+        }
+    }
+
+    private void cmdNumber(EntityPlayer player, String[] args, boolean volume) {
+        BlockPos pos = target(player);
+        if (pos == null) {
+            return;
+        }
+        if (args.length < 2) {
+            reply(player, volume ? "msg.explainstone.number.usage_volume"
+                : "msg.explainstone.number.usage_range");
+            return;
+        }
+        try {
+            int value = Integer.parseInt(args[1]);
+            if (volume) {
+                send(player, "vol", PacketSpeakerAction.volume(pos, value));
+            } else {
+                send(player, "range", PacketSpeakerAction.range(pos, value));
+            }
+        } catch (NumberFormatException e) {
+            reply(player, "msg.explainstone.number.not_int");
+        }
+    }
+
+    private void cmdMode(EntityPlayer player, String[] args) {
+        BlockPos pos = target(player);
+        if (pos == null) {
+            return;
+        }
+        if (args.length < 2) {
+            reply(player, "msg.explainstone.mode.usage");
+            return;
+        }
+        PlayMode mode;
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "repeat":
+            case "one":
+                mode = PlayMode.REPEAT_ONE;
+                break;
+            case "shuffle":
+            case "random":
+                mode = PlayMode.SHUFFLE;
+                break;
+            default:
+                mode = PlayMode.SEQUENCE;
+                break;
+        }
+        send(player, "mode", PacketSpeakerAction.mode(pos, mode));
+    }
+
+    private void cmdStatus(EntityPlayer player) {
+        if (target(player) != null) {
+            printStatus(player);
+        }
+    }
+
+    /**
+     * 让**服务端**把这块方块此刻的状态回到聊天栏（动作 9 的 `QUERY`）。
+     *
+     * <p>和 `/es status` 的区别：status 读的是本设备快照（可能落后几百毫秒），query 是服务端现场算的。
+     * 排查"快照说在播、实际没播"这类问题时，两条一起看就能定位是哪一段错了。
+     */
+    private void cmdQuery(EntityPlayer player) {
+        BlockPos pos = target(player);
+        if (pos == null) {
+            return;
+        }
+        ModNetwork.sendToServer(PacketSpeakerAction.query(pos));
+        reply(player, "msg.explainstone.query.sent", fmt(pos));
+    }
+
+    private void cmdNear(EntityPlayer player) {
+        List<TileEntity> list = loadedSpeakers(player.world);
+        if (list.isEmpty()) {
+            reply(player, "msg.explainstone.near.none");
+            return;
+        }
+        StringBuilder builder = new StringBuilder(
+            I18n.format("msg.explainstone.near.header", String.valueOf(list.size())));
+        for (TileEntity raw : list) {
+            SpeakerTileEntity tile = (SpeakerTileEntity) raw;
+            builder.append('\n').append(I18n.format("msg.explainstone.near.line", fmt(tile.getPos()),
+                tile.state(), tile.currentTrack() == null ? "-" : tile.currentTrack(),
+                String.valueOf(tile.getVolume()), audibleName(player, tile)));
+        }
+        replyRaw(player, builder.toString());
+    }
+
+    /**
+     * 上传本设备 `music/` 里的一个文件到服务端（b3）。
+     *
+     * <p>为什么入口是命令而不是"选方块"：上传与某一块方块无关——它改变的是**服务端音频文件列表**，
+     * 上传完谁都能点。传完由服务端涨版本、广播，其他客户端 2 秒内就能看见。
+     */
+    private void cmdUpload(EntityPlayer player, String[] args) {
+        if (args.length < 2) {
+            reply(player, "msg.explainstone.upload.usage");
+            return;
+        }
+        // 允许 `/es upload 歌名`（自动补 .ogg）与 `/es upload 歌名.ogg` 两种写法
+        String name = args[1].toLowerCase(Locale.ROOT).endsWith(".ogg") ? args[1] : args[1] + ".ogg";
+        // **先用同一套名字规则过一遍再拼路径**：`..` 与路径分隔符在这里就必须挡住，
+        // 否则 `new File(musicDir, "../x.ogg")` 会读到音频文件目录之外的东西。
+        String safe = TrackNames.sanitize(name);
+        if (safe == null || !safe.equals(name)) {
+            reply(player, "msg.explainstone.upload.bad_name", name);
+            return;
+        }
+        Uploader.start(new File(musicDir, name), name);
+    }
+
+    /**
+     * 暂停：发 `PAUSE` 给服务端，方块进入 `PAUSED`、进度冻结，**范围内所有人一起停**（决策 M）。
+     *
+     * <p>单人多人同一条路径（0.8.18）：0.8.12 曾把多人改成"只让本设备静音"，
+     * 用户 2026-11-26 改回服务端语义——暂停是玩法行为，谁都能用。
+     * 只想让自己安静就按 Esc（决策 AC，客户端挂起、不发包）。
+     */
+    private void pause(EntityPlayer player, BlockPos pos) {
+        send(player, "pause", PacketSpeakerAction.pause(pos));
+    }
+
+    /** 恢复：`PLAY` 自带列表，暂停态从暂停点续播、停止态从头（服务端裁决）。 */
+    private void resume(EntityPlayer player, BlockPos pos) {
+        send(player, "play", PacketSpeakerAction.play(pos, tracksOf(player, pos)));
+    }
+
+    // ------------------------------------------------------------------ 显示
+
+    private void printShow(EntityPlayer player, BlockPos pos) {
+        SpeakerTileEntity tile = tileAt(player.world, pos);
+        if (tile == null) {
+            reply(player, "msg.explainstone.target.gone");
+            return;
+        }
+        // 列表与当前曲目都以服务端快照为准（多人下 TE 副本可能滞后）
+        ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
+        List<String> tracks = snapshot != null && !snapshot.tracks.isEmpty()
+            ? snapshot.tracks : tile.tracks();
+        if (tracks.isEmpty()) {
+            reply(player, "msg.explainstone.show.empty");
+            return;
+        }
+        String current = snapshot != null && snapshot.currentTrack() != null
+            ? snapshot.currentTrack() : tile.currentTrack();
+        StringBuilder builder = new StringBuilder(I18n.format("msg.explainstone.show.header",
+            String.valueOf(tracks.size()), current == null ? "-" : current));
+        for (int i = 0; i < tracks.size(); i++) {
+            String name = tracks.get(i);
+            builder.append('\n').append(i + 1).append('.').append(name.equals(current) ? "*" : " ").append(name);
+        }
+        replyRaw(player, builder.toString());
+    }
+
+    private void printStatus(EntityPlayer player) {
+        BlockPos pos = target;
+        SpeakerTileEntity tile = tileAt(player.world, pos);
+        if (tile == null) {
+            reply(player, "msg.explainstone.target.gone_at", fmt(pos));
+            return;
+        }
+        long now = player.world.getTotalWorldTime();
+        ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
+        if (snapshot == null) {
+            // 没有快照就问一次，这一轮先按方块实体的配置打印
+            ModNetwork.sendToServer(PacketSpeakerAction.requestState(pos));
+        }
+
+        // 状态 / 进度 / 时长：**只认快照**（客户端不再自己算时钟，D.28）
+        PlaybackState state = snapshot != null ? snapshot.state : PlaybackState.STOPPED;
+        long elapsed = snapshot != null ? snapshot.elapsedMs(now) : 0L;
+        long duration = snapshot != null && snapshot.durationMs > 0L ? snapshot.durationMs : tile.durationMs();
+        int trackCount = snapshot != null ? snapshot.tracks.size() : tile.tracks().size();
+        int volume = snapshot != null ? snapshot.volume : tile.getVolume();
+        int range = snapshot != null ? snapshot.audibleRange : tile.getAudibleRange();
+        PlayMode mode = snapshot != null ? snapshot.mode : tile.getMode();
+        String currentTrack = snapshot != null && snapshot.currentTrack() != null
+            ? snapshot.currentTrack() : tile.currentTrack();
+
+        // 服务端还不知道时长时，先本设备补扫（扫到就直接补报，见 D.26/D.27）
+        if (duration <= 0L) {
+            long measured = measureNow(player, tile, pos);
+            if (measured > 0L) {
+                duration = measured;
+            } else {
+                scheduleDeferredDuration(player, pos, currentTrack);
+            }
+        }
+
+        boolean blockPlaying = player.world.getBlockState(pos)
+            .getValue(SpeakerBlock.PLAYING).booleanValue();
+        double distance = Math.sqrt(player.getDistanceSq(pos));
+        // 数字先落成字符串再交给 I18n：格式化交给 lang 的 %s，避免各 locale 的十进制符号差异
+        reply(player, "msg.explainstone.status.line",
+            fmt(pos),
+            state,
+            blockPlaying ? "playing" : "stopped",
+            String.valueOf(trackCount),
+            currentTrack == null ? "-" : currentTrack,
+            mmss(elapsed),
+            duration > 0 ? mmss(duration) : "?",
+            String.valueOf(volume),
+            String.valueOf(range),
+            mode,
+            String.format(Locale.ROOT, "%.1f", Double.valueOf(distance)));
+        long localMs = PlaybackEngine.positionMsOf(pos);
+        String active = String.valueOf(PlaybackEngine.activeCount());
+        if (localMs >= 0) {
+            reply(player, "msg.explainstone.status.device_position", audibleName(player, tile),
+                mmss(localMs), active);
+        } else {
+            reply(player, "msg.explainstone.status.device", audibleName(player, tile), active);
+        }
+
+        if (snapshot == null) {
+            reply(player, "msg.explainstone.status.snapshot_pending");
+        }
+        if (trackCount == 0) {
+            reply(player, "msg.explainstone.status.list_empty");
+        }
+        if (distance > TARGET_RANGE) {
+            reply(player, "msg.explainstone.status.too_far", String.valueOf((int) TARGET_RANGE));
+        }
+    }
+
+    /**
+     * 立刻拿一次时长：本设备缓存里有就**顺手补报**并返回；没有就发起扫描并返回 0。
+     *
+     * <p>时机很关键：必须在打印之前调用，否则玩家看到的就是 `0:00/?`，
+     * 得再查一次才变成 `0:00/1:49`（用户实测的两段式，见 D.27）。
+     */
+    private long measureNow(EntityPlayer player, SpeakerTileEntity tile, BlockPos pos) {
+        ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
+        String track = snapshot != null && snapshot.currentTrack() != null
+            ? snapshot.currentTrack() : tile.currentTrack();
+        if (track == null) {
+            return 0L;
+        }
+        PcmData pcm = PcmCache.get(track);
+        if (pcm == null) {
+            File file = TrackLibrary.fileOf(track);
+            if (file != null && file.isFile() && !PcmCache.hasFailed(track)) {
+                PcmCache.request(track, file);
+            }
+            return 0L;
+        }
+        return reportDuration(track, pcm, pos);
+    }
+
+    /** 把本设备测到的时长补报给服务端，返回毫秒。 */
+    private long reportDuration(String track, PcmData pcm, BlockPos pos) {
+        long ms = Math.round(pcm.seconds() * 1000f);
+        if (ms <= 0L) {
+            return 0L;
+        }
+        ModNetwork.sendToServer(PacketSpeakerAction.duration(pos, (int) Math.max(1L, ms / 50L)));
+        return ms;
+    }
+
+    /**
+     * 时长还没测出来时，后台等扫描完成再补报一次，让玩家**不用再查第二次**。
+     *
+     * <p>扫描本身必须留在后台（一首 4 分钟的歌约 0.5–0.8 秒，阻塞客户端会掉帧）；
+     * 这里只做"等结果 → 回主线程补报 + 打一行提示"。
+     */
+    private void scheduleDeferredDuration(final EntityPlayer player, final BlockPos pos,
+                                          final String track) {
+        if (track == null) {
+            return;
+        }
+        Thread waiter = new Thread(() -> {
+            for (int i = 0; i < 60; i++) {
+                try {
+                    Thread.sleep(100L);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                final PcmData pcm = PcmCache.get(track);
+                if (pcm == null) {
+                    continue;
+                }
+                Minecraft.getMinecraft().addScheduledTask(() -> {
+                    long ms = reportDuration(track, pcm, pos);
+                    EntityPlayer current = Minecraft.getMinecraft().player;
+                    if (current != null && ms > 0L && pos.equals(target)) {
+                        // 直接把完整状态再打一遍：玩家敲一次命令，等一秒就能看到总时长
+                        reply(current, "msg.explainstone.status.duration_measured", mmss(ms));
+                        printStatus(current);
+                    }
+                });
+                return;
+            }
+        }, "explainstone-duration");
+        waiter.setDaemon(true);
+        waiter.start();
+    }
+
+    private String audibleName(EntityPlayer player, SpeakerTileEntity tile) {
+        PlaybackEngine.Audible reason = PlaybackEngine.audibleReason(tile.getPos(), tile);
+        switch (reason) {
+            case AUDIBLE:
+                return I18n.format("msg.explainstone.audible.audible");
+            case FILE_MISSING: {
+                if (FileFetcher.isAbsent(tile.currentTrack())) {
+                    return I18n.format("msg.explainstone.audible.file_missing_absent");
+                }
+                int percent = FileFetcher.progressPercent(tile.currentTrack());
+                return percent >= 0
+                    ? I18n.format("msg.explainstone.audible.file_missing_downloading",
+                        String.valueOf(percent))
+                    : I18n.format("msg.explainstone.audible.file_missing");
+            }
+            case VOLUME_ZERO:
+                return I18n.format("msg.explainstone.audible.volume_zero");
+            case OUT_OF_RANGE:
+                return I18n.format("msg.explainstone.audible.out_of_range");
+            case FINISHED:
+                return I18n.format("msg.explainstone.audible.finished");
+            case SUSPENDED_ESC:
+                return I18n.format("msg.explainstone.audible.suspended");
+            case NOT_FOUND:
+                return I18n.format("msg.explainstone.audible.block_missing");
+            case STARTING:
+            default:
+                return I18n.format("msg.explainstone.audible.starting");
+        }
+    }
+
+    // ------------------------------------------------------------------ 工具
+
+    private void send(EntityPlayer player, String label, IMessage message) {
+        ModNetwork.sendToServer(message);
+        // 立刻重扫：命令点完播放，本设备应在下一 tick 建源，而不是等扫描周期
+        PlaybackEngine.requestScan();
+        reply(player, "msg.explainstone.send.sent", label);
+    }
+
+    private BlockPos target(EntityPlayer player) {
+        if (target == null) {
+            BlockPos found = resolveTarget(player);
+            if (found == null) {
+                reply(player, "msg.explainstone.target.missing");
+                return null;
+            }
+            target = found;
+        }
+        if (tileAt(player.world, target) == null) {
+            reply(player, "msg.explainstone.target.gone");
+            target = null;
+            return null;
+        }
+        return target;
+    }
+
+    private BlockPos resolveTarget(EntityPlayer player) {
+        RayTraceResult hit = player.rayTrace(TARGET_RANGE, 1.0F);
+        if (hit != null && hit.typeOfHit == RayTraceResult.Type.BLOCK
+            && player.world.getBlockState(hit.getBlockPos()).getBlock() instanceof SpeakerBlock) {
+            return hit.getBlockPos();
+        }
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (TileEntity raw : loadedSpeakers(player.world)) {
+            double dist = player.getDistanceSq(raw.getPos());
+            // 服务端的动作上限就是 8 格（MAX_DISTANCE_SQ），选更远的方块只会换来"发了没反应"
+            if (dist <= TARGET_RANGE * TARGET_RANGE && dist < bestDist) {
+                bestDist = dist;
+                best = raw.getPos();
+            }
+        }
+        return best;
+    }
+
+    private static List<TileEntity> loadedSpeakers(World world) {
+        List<TileEntity> result = new ArrayList<TileEntity>();
+        @SuppressWarnings("unchecked")
+        List<TileEntity> snapshot = new ArrayList<TileEntity>(world.loadedTileEntityList);
+        for (TileEntity raw : snapshot) {
+            if (raw instanceof SpeakerTileEntity && world.isBlockLoaded(raw.getPos())) {
+                result.add(raw);
+            }
+        }
+        return result;
+    }
+
+    private static SpeakerTileEntity tileAt(World world, BlockPos pos) {
+        if (world == null || pos == null) {
+            return null;
+        }
+        TileEntity raw = world.getTileEntity(pos);
+        return raw instanceof SpeakerTileEntity ? (SpeakerTileEntity) raw : null;
+    }
+
+    /**
+     * **可点曲目的来源**：服务端音频文件列表优先（R4a），还没收到就回落本地目录。
+     *
+     * <p>为什么要分两份：`ClientCatalog` 是"服务端有什么"（能点什么），`TrackLibrary` 是"本机磁盘上有什么"
+     * （能不能播）。多人下这两份本来就不一样——回落只发生在"刚进服、列表还没到"那一小段，
+     * 单机则永远是同一份目录，所以行为不变。
+     */
+    private static List<String> availableTracks() {
+        return ClientCatalog.isKnown() ? ClientCatalog.names() : TrackLibrary.tracks();
+    }
+
+    /**
+     * 这块方块的列表，**优先用服务端快照**。
+     *
+     * <p>多人下 TE 的副本可能滞后（NBT 同步会整份重置，D.21）；用它当基准去算 `/es add|del`
+     * 的"新列表"，会把服务端已有的曲目删掉。快照是服务端自己推来的，才是可信的那一份。
+     * 没有快照（刚进服）才退回 TE。
+     */
+    private static List<String> tracksOf(EntityPlayer player, BlockPos pos) {
+        ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
+        if (snapshot != null && !snapshot.tracks.isEmpty()) {
+            return new ArrayList<String>(snapshot.tracks);
+        }
+        SpeakerTileEntity tile = tileAt(player.world, pos);
+        return tile == null ? Collections.<String>emptyList() : new ArrayList<String>(tile.tracks());
+    }
+
+    private static String resolveName(List<String> library, String token) {
+        try {
+            int index = Integer.parseInt(token);
+            return index >= 1 && index <= library.size() ? library.get(index - 1) : null;
+        } catch (NumberFormatException ignored) {
+            String name = token.toLowerCase(Locale.ROOT).endsWith(".ogg") ? token : token + ".ogg";
+            return library.contains(name) ? name : null;
+        }
+    }
+
+    private static String mmss(long ms) {
+        long seconds = Math.max(0L, ms) / 1000L;
+        return (seconds / 60) + ":" + String.format(Locale.ROOT, "%02d", seconds % 60);
+    }
+
+    private static String fmt(BlockPos pos) {
+        return "(" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")";
+    }
+
+    /**
+     * 发一行聊天：`key` 一律是 {@code msg.explainstone.*}，参数按 lang 里的 `%1$s` 顺序给。
+     *
+     * <p>参数请先转成字符串再传（数字用 `String.valueOf`）：格式化交给 lang 的 `%s`，
+     * 免得不同 locale 的十进制符号把 `%.1f` 变成"1,5"。
+     */
+    private void reply(EntityPlayer player, String key, Object... args) {
+        chat(player, I18n.format(key, args));
+    }
+
+    /** 已经拼好的整段文本（分页列表、多行清单）：第一行由 lang 出，后面各行是中性格式。 */
+    private void replyRaw(EntityPlayer player, String text) {
+        chat(player, text);
+    }
+
+    private void chat(EntityPlayer player, String text) {
+        player.sendMessage(new TextComponentString("\u00A7b[Explainstone] \u00A7r" + text));
+    }
+
+    @Override
+    public boolean checkPermission(MinecraftServer server, ICommandSender sender) {
+        return true;
+    }
+
+    @Override
+    public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender,
+                                          String[] args, BlockPos pos) {
+        if (args.length == 1) {
+            return Arrays.asList("target", "list", "add", "del", "all", "none", "show", "play",
+                "pause", "stop", "vol", "range", "mode", "status", "query", "near",
+                "upload", "reload");
+        }
+        if (args.length == 2 && "upload".equalsIgnoreCase(args[0])) {
+            // 补全本设备 music/ 里的 .ogg：文件名是上传时唯一要填的东西
+            File[] files = musicDir.isDirectory() ? musicDir.listFiles() : null;
+            List<String> out = new ArrayList<String>();
+            if (files != null) {
+                for (File file : files) {
+                    if (file.isFile()
+                        && file.getName().toLowerCase(Locale.ROOT).endsWith(".ogg")) {
+                        out.add(file.getName());
+                    }
+                }
+            }
+            return out;
+        }
+        if (args.length >= 2 && ("add".equalsIgnoreCase(args[0]) || "del".equalsIgnoreCase(args[0]))) {
+            List<String> out = new ArrayList<String>();
+            for (int i = 1; i <= availableTracks().size(); i++) {
+                out.add(String.valueOf(i));
+            }
+            return out;
+        }
+        return Collections.emptyList();
+    }
+
+    @Override
+    public boolean isUsernameIndex(String[] args, int index) {
+        return false;
+    }
+
+    @Override
+    public int compareTo(ICommand o) {
+        return getName().compareTo(o.getName());
+    }
+}

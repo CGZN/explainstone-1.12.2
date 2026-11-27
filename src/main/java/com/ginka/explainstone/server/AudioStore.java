@@ -1,0 +1,162 @@
+package com.ginka.explainstone.server;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+
+import com.ginka.explainstone.Explainstone;
+import com.ginka.explainstone.logic.TrackNames;
+import com.ginka.explainstone.logic.TransferLimits;
+import com.ginka.explainstone.media.TrackId;
+import com.ginka.explainstone.net.ChunkPlan;
+import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.net.PacketFileChunk;
+
+import net.minecraft.entity.player.EntityPlayerMP;
+
+/**
+ * 服务端音频文件目录：把 {@code config/explainstone/music/} 里的曲目按需切片发给客户端。
+ *
+ * <p><b>为什么需要它</b>（多人实测）：「A 的方块播一首歌，B 没有这个文件 → B 一直没声音，
+ * `/es reload` 也没用」——reload 只重扫本地目录，文件不在本地，扫一万次也扫不出来。
+ * 曲目在服务端有一份，最直接的修法就是让客户端能按名字要过来。
+ *
+ * <p><b>这一步只到"按名字取整文件"</b>：没有 sha1、没有断点续传清单、没有上传，
+ * 那些是 R4 的内容。这里刻意沿用 R4 的分片规则（{@link ChunkPlan}），
+ * 到时候换的是"寻址方式"，传输这一段不用重写。
+ *
+ * <p>安全边界：文件名必须过 {@link TrackNames#sanitize}（挡路径穿越），大小上限
+ * {@link #MAX_BYTES}，只发 {@code .ogg}。不按"附近有没有方块在播这首"做鉴权——
+ * 音频文件目录本来就是服务端给玩家听的东西，多一道检查只会让"走近才要得到"变成新的一类怪问题。
+ */
+public final class AudioStore {
+
+    /**
+     * 单个文件上限。**值只有一处**（{@link TransferLimits#MAX_TRACK_BYTES}）：
+     * 它是两端约定，客户端上传前要拿同一个数做本地预检，不能各写一份。
+     */
+    public static final long MAX_BYTES = TransferLimits.MAX_TRACK_BYTES;
+
+    private AudioStore() {
+    }
+
+    /** 服务端音频文件目录（与客户端同名，方便管理员直接把歌丢进去）。 */
+    public static File musicDir() {
+        return new File(new File(Explainstone.configDir, Explainstone.MODID), "music");
+    }
+
+    /**
+     * id → 服务端实体文件（{@code audio/<sha1>.ogg}）；不在索引里或文件不可发返回 null。
+     *
+     * <p>不直接信任 id 拼路径：先查索引。索引里有的 id 才可能是"管理员放进来过"的东西，
+     * 否则就等于开放了"按 40 位十六进制枚举磁盘"。
+     */
+    public static File resolveById(TrackId id) {
+        if (id == null) {
+            return null;
+        }
+        File canonical = new File(CatalogStore.audioDir(), id.hex() + ".ogg");
+        if (isServable(canonical)) {
+            return canonical;
+        }
+        // 实体缺失（拷贝失败 / 被人当垃圾清掉）：先从投放口原件重建一份，重建不了再回落原件。
+        // 只回落不重建的话，"管理员后来删掉投放口原件"就会让这首彻底消失。
+        String name = CatalogStore.nameOf(id);
+        if (CatalogStore.ensureEntity(id, name) && isServable(canonical)) {
+            return canonical;
+        }
+        File source = name == null ? null : new File(musicDir(), name);
+        return isServable(source) ? source : null;
+    }
+
+    /**
+     * 名字 → 服务端的文件；不合法或不存在返回 null。（仍给"名字"这条路留一个查法：
+     * `AudioStore` 内部与排障用，协议已经不走它。）
+     *
+     * <p>{@code sanitize} 之后必须与原值完全相同：否则 {@code ../} 这类名字会被"清洗成"
+     * 另一个合法名字，等于绕过了路径检查。
+     */
+    public static File resolve(String name) {
+        String safe = TrackNames.sanitize(name);
+        if (safe == null || !safe.equals(name) || !safe.toLowerCase(java.util.Locale.ROOT).endsWith(".ogg")) {
+            return null;
+        }
+        // **内容寻址的实体优先**（b1，决策 AF）：同一份内容只存一份，名字只是别名。
+        // 投放口里的原件被删掉也不影响已登记的曲目——服务端只从 audio/ 发数据。
+        TrackId id = CatalogStore.idOf(safe);
+        if (id != null) {
+            File canonical = new File(CatalogStore.audioDir(), id.hex() + ".ogg");
+            if (isServable(canonical)) {
+                return canonical;
+            }
+        }
+        File file = new File(musicDir(), safe);
+        return isServable(file) ? file : null;
+    }
+
+    /** 能发的最小条件：存在、非空、不超配额。 */
+    private static boolean isServable(File file) {
+        return file.isFile() && file.length() > 0L && file.length() <= MAX_BYTES;
+    }
+
+    /**
+     * 发 id 的第 {@code index} 片给这个玩家（b2 起按内容寻址）。
+     *
+     * <p>文件不存在时发一个 {@code totalBytes = -1} 的空片，客户端据此收尾并给出原因
+     * ——**不能静默不发**，否则客户端会一直等，表现又回到"没声音也没提示"。
+     */
+    public static void send(EntityPlayerMP player, TrackId id, int index) {
+        // **只发列表里有的 id**：客户端不该能用猜出来的 id 探服务端磁盘。
+        // 列表还没扫过时先扫一遍，否则连第一片都发不出去（表现为"一首歌永远下载中"）。
+        CatalogStore.ensureScanned();
+        if (!CatalogStore.containsId(id)) {
+            ModNetwork.sendTo(player, PacketFileChunk.missing(id.hex()));
+            return;
+        }
+        File file = resolveById(id);
+        if (file == null) {
+            ModNetwork.sendTo(player, PacketFileChunk.missing(id.hex()));
+            return;
+        }
+        long total = file.length();
+        // **先验索引再算偏移**：index 由客户端给，`chunkStart` 对负数会抛 IllegalArgumentException，
+        // 而这段跑在服务端主线程的调度任务里——一个畸形包就能换一次异常栈，客户端那边则白等 5 秒。
+        if (!ChunkPlan.isValidIndex(index, total, ChunkPlan.CHUNK_BYTES)) {
+            ModNetwork.sendTo(player, PacketFileChunk.missing(id.hex()));
+            return;
+        }
+        int offset = (int) ChunkPlan.chunkStart(index, ChunkPlan.CHUNK_BYTES);
+        int length = ChunkPlan.chunkLength(index, total, ChunkPlan.CHUNK_BYTES);
+        if (length <= 0) {
+            ModNetwork.sendTo(player, PacketFileChunk.missing(id.hex()));
+            return;
+        }
+        byte[] data = new byte[length];
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(file, "r");
+            raf.seek(offset);
+            raf.readFully(data);
+        } catch (IOException e) {
+            System.err.println("[Explainstone] 读曲目失败 " + file.getName() + ": " + e);
+            ModNetwork.sendTo(player, PacketFileChunk.missing(id.hex()));
+            return;
+        } finally {
+            if (raf != null) {
+                try {
+                    raf.close();
+                } catch (IOException ignored) {
+                    // 只读句柄，关不掉也不影响下一次打开
+                }
+            }
+        }
+        // 每片一行会写成百上千行（30MB ≈ 1100 片），把真正的错误埋掉；只记首片与末片
+        if (index == 0 || offset + length >= total) {
+            System.err.println("[Explainstone] 下发曲目 id=" + id.shortHex()
+                + (index == 0 ? " 开始" : " 完成") + " 第 " + index + "/"
+                + ChunkPlan.chunkCount(total, ChunkPlan.CHUNK_BYTES) + " 片 " + length + "/" + total
+                + " 字节 → " + player.getName());
+        }
+        ModNetwork.sendTo(player, new PacketFileChunk(id, total, index, data));
+    }
+}

@@ -1,0 +1,398 @@
+package com.ginka.explainstone.net;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import com.ginka.explainstone.block.SpeakerBlock;
+import com.ginka.explainstone.playback.PlaybackState;
+import com.ginka.explainstone.playback.PlaybackTimeline;
+import com.ginka.explainstone.server.CatalogStore;
+import com.ginka.explainstone.speaker.PlayMode;
+import com.ginka.explainstone.tile.SpeakerTileEntity;
+
+import io.netty.buffer.ByteBuf;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.text.TextComponentTranslation;
+import net.minecraft.world.World;
+import net.minecraftforge.fml.common.network.ByteBufUtils;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
+import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
+
+/**
+ * 客户端 → 服务端：讲解石界面上的一次操作。
+ *
+ * <p>四个字段装下所有动作，新增动作只需要加常量与 {@link #handle} 里的分支，不需要新包。
+ *
+ * <p><b>选曲传整份列表而不是下标</b>：勾选集合由客户端算（全选、反选、单点切换都在客户端
+ * 完成），服务端只负责存。原因有二——服务端不知道客户端目录里有什么；下标会随目录变化错位。
+ *
+ * <p><b>服务端一律不信任客户端</b>：距离、方块类型、方块实体类型、曲目名合法性、列表长度
+ * 全部在这里复核；数值越界由 {@code SpeakerTileEntity} 的 setter 再 clamp 一次。
+ */
+public class PacketSpeakerAction implements IMessage {
+
+    /** text = 勾选的曲目名，换行分隔。 */
+    public static final byte SET_TRACKS = 0;
+    public static final byte SET_VOLUME = 1;
+    public static final byte SET_RANGE = 2;
+    /** value = {@link PlayMode} 的 ordinal。 */
+    public static final byte SET_MODE = 3;
+    /**
+     * id 4 曾是"切下一个模式"（旧界面用）。现已无人发送——**退役，不复用**。
+     */
+    public static final byte PLAY = 5;
+    /** 暂停：保留列表位置，不保留播放进度（A1 不能 seek，见 PLAN 决策 M）。 */
+    public static final byte PAUSE = 6;
+    /** 停止：位置归零。 */
+    public static final byte STOP = 7;
+    /**
+     * 客户端上报当前曲目的总 tick 数。
+     *
+     * <p>时长只能由客户端提供：服务端手上的音频文件列表只有名字与字节数，`store/` 里的字节
+     * 服务端不解码（专用服不一定有 JOrbis），算不出播放长度。服务端拿到它就自己推进曲末（决策 N），
+     * 不再听客户端说"该换歌了"。
+     *
+     * <p>收到后先写进 {@code index.json} 的 {@code durationMs}（b4：曲目属性、重启不丢），
+     * 再由 {@code TimelineTicker} 分发给同一首曲目的每个方块——只写上报的那一个方块是不够的，
+     * 见 0.7.1 的修复记录。
+     */
+    public static final byte REPORT_DURATION = 8;
+    /**
+     * 查询：服务端把**自己**看到的状态直接回一句到聊天栏。
+     *
+     * <p>为什么需要（2026-11-26）：客户端 `status` 读的是本设备方块实体副本，同步一旦没到齐，
+     * "列表=0 / 状态=STOPPED"到底是服务端真的这样、还是本设备没收到，从外面完全看不出来。
+     * 这条查询让两边各说各话，一句话就能定位是谁的问题。
+     */
+    public static final byte QUERY = 9;
+    /**
+     * 请求一份状态快照（S→C，走 {@link PacketSpeakerState}）。
+     *
+     * <p>为什么需要：快照只在状态变化时推。**中途走进来 / 刚进服的玩家**手上没有快照，
+     * 只能靠方块实体的 NBT——而那条路正是会被"实体重建"打断的。这条请求让客户端
+     * 在发现自己没有快照时主动要一次，快照因此成为**唯一**可信来源（D.28）。
+     */
+    public static final byte REQUEST_STATE = 10;
+
+    /** 8 格，与容器交互的常规距离一致。 */
+    private static final double MAX_DISTANCE_SQ = 64.0D;
+    /**
+     * 上报时长单独放宽到 48 格（= 客户端扫描半径）。
+     *
+     * <p>它不是"改配置"，而是"补一条服务端拿不到的事实"：玩家点了播放就走开 20 格是常态，
+     * 那时按 8 格拒收会让这一首永远拿不到时长，顺序模式就卡在这首不换（0.7.0 的行为）。
+     * 放宽后最坏的滥用也就是让某首曲目的曲末提前或延后，且仍需站在 48 格内。
+     */
+    private static final double MAX_DATA_DISTANCE_SQ = 48.0D * 48.0D;
+    /** 名单包体上限，超了直接丢，避免有人塞一个巨大包。 */
+    /**
+     * 一份名单文本的上限（字符）。
+     *
+     * <p>必须容得下满编列表：{@code MAX_TRACKS} ×（名字上限 + 换行）≈ 33k。
+     * 定小了不会报错，而是**整包当空**处理——表现就是"刚配好的一整列曲目被清空"。
+     * 这里留到 64k，超出的才当异常丢弃（正常情况下永远到不了）。
+     */
+    private static final int MAX_TEXT_LENGTH = 64 * 1024;
+
+    private BlockPos pos;
+    private byte action;
+    private int value;
+    private String text;
+
+    public PacketSpeakerAction() {
+    }
+
+    public PacketSpeakerAction(BlockPos pos, byte action, int value, String text) {
+        this.pos = pos;
+        this.action = action;
+        this.value = value;
+        this.text = text == null ? "" : text;
+    }
+
+    public static PacketSpeakerAction tracks(BlockPos pos, List<String> names) {
+        StringBuilder builder = new StringBuilder();
+        for (String name : names) {
+            if (builder.length() > 0) {
+                builder.append('\n');
+            }
+            builder.append(name);
+        }
+        return new PacketSpeakerAction(pos, SET_TRACKS, 0, builder.toString());
+    }
+
+    public static PacketSpeakerAction volume(BlockPos pos, int volume) {
+        return new PacketSpeakerAction(pos, SET_VOLUME, volume, "");
+    }
+
+    public static PacketSpeakerAction range(BlockPos pos, int range) {
+        return new PacketSpeakerAction(pos, SET_RANGE, range, "");
+    }
+
+    public static PacketSpeakerAction mode(BlockPos pos, PlayMode mode) {
+        return new PacketSpeakerAction(pos, SET_MODE, mode.ordinal(), "");
+    }
+
+    public static PacketSpeakerAction play(BlockPos pos) {
+        return new PacketSpeakerAction(pos, PLAY, 0, "");
+    }
+
+    /**
+     * 播放并把当前的勾选列表一起带上（幂等：与 {@link #tracks} 用的是同一份数据）。
+     *
+     * <p>为什么要带：见 {@code handle()} 里 PLAY 分支的注释——播放不能依赖"另一条包已经先到了"。
+     */
+    public static PacketSpeakerAction play(BlockPos pos, List<String> names) {
+        StringBuilder builder = new StringBuilder();
+        if (names != null) {
+            for (String name : names) {
+                if (builder.length() > 0) {
+                    builder.append('\n');
+                }
+                builder.append(name);
+            }
+        }
+        return new PacketSpeakerAction(pos, PLAY, 0, builder.toString());
+    }
+
+    public static PacketSpeakerAction pause(BlockPos pos) {
+        return new PacketSpeakerAction(pos, PAUSE, 0, "");
+    }
+
+    public static PacketSpeakerAction stop(BlockPos pos) {
+        return new PacketSpeakerAction(pos, STOP, 0, "");
+    }
+
+    public static PacketSpeakerAction query(BlockPos pos) {
+        return new PacketSpeakerAction(pos, QUERY, 0, "");
+    }
+
+    public static PacketSpeakerAction requestState(BlockPos pos) {
+        return new PacketSpeakerAction(pos, REQUEST_STATE, 0, "");
+    }
+
+    public static PacketSpeakerAction duration(BlockPos pos, int ticks) {
+        return new PacketSpeakerAction(pos, REPORT_DURATION, ticks, "");
+    }
+
+    // ------------------------------------------------------------------ 序列化
+
+    @Override
+    public void fromBytes(ByteBuf buffer) {
+        pos = BlockPos.fromLong(buffer.readLong());
+        action = buffer.readByte();
+        value = buffer.readInt();
+        text = ByteBufUtils.readUTF8String(buffer);
+    }
+
+    @Override
+    public void toBytes(ByteBuf buffer) {
+        buffer.writeLong(pos.toLong());
+        buffer.writeByte(action);
+        buffer.writeInt(value);
+        ByteBufUtils.writeUTF8String(buffer, text == null ? "" : text);
+    }
+
+    // ------------------------------------------------------------------ 处理
+
+    public static class Handler implements IMessageHandler<PacketSpeakerAction, IMessage> {
+
+        @Override
+        public IMessage onMessage(final PacketSpeakerAction message, MessageContext context) {
+            final EntityPlayerMP player = context.getServerHandler().player;
+            player.getServerWorld().addScheduledTask(new Runnable() {
+                @Override
+                public void run() {
+                    message.handle(player);
+                }
+            });
+            return null;
+        }
+    }
+
+    private void handle(EntityPlayerMP player) {
+        World world = player.world;
+        if (world == null || pos == null || !world.isBlockLoaded(pos)) {
+            return;
+        }
+        // 操作类动作要求 8 格内；**取数据**（上报时长、要快照）按可听范围算——
+        // 站在 10 格外听得见却拿不到快照，就会出现"进了范围但进度不对/干脆没声"（多人实测）。
+        double limitSq = (action == REPORT_DURATION || action == REQUEST_STATE)
+            ? MAX_DATA_DISTANCE_SQ : MAX_DISTANCE_SQ;
+        if (player.getDistanceSq(pos) > limitSq) {
+            // **不许静默丢弃**（0.7.x 的老毛病）：命令/界面在远处操作时，玩家只会看到"点了没反应"。
+            // 这里明确回一句，说清距离与上限。文案走 lang 的可翻译组件，由**客户端**翻译
+            // （服务端没有 locale 概念，直接拼中文等于把语言写死在协议里）。
+            player.sendMessage(new TextComponentTranslation("msg.explainstone.too_far",
+                String.format(Locale.ROOT, "%.1f", Double.valueOf(Math.sqrt(player.getDistanceSq(pos)))),
+                String.valueOf((int) Math.sqrt(limitSq))));
+            return;
+        }
+        IBlockState state = world.getBlockState(pos);
+        if (!(state.getBlock() instanceof SpeakerBlock)) {
+            return;
+        }
+        TileEntity raw = world.getTileEntity(pos);
+        if (!(raw instanceof SpeakerTileEntity)) {
+            return;
+        }
+        SpeakerTileEntity tile = (SpeakerTileEntity) raw;
+
+        switch (action) {
+            case SET_TRACKS: {
+                List<String> incoming = parseTracks(text);
+                // 记一行：谁在什么时候把列表改成了多少首。0 首的包是"静默清空"的唯一嫌疑，
+                // 必须能在日志里认出来（0.8.6 实测：/es play 之后列表莫名变 0）
+                System.err.println("[Explainstone] SET_TRACKS pos=" + pos + " 收到 " + incoming.size()
+                    + " 首" + (incoming.isEmpty() ? "（空包！会清空列表）"
+                        : "，首=" + incoming.get(0)));
+                tile.setTracks(incoming);
+                // 当前那首被删掉 / 列表被清空 → setTracks 已把进度作废，
+                // 这里把 playing 一起落下，别让它在 Ticker 之前多响半秒
+                if (tile.state() != PlaybackState.PLAYING) {
+                    setPlaying(world, pos, state, false);
+                }
+                // 界面不做乐观更新（PLAN 4.7）：只认这条回执才把草稿转正。
+                // 回**清洗过**的结果（去重、限长、非法名已丢），客户端直接采信。
+                ModNetwork.sendTo(player, new PacketPlaylistCommitted(pos, tile.tracks()));
+                break;
+            }
+            case SET_VOLUME:
+                tile.setVolume(value);
+                break;
+            case SET_RANGE:
+                tile.setAudibleRange(value);
+                break;
+            case SET_MODE:
+                tile.setMode(PlayMode.byOrdinal(value));
+                break;
+            case PLAY:
+                // **PLAY 自带曲目列表**（2026-11-25 修 X1）：0.8.0 R2 实测"勾选后点播放没声，
+                // 取消再勾一下就响了"。根因是"点播放"依赖另一条 SET_TRACKS 先落地——
+                // 两条包之间只要有一条丢了/晚了，服务端就会因为"列表为空"拒绝播放，
+                // 而客户端看到 playing=false 就永远不建声源。把列表塞进 PLAY，一次原子生效。
+                // **只有服务端还没有列表时**才采用包里那份：列表是服务端的状态，
+                // 客户端手里的副本可能滞后（TE 的 NBT 同步会整份重置，D.21）。
+                // 无条件覆盖会出现"玩家一点播放，别人刚配好的列表被他那份旧副本盖掉"。
+                if (!text.isEmpty() && !tile.hasTracks()) {
+                    tile.setTracks(parseTracks(text));
+                }
+                if (!tile.hasTracks()) {
+                    // 勾选列表为空时点播放什么都不会发生。这条日志用来区分"包没到"与"到了但没曲目"：
+                    // 0.7.2 之前这里是静默 return，玩家只能看到"点了没反应"。
+                    System.err.println("[Explainstone] 播放被拒：方块 " + pos + " 的曲目列表为空"
+                        + "（勾选可能没提交成功，或曲目名被校验丢弃）");
+                    return;
+                }
+                // 停止态 → 从这一首开头起；暂停态 → **从暂停点续播**（0.8.3，决策 Q）；
+                // 已经在播 → 幂等，什么都不做（界面没有"从头播放"按钮）
+                long now = world.getTotalWorldTime();
+                if (tile.state() == PlaybackState.STOPPED) {
+                    tile.startTrack(now);
+                } else {
+                    tile.play(now);
+                }
+                setPlaying(world, pos, state, true);
+                System.err.println("[Explainstone] 播放 pos=" + pos + " 曲目「" + tile.currentTrack()
+                    + "」列表 " + tile.tracks().size() + " 首 音量 " + tile.getVolume());
+                break;
+            case PAUSE:
+                // 暂停**保留进度**：冻住已播基准，只停声源（决策 Q）
+                if (tile.state() != PlaybackState.PLAYING) {
+                    return;
+                }
+                tile.pause(world.getTotalWorldTime());
+                setPlaying(world, pos, state, false);
+                break;
+            case STOP:
+                // 停止才归零并回到第一首
+                tile.stop(world.getTotalWorldTime());
+                setPlaying(world, pos, state, false);
+                break;
+            case REQUEST_STATE:
+                // 只发给请求者：他自己看不到的方块没必要推送
+                ModNetwork.sendTo(player, tile.statePacket());
+                return;
+            case QUERY: {
+                long queryNow = world.getTotalWorldTime();
+                player.sendMessage(new TextComponentTranslation("msg.explainstone.server_status",
+                    pos.toString(),
+                    tile.state().toString(),
+                    String.valueOf(state.getValue(SpeakerBlock.PLAYING)),
+                    String.valueOf(tile.tracks().size()),
+                    tile.currentTrack() == null ? "-" : tile.currentTrack(),
+                    String.valueOf(tile.elapsedMs(queryNow) / 1000L),
+                    String.valueOf(tile.durationMs() / 1000L),
+                    String.valueOf(tile.anchorTick())));
+                return;
+            }
+            case REPORT_DURATION: {
+                // 以前只允许"正在播"的方块上报。结果：**播放前永远不知道时长**，界面上就是
+                // `进度=0s/0s`（用户 0.8.12 实测，见 D.26）。现在允许在停止态上报——
+                // 时长是曲目属性、不是播放状态，早报晚报都不影响推进逻辑（Ticker 只在 PLAYING 时用）。
+                String reporting = tile.currentTrack();
+                if (reporting == null) {
+                    return;
+                }
+                // value 是客户端给的任意 int：`value * 50` 用 int 会溢出，溢出后的"看起来合法"的
+                // 数会被写进 index.json（重启不丢、还会广播给所有人）。先按 TE 的同一区间夹，再乘。
+                if (value < SpeakerTileEntity.DURATION_MIN_TICKS
+                    || value > SpeakerTileEntity.DURATION_MAX_TICKS) {
+                    System.err.println("[Explainstone] 时长被拒 pos=" + pos + " ticks=" + value
+                        + " name=" + reporting);
+                    break;
+                }
+                // 时长是曲目级属性：**写进 index.json**（b4，重启不丢），同曲的其它方块由
+                // TimelineTicker 从索引补齐（否则只有被上报的那一块会换歌）。
+                // 本方块仍然直接写入时间轴：索引那条路要等下一次广播，而玩家现在就看着界面。
+                CatalogStore.reportDuration(reporting,
+                    (long) value * PlaybackTimeline.MILLIS_PER_TICK);
+                tile.reportDuration(value);
+                break;
+            }
+            default:
+                // 未知动作忽略：老服务端遇到新客户端不会崩
+                break;
+        }
+
+        // **关键收尾**：改 blockstate 的那一步有可能把方块实体换掉（D.21 的"整份状态重置"）。
+        // 一旦换了，上面所有写入都落在旧实例上，玩家看到的就是"操作没生效 / 列表变 0"。
+        // 这里重取一次，需要时把状态搬过去——不是兼容，是防丢。
+        TileEntity after = world.getTileEntity(pos);
+        if (after instanceof SpeakerTileEntity && after != tile) {
+            ((SpeakerTileEntity) after).adoptFrom(tile);
+        }
+    }
+
+    /** 换行分隔的名单 → 列表；长度超限直接当空处理。 */
+    private static List<String> parseTracks(String text) {
+        List<String> names = new ArrayList<String>();
+        if (text == null || text.isEmpty() || text.length() > MAX_TEXT_LENGTH) {
+            return names;
+        }
+        for (String line : text.split("\n")) {
+            String safe = SpeakerTileEntity.sanitizeTrackName(line);
+            if (safe != null) {
+                names.add(safe);
+            }
+            if (names.size() >= SpeakerTileEntity.MAX_TRACKS) {
+                break;
+            }
+        }
+        return names;
+    }
+
+    /** {@code playing} 只由服务端写（决策 B），客户端通过包请求，不能直接改 blockstate。 */
+    private static void setPlaying(World world, BlockPos pos, IBlockState state, boolean playing) {
+        if (state.getValue(SpeakerBlock.PLAYING).booleanValue() == playing) {
+            return;
+        }
+        // 记一行：playing 的每次翻转都要能在日志里对上，否则"客户端没声音"永远说不清是谁没发
+        System.err.println("[Explainstone] playing " + pos + " → " + playing);
+        world.setBlockState(pos, state.withProperty(SpeakerBlock.PLAYING, Boolean.valueOf(playing)), 3);
+    }
+}

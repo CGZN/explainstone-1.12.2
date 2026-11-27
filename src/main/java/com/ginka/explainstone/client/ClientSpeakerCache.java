@@ -1,0 +1,180 @@
+package com.ginka.explainstone.client;
+
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import com.ginka.explainstone.net.PacketSpeakerState;
+import com.ginka.explainstone.playback.PlaybackState;
+import com.ginka.explainstone.speaker.PlayMode;
+
+import com.ginka.explainstone.tile.SpeakerTileEntity;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+
+/**
+ * 客户端保存的**服务端状态快照**（由 {@link PacketSpeakerState} 推送，不经过方块实体的 NBT 同步）。
+ *
+ * <p>为什么另起一份：0.8.7 实测到"服务端刚说列表 73 首，一秒后两端都变成 0 首"，
+ * 说明方块实体那条同步链路在某些时序下会把整份状态重置。播放是否出声、播哪首、播到哪，
+ * 这些**必须可信**，所以由服务端主动推一份到我们自己的缓存里。
+ *
+ * <p>时间语义：快照里带的是"服务端发包那一刻的已播毫秒"。客户端拿到后以本设备时钟继续累加
+ * （{@link #elapsedMs}），**不拿本设备时间去减服务端的锚点**（踩坑 37）。
+ *
+ * <p>0.12.7 起包还带"发包瞬间的服务端世界时间"（{@code serverTick}）。它与"收到时的本设备 tick"
+ * 的差就是**这一包在路上花了多久**，起播时把这一段补上——否则客户端总比服务端晚出发，
+ * 曲末永远是服务端先到（实测的"没播完就切"）。补偿**限幅 0..20 tick**：两端世界时间可能差
+ * 几百 tick（"晚加入 908 tick"），无限制相减会让进度一次跳几十秒；只采信像正常网络延迟的那一段。
+ */
+public final class ClientSpeakerCache {
+
+    /** 一条快照。 */
+    public static final class Snapshot {
+        public final PlaybackState state;
+        public final boolean playing;
+        public final long elapsedMs;
+        public final long durationMs;
+        /** 当前曲目在 {@link #tracks} 里的序号（服务端给，已夹在有效范围）。 */
+        public final int current;
+        /** 音量 / 可听范围 / 播放模式也以快照为准：多人下各端的 TE 副本可能不同步。 */
+        public final int volume;
+        public final int audibleRange;
+        public final PlayMode mode;
+        public final List<String> tracks;
+        /** 收到时的本设备 tick，用来累加。 */
+        private final long receivedAtTick;
+        /** 这一包在路上的时间（tick），限幅 0..{@link #MAX_PACKET_AGE_TICKS}。 */
+        private final long packetAgeTicks;
+        /** 收到时的墙上时间，只用于淘汰。 */
+        private final long receivedAtWallClock;
+
+        Snapshot(PlaybackState state, boolean playing, long elapsedMs, long durationMs, int current,
+                 int volume, int audibleRange, PlayMode mode, List<String> tracks,
+                 long receivedAtTick, long serverTick) {
+            this.state = state;
+            this.playing = playing;
+            this.elapsedMs = elapsedMs;
+            this.durationMs = durationMs;
+            this.volume = volume;
+            this.audibleRange = audibleRange;
+            this.mode = mode == null ? PlayMode.SEQUENCE : mode;
+            this.current = tracks == null || tracks.isEmpty()
+                ? 0 : Math.max(0, Math.min(current, tracks.size() - 1));
+            this.tracks = Collections.unmodifiableList(tracks);
+            this.receivedAtTick = receivedAtTick;
+            long age = serverTick > 0L ? receivedAtTick - serverTick : 0L;
+            this.packetAgeTicks = Math.max(0L, Math.min(MAX_PACKET_AGE_TICKS, age));
+            this.receivedAtWallClock = System.currentTimeMillis();
+        }
+
+        /** 现在播到哪（毫秒）：播放态在本设备时钟上继续走，其余状态冻结。 */
+        public long elapsedMs(long nowTick) {
+            if (state != PlaybackState.PLAYING) {
+                return elapsedMs;
+            }
+            long deltaTicks = Math.max(0L, nowTick - receivedAtTick) + packetAgeTicks;
+            long value = elapsedMs + deltaTicks * 50L;
+            return durationMs > 0L ? Math.min(value, durationMs) : value;
+        }
+
+        /** 服务端正在播的那首；列表为空返回 null。 */
+        public String currentTrack() {
+            return tracks.isEmpty() ? null : tracks.get(current);
+        }
+    }
+
+    /** 上限：一个存档玩久了会路过大几百个方块，不封顶就是慢性泄漏（每条几百字节，但只增不减）。 */
+    private static final int MAX_ENTRIES = 512;
+    /** 包年龄补偿的上限（tick）：1 秒。超过就当"两端时钟不同步"，不采信。 */
+    private static final long MAX_PACKET_AGE_TICKS = 20L;
+    /** 超过这个时间的条目视为"不会再看的"，优先淘汰。 */
+    private static final long STALE_MS = 5L * 60L * 1000L;
+
+    private static final Map<BlockPos, Snapshot> CACHE = new ConcurrentHashMap<BlockPos, Snapshot>();
+
+    private ClientSpeakerCache() {
+    }
+
+    /** 由网络线程调用：只往 map 里放，不碰世界（线程安全，读取方在主线程）。 */
+    public static void accept(PacketSpeakerState message) {
+        BlockPos pos = message.getPos();
+        long now = Minecraft.getMinecraft().world == null
+            ? 0L
+            : Minecraft.getMinecraft().world.getTotalWorldTime();
+        CACHE.put(pos.toImmutable(), new Snapshot(message.getState(), message.isPlaying(),
+            message.getElapsedMs(), message.getDurationMs(), message.getCurrent(),
+            message.getVolume(), message.getAudibleRange(), PlayMode.byOrdinal(message.getMode()),
+            message.tracks(), now, message.getServerTick()));
+        evictIfNeeded();
+    }
+
+    public static Snapshot get(BlockPos pos) {
+        return pos == null ? null : CACHE.get(pos.toImmutable());
+    }
+
+    /**
+     * 丢掉这一块的快照（Esc 恢复时用）：旧位置的快照不可信，必须等一份新的回来。
+     *
+     * <p>只删条目、不发请求——请求由 {@code PlaybackEngine} 统一发，避免两处各发一次。
+     */
+    public static void invalidate(BlockPos pos) {
+        if (pos != null) {
+            CACHE.remove(pos.toImmutable());
+        }
+    }
+
+    /**
+     * 丢掉"这个坐标上已经不是讲解石"的快照。
+     *
+     * <p>为什么必须有：快照是按坐标存的，打掉方块后那份记录不会自己消失。原地再放一块新的，
+     * 新方块是空的，但客户端还在拿旧快照显示"上一块的曲目和进度"，进度还照走（因为快照是 PLAYING）。
+     * 表现就是「状态没清零、没声音、没粒子」。
+     */
+    public static void forgetMissing(World world) {
+        if (world == null) {
+            return;
+        }
+        for (BlockPos pos : CACHE.keySet()) {
+            if (!world.isBlockLoaded(pos)) {
+                continue;
+            }
+            TileEntity raw = world.getTileEntity(pos);
+            if (!(raw instanceof SpeakerTileEntity)) {
+                CACHE.remove(pos);
+            }
+        }
+    }
+
+    public static void clear() {
+        CACHE.clear();
+    }
+
+    /**
+     * 只在超限时动手，不每包都扫。
+     *
+     * <p>先按"收到时间"清掉 5 分钟没再更新过的；如果还是超限，就整表清空——
+     * 快照随时会被下一次 `sync()` 重新推来，清空的代价只是短暂回到"没有快照"，
+     * 比无界增长好得多。
+     */
+    private static void evictIfNeeded() {
+        if (CACHE.size() <= MAX_ENTRIES) {
+            return;
+        }
+        long cutoff = System.currentTimeMillis() - STALE_MS;
+        Iterator<Map.Entry<BlockPos, Snapshot>> iterator = CACHE.entrySet().iterator();
+        while (iterator.hasNext()) {
+            if (iterator.next().getValue().receivedAtWallClock < cutoff) {
+                iterator.remove();
+            }
+        }
+        if (CACHE.size() > MAX_ENTRIES) {
+            CACHE.clear();
+        }
+    }
+}

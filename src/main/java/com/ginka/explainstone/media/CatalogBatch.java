@@ -1,0 +1,55 @@
+package com.ginka.explainstone.media;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 把一整个音频文件列表切成若干批（R4a 的协议侧算术）。纯函数，不引用 netty / Minecraft。
+ *
+ * <p><b>为什么必须有这一步</b>：1.12.2 的单包上限是 32767 字节。条目平均 ~60 字节，
+ * 580 首就会超；超了不会报错，而是被拆包丢掉——表现是"客户端列表少了一截"，
+ * 而且只在歌多的服务器上出现。这是最难查的一类 bug，所以切分规则必须能单测。
+ *
+ * <p><b>两条不变量</b>（测试就盯着这两条）：
+ * <ol>
+ *   <li>所有批次首尾相接、不重不漏，合起来正好是 {@code [0, count)}；</li>
+ *   <li>每批至少含一条——即使单条就超预算也必须单独发出去，**绝不能因为装不下而丢**。</li>
+ * </ol>
+ */
+public final class CatalogBatch {
+
+    private CatalogBatch() {
+    }
+
+    /**
+     * @param costs        每条在包里的字节开销，按发送顺序
+     * @param maxPayload   单包载荷预算（字节）
+     * @param maxPerPacket 单包条目数上限（防超长包）
+     * @return 每批的 `{offset, end}`（end 不含）；空输入返回空表，由调用方单独发"空列表"
+     */
+    public static List<int[]> plan(long[] costs, long maxPayload, int maxPerPacket) {
+        if (costs == null || costs.length == 0) {
+            return Collections.emptyList();
+        }
+        long limit = maxPayload <= 0L ? Long.MAX_VALUE : maxPayload;
+        int perPacket = maxPerPacket <= 0 ? Integer.MAX_VALUE : maxPerPacket;
+        List<int[]> batches = new ArrayList<int[]>();
+        int offset = 0;
+        while (offset < costs.length) {
+            long budget = 0L;
+            int end = offset;
+            while (end < costs.length && end - offset < perPacket) {
+                long cost = Math.max(0L, costs[end]);
+                if (end > offset && budget + cost > limit) {
+                    break;
+                }
+                budget += cost;
+                end++;
+            }
+            batches.add(new int[] {offset, end});
+            offset = end;
+        }
+        return batches;
+    }
+}

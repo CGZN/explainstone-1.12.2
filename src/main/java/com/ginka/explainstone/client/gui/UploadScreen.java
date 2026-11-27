@@ -1,0 +1,323 @@
+package com.ginka.explainstone.client.gui;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import com.ginka.explainstone.client.ClientCatalog;
+import com.ginka.explainstone.client.ClientSetup;
+import com.ginka.explainstone.client.Uploader;
+
+import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.util.math.BlockPos;
+import net.minecraftforge.fml.relauncher.Side;
+import net.minecraftforge.fml.relauncher.SideOnly;
+
+/**
+ * **上传界面（0.12.0）**：本机 {@code music/} 里每一首的去向，一行一个状态。
+ *
+ * <p>五个状态（判定全在 {@link LocalTrackStatus}，这里只画）：
+ * <b>已上传</b>（服务端目录里已有这个名字）/ <b>上传中</b> / <b>重传中</b> / <b>不可上传</b>（附原因）/
+ * <b>可上传</b>。点「可上传」那一行就开始传；**除它以外一律不发包**，只在状态行说原因。
+ *
+ * <p><b>「已上传」在界面上是禁止项</b>：这一行点了不会重传，也不会发出任何包。判定看服务端目录
+ * （服务端权威），所以**目录还没到的那一瞬也不许点**——那时候每行都只能算"不知道"，
+ * 放行等于让刚传完的歌被再传一遍。两道闸：目录未知 → 一律不传；目录已知但这一首已在
+ * 目录里 → 也不传（防止 10 tick 的刷新间隔里点中刚传完的那一行）。
+ *
+ * <p>它单独成一页（而不是塞进主界面），因为主界面只该出现"服务端有的曲目"——两个列表混在一页里，
+ * 又回到了 0.10.x「一页承担两种事实」的老路。
+ */
+@SideOnly(Side.CLIENT)
+public class UploadScreen extends GuiScreen {
+
+    private static final int BTN_BACK = 1;
+    private static final int BTN_RESCAN = 2;
+    private static final int ROW_H = 12;
+    private static final int PAD = 6;
+    private static final int REFRESH_TICKS = 10;
+
+    private final SpeakerScreen parent;
+    private final BlockPos pos;
+    private final List<LocalTrackStatus.Row> rows = new ArrayList<LocalTrackStatus.Row>();
+    private final Set<String> failed = new HashSet<String>();
+    private int scroll;
+    private String status;
+    private long nextRefresh;
+    private String lastUploading;
+    private boolean wasBusy;
+
+    public UploadScreen(SpeakerScreen parent, BlockPos pos) {
+        this.parent = parent;
+        this.pos = pos;
+    }
+
+    @Override
+    public void initGui() {
+        buttonList.clear();
+        buttonList.add(new GuiButton(BTN_RESCAN, PAD, height - 26, 80, 20,
+            I18n.format("gui.explainstone.ui.rescan")));
+        buttonList.add(new GuiButton(BTN_BACK, width - PAD - 80, height - 26, 80, 20,
+            I18n.format("gui.explainstone.ui.back")));
+        reload();
+    }
+
+    @Override
+    public boolean doesGuiPauseGame() {
+        return false;
+    }
+
+    /** Esc / 关闭都回主界面（不是回到游戏）。 */
+    @Override
+    public void onGuiClosed() {
+        if (parent != null) {
+            parent.onUploadScreenClosed();
+        }
+    }
+
+    @Override
+    protected void actionPerformed(GuiButton button) {
+        if (button.id == BTN_BACK) {
+            mc.displayGuiScreen(parent);
+        } else if (button.id == BTN_RESCAN) {
+            reload();
+            setStatus(I18n.format("gui.explainstone.upload.rescanned",
+                String.valueOf(rows.size())));
+        }
+    }
+
+    private void reload() {
+        File dir = ClientSetup.musicDir;
+        File[] files = dir == null ? null : dir.listFiles();
+        List<File> list = new ArrayList<File>();
+        if (files != null) {
+            list.addAll(Arrays.asList(files));
+            Collections.sort(list, new Comparator<File>() {
+                @Override
+                public int compare(File left, File right) {
+                    return left.getName().compareTo(right.getName());
+                }
+            });
+        }
+        rows.clear();
+        rows.addAll(LocalTrackStatus.build(list,
+            ClientCatalog.isKnown() ? new HashSet<String>(ClientCatalog.names()) : null,
+            Uploader.currentName(), failed));
+        int maxScroll = Math.max(0, rows.size() - visibleRows());
+        if (scroll > maxScroll) {
+            scroll = maxScroll;
+        }
+    }
+
+    /** 列表上沿：标题(8) + hint(20) + 进度/排队行(31) 之下。 */
+    private int listTop() {
+        return 44;
+    }
+
+    /**
+     * 列表下沿：状态行在 {@code height-38}（占 9 像素）、按钮在 {@code height-26}，所以列表必须停在
+     * {@code height-46} 之前。
+     *
+     * <p>以前列表一直画到 {@code height-34}、状态行画在 {@code height-12}——正好压在底部两个按钮上，
+     * 提示文字和按钮字叠在一起，谁也看不清（实测 H6 时就卡在这：点了不知道有没有生效）。
+     */
+    private int listBottom() {
+        return height - 46;
+    }
+
+    private int visibleRows() {
+        return Math.max(1, (listBottom() - listTop()) / ROW_H);
+    }
+
+    @Override
+    public void updateScreen() {
+        super.updateScreen();
+        // 上一次传完（不论成败）就把名字记进"失败过"，下次再传显示「重传中」
+        String uploading = Uploader.currentName();
+        if (wasBusy && uploading == null && lastUploading != null) {
+            failed.add(lastUploading);
+        }
+        wasBusy = uploading != null;
+        lastUploading = uploading;
+
+        long now = mc.world == null ? 0L : mc.world.getTotalWorldTime();
+        if (now >= nextRefresh) {
+            nextRefresh = now + REFRESH_TICKS;
+            reload();
+        }
+    }
+
+    @Override
+    protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws java.io.IOException {
+        super.mouseClicked(mouseX, mouseY, mouseButton);
+        if (mouseButton != 0 || mouseY < listTop() || mouseY > listBottom()) {
+            return;
+        }
+        int index = scroll + (mouseY - listTop()) / ROW_H;
+        if (index < 0 || index >= rows.size()) {
+            return;
+        }
+        LocalTrackStatus.Row row = rows.get(index);
+        if (!row.actionable()) {
+            explain(row);
+            return;
+        }
+        // 目录还没到：不知道服务端有没有这一首，放行就可能把「已上传」再传一遍
+        if (!ClientCatalog.isKnown()) {
+            setStatus(I18n.format("gui.explainstone.upload.catalog_pending"));
+            return;
+        }
+        // 目录已知但这一首已经在里面（行是 10 tick 前建的）：同样不发包
+        if (ClientCatalog.contains(row.name)) {
+            setStatus(I18n.format("gui.explainstone.upload.already", row.name));
+            reload();
+            return;
+        }
+        File dir = ClientSetup.musicDir;
+        File file = dir == null ? null : new File(dir, row.name);
+        Uploader.start(file, row.name);
+        failed.remove(row.name);
+        setStatus(I18n.format("msg.explainstone.upload.started", row.name));
+    }
+
+    /** 点了不能传的行：只说一句原因，不发包、不改任何状态。 */
+    private void explain(LocalTrackStatus.Row row) {
+        switch (row.state) {
+            case UPLOADED:
+                setStatus(I18n.format("gui.explainstone.upload.already", row.name));
+                break;
+            case UPLOADING:
+            case RETRYING:
+                setStatus(I18n.format("gui.explainstone.upload.in_progress", row.name));
+                break;
+            case BLOCKED:
+                setStatus(I18n.format("gui.explainstone.upload.blocked." + row.reason, row.name));
+                break;
+            default:
+                break;
+        }
+    }
+
+    @Override
+    public void handleMouseInput() throws java.io.IOException {
+        super.handleMouseInput();
+        int wheel = org.lwjgl.input.Mouse.getEventDWheel();
+        if (wheel == 0) {
+            return;
+        }
+        int maxScroll = Math.max(0, rows.size() - visibleRows());
+        scroll = Math.max(0, Math.min(maxScroll, scroll + (wheel > 0 ? -1 : 1)));
+    }
+
+    @Override
+    protected void keyTyped(char typedChar, int keyCode) throws java.io.IOException {
+        if (keyCode == org.lwjgl.input.Keyboard.KEY_ESCAPE) {
+            mc.displayGuiScreen(parent);
+            return;
+        }
+        super.keyTyped(typedChar, keyCode);
+    }
+
+    private void setStatus(String text) {
+        status = text;
+    }
+
+    @Override
+    public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        drawDefaultBackground();
+        drawCenteredString(fontRenderer, I18n.format("gui.explainstone.upload.title"), width / 2, 8, 0xFFFFFF);
+        fontRenderer.drawString(fontRenderer.trimStringToWidth(
+            I18n.format("gui.explainstone.upload.hint"), width - 2 * PAD), PAD, 20, 0x909090);
+
+        super.drawScreen(mouseX, mouseY, partialTicks);
+
+        drawRect(PAD - 1, listTop() - 1, width - PAD + 1, listBottom() + 1, 0x66000000);
+        // 目录没到：五行一个都判不出来（每行都只能算"不知道"），干脆一条都不画——
+        // 画成「可上传」再拒绝，比不画更像坏了。等服务端答复（通常一两秒）自然就出来
+        if (!ClientCatalog.isKnown()) {
+            fontRenderer.drawString(I18n.format("gui.explainstone.upload.catalog_pending"),
+                PAD + 3, listTop() + 3, 0xFF5555);
+        } else if (rows.isEmpty()) {
+            fontRenderer.drawString(I18n.format("gui.explainstone.upload.empty"), PAD + 3, listTop() + 3, 0xA0A0A0);
+        } else {
+            drawRows();
+        }
+
+        // 顶部进度 / 底部状态行
+        if (Uploader.isBusy()) {
+            int percent = Uploader.progressPercent();
+            String line = percent >= 0
+                ? I18n.format("gui.explainstone.upload.progress", Uploader.currentName(), String.valueOf(percent))
+                : I18n.format("gui.explainstone.upload.progress_unknown", Uploader.currentName());
+            fontRenderer.drawString(line, PAD, 20 + 11, 0xFFFF55);
+        } else if (Uploader.pendingName() != null) {
+            fontRenderer.drawString(I18n.format("gui.explainstone.upload.queued_line", Uploader.pendingName()),
+                PAD, 20 + 11, 0xFFAA00);
+        }
+        // 状态行单独占一行，位置在列表与底部按钮之间（不与按钮重叠）
+        String line = status != null ? status : I18n.format("gui.explainstone.upload.idle");
+        fontRenderer.drawString(fontRenderer.trimStringToWidth(line, width - 2 * PAD),
+            PAD, height - 38, 0xD0D0D0);
+    }
+
+    /** 画列表里的行（目录已知时才调）。 */
+    private void drawRows() {
+        int visible = visibleRows();
+        for (int i = 0; i < visible; i++) {
+            int index = scroll + i;
+            if (index >= rows.size()) {
+                break;
+            }
+            LocalTrackStatus.Row row = rows.get(index);
+            int y = listTop() + i * ROW_H;
+            fontRenderer.drawString(stateText(row), PAD + 2, y + 2, stateColor(row.state));
+            fontRenderer.drawString(row.name, PAD + 56, y + 2, 0xE0E0E0);
+            String size = mib(row.size);
+            fontRenderer.drawString(size, width - PAD - fontRenderer.getStringWidth(size) - 3, y + 2,
+                0x808080);
+        }
+    }
+
+    private String stateText(LocalTrackStatus.Row row) {
+        switch (row.state) {
+            case UPLOADED:
+                return I18n.format("gui.explainstone.upload.state.uploaded");
+            case UPLOADING:
+                return I18n.format("gui.explainstone.upload.state.uploading");
+            case RETRYING:
+                return I18n.format("gui.explainstone.upload.state.retrying");
+            case BLOCKED:
+                return I18n.format("gui.explainstone.upload.state.blocked");
+            default:
+                return I18n.format("gui.explainstone.upload.state.ready");
+        }
+    }
+
+    private int stateColor(LocalTrackStatus.State state) {
+        switch (state) {
+            case UPLOADED:
+                return 0x55FF55;
+            case UPLOADING:
+            case RETRYING:
+                return 0xFFFF55;
+            case BLOCKED:
+                return 0xFF5555;
+            default:
+                return 0xFFFFFF;
+        }
+    }
+
+    private static String mib(long bytes) {
+        if (bytes < 1024L * 1024L) {
+            return (bytes / 1024L) + " KiB";
+        }
+        return (bytes / (1024L * 1024L)) + " MiB";
+    }
+}
