@@ -1,0 +1,30 @@
+# 构建产物
+build/
+out/
+.gradle/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.settings/
+.metadata/
+.classpath
+.project
+bin/
+*.launch
+
+# 运行目录
+run/
+runs/
+
+# 内部文档：发布仓库不收（许可与致谢文件反而必须进仓库，别忽略它们）
+PLAN.md
+R5-UI-存档.txt
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+*.log
+mcmodsrepo/

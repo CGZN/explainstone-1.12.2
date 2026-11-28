@@ -1,0 +1,10 @@
+# 统一换行：源码与配置一律 LF（Java/Gradle 都不挑，但仓库里不要混）
+* text=auto eol=lf
+
+# 二进制
+*.jar binary
+*.png binary
+*.ogg binary
+
+# Windows 脚本保留 CRLF
+*.bat text eol=crlf

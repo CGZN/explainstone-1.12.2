@@ -136,8 +136,3 @@ src/main/java/com/ginka/explainstone/
 
 问题与建议请提到本仓库的 Issues。报告问题时请附上：
 游戏版本、Forge 版本、是否单人、客户端与服务端的模组版本，以及 `logs/latest.log` 里与 `explainstone` 相关的行。
-
-## 反馈
-
-问题与建议请提到本仓库的 Issues。报告问题时请附上：
-游戏版本、Forge 版本、是否单人、客户端与服务端的模组版本，以及 `logs/latest.log` 里与 `explainstone` 相关的行。的，作者参与设计和测试。
