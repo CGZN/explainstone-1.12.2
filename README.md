@@ -1,4 +1,4 @@
-# 讲解石(explainstone)模组
+# 讲解石(explainstone-1.12)模组
 
 注意：本模组是AI写的，作者参与设计和测试。本README.md经过人工校审。
 
