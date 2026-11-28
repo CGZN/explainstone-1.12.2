@@ -18,15 +18,15 @@ public class PlaybackTimelineTest {
     private static final long T0 = 10000L;
 
     private static PlaybackTimeline playing(long nowTick, long durationMs) {
-        PlaybackTimeline timeline = new PlaybackTimeline();
+        PlaybackTimeline timeline = new PlaybackTimeline(PlaybackTimeline.NO_START_DELAY);
         timeline.setDurationMs(durationMs);
-        timeline.play(nowTick);
+        timeline.play(nowTick, PlaybackTimeline.NO_START_DELAY);
         return timeline;
     }
 
     @Test
     public void stoppedHasNoProgress() {
-        PlaybackTimeline timeline = new PlaybackTimeline();
+        PlaybackTimeline timeline = new PlaybackTimeline(PlaybackTimeline.NO_START_DELAY);
         assertEquals(PlaybackState.STOPPED, timeline.state());
         assertEquals(0L, timeline.elapsedAt(T0));
         assertEquals(0L, timeline.elapsedAt(T0 + 1000L));
@@ -57,7 +57,7 @@ public class PlaybackTimelineTest {
         PlaybackTimeline timeline = playing(T0, 0L);
         timeline.pause(T0 + 120L);       // 6.000s
         long resumeAt = T0 + 5000L;
-        timeline.play(resumeAt);         // 过了 4 分钟才点播放
+        timeline.play(resumeAt, PlaybackTimeline.NO_START_DELAY);         // 过了 4 分钟才点播放
 
         assertEquals(6000L, timeline.elapsedAt(resumeAt));
         assertEquals(7000L, timeline.elapsedAt(resumeAt + 20L)); // 再放 1 秒
@@ -68,7 +68,7 @@ public class PlaybackTimelineTest {
     public void playWhilePlayingIsIdempotent() {
         PlaybackTimeline timeline = playing(T0, 0L);
         long elapsed = timeline.elapsedAt(T0 + 100L);
-        timeline.play(T0 + 100L);
+        timeline.play(T0 + 100L, PlaybackTimeline.NO_START_DELAY);
         assertEquals(elapsed, timeline.elapsedAt(T0 + 100L));
         assertEquals(T0, timeline.anchorTick());
     }
@@ -77,8 +77,8 @@ public class PlaybackTimelineTest {
     @Test
     public void stopResetsProgressButKeepsIndex() {
         PlaybackTimeline timeline = playing(T0, 0L);
-        timeline.selectTrack(3, T0);
-        timeline.play(T0);
+        timeline.selectTrack(3, T0, PlaybackTimeline.NO_START_DELAY);
+        timeline.play(T0, PlaybackTimeline.NO_START_DELAY);
         timeline.pause(T0 + 100L);
         timeline.stop();
 
@@ -91,8 +91,8 @@ public class PlaybackTimelineTest {
     @Test
     public void selectTrackResetsProgressAndDuration() {
         PlaybackTimeline timeline = playing(T0, 200_000L);
-        timeline.play(T0 + 500L);
-        timeline.selectTrack(2, T0 + 600L);
+        timeline.play(T0 + 500L, PlaybackTimeline.NO_START_DELAY);
+        timeline.selectTrack(2, T0 + 600L, PlaybackTimeline.NO_START_DELAY);
 
         assertEquals(2, timeline.currentIndex());
         assertEquals(0L, timeline.elapsedAt(T0 + 600L));
@@ -153,8 +153,8 @@ public class PlaybackTimelineTest {
     @Test
     public void advanceAtEndStops() {
         PlaybackTimeline timeline = playing(T0, 10_000L);
-        timeline.selectTrack(2, T0);
-        timeline.play(T0 + 10L);
+        timeline.selectTrack(2, T0, PlaybackTimeline.NO_START_DELAY);
+        timeline.play(T0 + 10L, PlaybackTimeline.NO_START_DELAY);
         assertFalse(timeline.advance(T0 + 400L, 3, false));
         assertEquals(PlaybackState.STOPPED, timeline.state());
         assertEquals(2, timeline.currentIndex());
@@ -163,8 +163,8 @@ public class PlaybackTimelineTest {
     @Test
     public void repeatOneStaysOnSameTrack() {
         PlaybackTimeline timeline = playing(T0, 10_000L);
-        timeline.selectTrack(1, T0);
-        timeline.play(T0 + 10L);
+        timeline.selectTrack(1, T0, PlaybackTimeline.NO_START_DELAY);
+        timeline.play(T0 + 10L, PlaybackTimeline.NO_START_DELAY);
         assertTrue(timeline.advance(T0 + 400L, 3, true));
         assertEquals(1, timeline.currentIndex());
         assertEquals(0L, timeline.elapsedAt(T0 + 400L));
@@ -172,7 +172,7 @@ public class PlaybackTimelineTest {
 
     @Test
     public void advanceOnStoppedDoesNothing() {
-        PlaybackTimeline timeline = new PlaybackTimeline();
+        PlaybackTimeline timeline = new PlaybackTimeline(PlaybackTimeline.NO_START_DELAY);
         assertFalse(timeline.advance(T0, 3, true));
         assertEquals(0, timeline.currentIndex());
     }
@@ -204,7 +204,7 @@ public class PlaybackTimelineTest {
     @Test
     public void snapshotCapturesMoment() {
         PlaybackTimeline timeline = playing(T0, 0L);
-        timeline.selectTrack(1, T0);
+        timeline.selectTrack(1, T0, PlaybackTimeline.NO_START_DELAY);
         timeline.setDurationMs(200_000L); // 换歌后时长要重新拿到（selectTrack 会清成未知）
         PlaybackTimeline.Snapshot snapshot = timeline.snapshot(T0 + 20L);
 
@@ -243,6 +243,47 @@ public class PlaybackTimelineTest {
         PlaybackTimeline timeline = PlaybackTimeline.restore(
             PlaybackState.PLAYING, 0, 120_000L, T0, 0L);
         assertEquals(120_000L, timeline.baseElapsedMs());
+    }
+
+    /**
+     * 决策 BI ②：起播留 1 秒准备时间。
+     *
+     * <p>延迟期内进度停在起点（界面不该画出负进度），锚点到了才按 50ms/tick 前进。
+     * 没有这条，各客户端"收到快照就开始播"，解码慢的那台永远落后，服务端一判曲末就把它切掉。
+     */
+    @Test
+    public void startDelayHoldsProgressUntilAnchor() {
+        PlaybackTimeline timeline = new PlaybackTimeline();
+        timeline.play(T0);
+        assertEquals(0L, timeline.elapsedAt(T0));
+        assertEquals(0L, timeline.elapsedAt(T0 + 19L));
+        assertEquals(0L, timeline.elapsedAt(T0 + 20L));
+        assertEquals(500L, timeline.elapsedAt(T0 + 30L));
+    }
+
+    /** 换歌同样要等：锚点是"新歌开始"的时刻，不是"服务端决定换歌"的时刻。 */
+    @Test
+    public void advanceAlsoWaitsForAnchor() {
+        PlaybackTimeline timeline = new PlaybackTimeline();
+        timeline.setDurationMs(1000L);
+        timeline.play(T0);
+        assertTrue(timeline.advance(T0 + 21L, 3, false));
+        assertEquals(1, timeline.currentIndex());
+        assertEquals(0L, timeline.elapsedAt(T0 + 40L));
+        assertEquals(500L, timeline.elapsedAt(T0 + 51L));
+    }
+
+    /** 延迟期内暂停：进度仍是 0，续播要重新等满 1 秒，而不是"暂停一下就跳过准备期"。 */
+    @Test
+    public void pauseDuringStartDelayKeepsZero() {
+        PlaybackTimeline timeline = new PlaybackTimeline();
+        timeline.play(T0);
+        timeline.pause(T0 + 5L);
+        assertEquals(PlaybackState.PAUSED, timeline.state());
+        assertEquals(0L, timeline.elapsedAt(T0 + 100L));
+        timeline.play(T0 + 200L);
+        assertEquals(0L, timeline.elapsedAt(T0 + 210L));
+        assertEquals(500L, timeline.elapsedAt(T0 + 230L));
     }
 
     /** 三态的 byte 值要稳定：NBT 与网络包都按 ordinal 走。 */

@@ -115,6 +115,7 @@ msg.explainstone.upload.not_ogg=这不是有效的 ogg 音频文件：%1$s（扩
 msg.explainstone.upload.not_ogg_hint=这个文件看着不像真正的 ogg 音频：%1$s（扩展名对、内容不对）。还是会传上去，但服务端大概率会拒收
 
 msg.explainstone.too_far=§c[Explainstone] 距离太远：%1$s 格，上限 %2$s 格；走近一点再试
+msg.explainstone.entry_disabled=§c[Explainstone] 这个入口还不能用（手持物品的入口尚未实现），请直接右键方块
 msg.explainstone.server_status=§7[Explainstone·服务端] %1$s 状态=%2$s playing=%3$s 列表=%4$s 曲目=%5$s 进度=%6$s/%7$s 锚点=%8$s
 
 # ---- 0.12.0 简单界面 / 上传界面 ----
@@ -127,6 +128,7 @@ gui.explainstone.simple.submitting=正在提交，等服务端确认…
 gui.explainstone.simple.submit_timeout=没等到服务端回执，这次提交可能没生效，稍后再试
 gui.explainstone.simple.empty=服务端还没有音频文件（先把 .ogg 放到服务端，或点「上传…」）
 gui.explainstone.simple.no_snapshot=还没收到方块的状态
+gui.explainstone.simple.by=§7（%1$s 操作）
 gui.explainstone.simple.line=正在播放：%1$s ｜ 已勾选 %2$s 首
 gui.explainstone.upload.title=本机曲目（上传）
 gui.explainstone.upload.hint=点「可上传」的行开始上传（已上传的行不重传）；状态：已上传 / 上传中 / 重传中 / 不可上传 / 可上传

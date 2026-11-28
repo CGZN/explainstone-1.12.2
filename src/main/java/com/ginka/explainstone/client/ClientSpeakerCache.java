@@ -47,16 +47,20 @@ public final class ClientSpeakerCache {
         public final int audibleRange;
         public final PlayMode mode;
         public final List<String> tracks;
+        /** 最后一个操作者（玩家名）；空串 = 不知道。**只用于显示**（R6 批 3）。 */
+        public final String operator;
         /** 收到时的本设备 tick，用来累加。 */
         private final long receivedAtTick;
         /** 这一包在路上的时间（tick），限幅 0..{@link #MAX_PACKET_AGE_TICKS}。 */
         private final long packetAgeTicks;
+        /** 收到这一刻离起播锚点还有多久（毫秒）；0 = 立刻可以建源（决策 BI ②）。 */
+        private final long msUntilStartAtReceive;
         /** 收到时的墙上时间，只用于淘汰。 */
         private final long receivedAtWallClock;
 
         Snapshot(PlaybackState state, boolean playing, long elapsedMs, long durationMs, int current,
                  int volume, int audibleRange, PlayMode mode, List<String> tracks,
-                 long receivedAtTick, long serverTick) {
+                 long receivedAtTick, long serverTick, long anchorTick, String operator) {
             this.state = state;
             this.playing = playing;
             this.elapsedMs = elapsedMs;
@@ -67,9 +71,15 @@ public final class ClientSpeakerCache {
             this.current = tracks == null || tracks.isEmpty()
                 ? 0 : Math.max(0, Math.min(current, tracks.size() - 1));
             this.tracks = Collections.unmodifiableList(tracks);
+            this.operator = operator == null ? "" : operator;
             this.receivedAtTick = receivedAtTick;
             long age = serverTick > 0L ? receivedAtTick - serverTick : 0L;
             this.packetAgeTicks = Math.max(0L, Math.min(MAX_PACKET_AGE_TICKS, age));
+            // 服务端把锚点放在"发包时刻 + 起播延迟"，减去包在路上那段，就是本设备还要等多久。
+            long untilAnchorTicks = anchorTick > 0L && serverTick > 0L ? anchorTick - serverTick : 0L;
+            long remainTicks = Math.max(0L,
+                Math.min(MAX_START_DELAY_TICKS, untilAnchorTicks - this.packetAgeTicks));
+            this.msUntilStartAtReceive = remainTicks * 50L;
             this.receivedAtWallClock = System.currentTimeMillis();
         }
 
@@ -83,6 +93,20 @@ public final class ClientSpeakerCache {
             return durationMs > 0L ? Math.min(value, durationMs) : value;
         }
 
+        /**
+         * 还要等多久才该出声（毫秒）；0 = 现在就能建源。
+         *
+         * <p>服务端起播会留 1 秒准备时间（决策 BI ②）。各客户端解码/填缓冲的快慢不同，
+         * 谁先建好谁就先出声——所以统一按锚点排队，而不是"收到快照就播"。
+         */
+        public long msUntilStart(long nowTick) {
+            if (msUntilStartAtReceive <= 0L) {
+                return 0L;
+            }
+            long passed = Math.max(0L, nowTick - receivedAtTick) * 50L;
+            return Math.max(0L, msUntilStartAtReceive - passed);
+        }
+
         /** 服务端正在播的那首；列表为空返回 null。 */
         public String currentTrack() {
             return tracks.isEmpty() ? null : tracks.get(current);
@@ -93,6 +117,8 @@ public final class ClientSpeakerCache {
     private static final int MAX_ENTRIES = 512;
     /** 包年龄补偿的上限（tick）：1 秒。超过就当"两端时钟不同步"，不采信。 */
     private static final long MAX_PACKET_AGE_TICKS = 20L;
+    /** 起播延迟的上限（tick）：2 秒。超过就当坏包/时钟错乱，按"立刻起播"处理。 */
+    private static final long MAX_START_DELAY_TICKS = 40L;
     /** 超过这个时间的条目视为"不会再看的"，优先淘汰。 */
     private static final long STALE_MS = 5L * 60L * 1000L;
 
@@ -110,7 +136,7 @@ public final class ClientSpeakerCache {
         CACHE.put(pos.toImmutable(), new Snapshot(message.getState(), message.isPlaying(),
             message.getElapsedMs(), message.getDurationMs(), message.getCurrent(),
             message.getVolume(), message.getAudibleRange(), PlayMode.byOrdinal(message.getMode()),
-            message.tracks(), now, message.getServerTick()));
+            message.tracks(), now, message.getServerTick(), message.getAnchorTick(), message.getOperator()));
         evictIfNeeded();
     }
 

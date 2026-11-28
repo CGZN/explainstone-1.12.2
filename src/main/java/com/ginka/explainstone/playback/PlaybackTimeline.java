@@ -24,6 +24,22 @@ public final class PlaybackTimeline {
     /** 1 tick = 50ms。写死在这里，别在各处乘 50。 */
     public static final long MILLIS_PER_TICK = 50L;
 
+    /**
+     * 起播前留给客户端准备的时间（决策 BI ②）：1 秒。
+     *
+     * <p><b>为什么要有它</b>：0.12.7 之前，服务端"开始播"的那一刻就是锚点，而各客户端解码、
+     * 填缓冲、建 OpenAL 源要花几百毫秒，于是每台机器真正出声的时刻都不一样——快的先放完，
+     * 慢的还在半途，服务端一判"曲末"就换歌，慢的那台就成了"没播完就切"。
+     *
+     * <p>把锚点放到"现在 + 1 秒"，等于给所有客户端留同一段准备时间，再各自按"锚点 − 现在"
+     * 算出还差多久才出声。**必须与状态包里的 {@code serverTick} 配套**（0.12.7 已有）：
+     * 只加延迟不补时间戳，客户端会提前 1 秒起播，反而先放完。
+     */
+    public static final int START_DELAY_TICKS = 20;
+
+    /** 显式不要延迟：只给单测用，业务路径别传它。 */
+    public static final int NO_START_DELAY = 0;
+
     /** 锚点 <= 0 表示"没有有效锚点"（旧存档 / 刚同步过来的半截数据）。 */
     public static final long NO_ANCHOR = 0L;
 
@@ -33,6 +49,20 @@ public final class PlaybackTimeline {
     private long anchorTick;
     /** 0 = 还不知道（等上传方/上次解码补报）。 */
     private long durationMs;
+
+    /**
+     * 本实例的起播延迟（tick）。业务路径用默认构造器 = {@link #START_DELAY_TICKS}；
+     * 单测传 0，才能断言"调 play 后立刻按 50ms/tick 走"。
+     */
+    private final int startDelayTicks;
+
+    public PlaybackTimeline() {
+        this(START_DELAY_TICKS);
+    }
+
+    public PlaybackTimeline(int startDelayTicks) {
+        this.startDelayTicks = Math.max(0, startDelayTicks);
+    }
 
     /** 供界面/日志使用的只读快照，避免把可变对象传出去。 */
     public static final class Snapshot {
@@ -131,6 +161,15 @@ public final class PlaybackTimeline {
      * </ul>
      */
     public void play(long nowTick) {
+        play(nowTick, startDelayTicks);
+    }
+
+    /**
+     * @param delayTicks 起播延迟（tick）。业务路径一律用 {@link #START_DELAY_TICKS}（决策 BI ②）；
+     *                   单测传 {@link #NO_START_DELAY} 才能断言"调 play 后立刻按 50ms/tick 走"。
+     *                   延迟期内 {@link #elapsedAt} 停在 {@code baseElapsedMs}（负 delta 已被夹到 0）。
+     */
+    public void play(long nowTick, int delayTicks) {
         if (state == PlaybackState.PLAYING) {
             return;
         }
@@ -138,7 +177,7 @@ public final class PlaybackTimeline {
             baseElapsedMs = 0L;
         }
         state = PlaybackState.PLAYING;
-        anchorTick = Math.max(1L, nowTick);
+        anchorTick = Math.max(1L, nowTick + Math.max(0, delayTicks));
     }
 
     /** 暂停：把"现在"冻进 {@code base}，清锚点。进度不丢。 */
@@ -166,9 +205,14 @@ public final class PlaybackTimeline {
 
     /** 换一首：索引由调用方给（列表推进/点选），进度从头开始。 */
     public void selectTrack(int index, long nowTick) {
+        selectTrack(index, nowTick, START_DELAY_TICKS);
+    }
+
+    /** @param delayTicks 同 {@link #play(long, int)}：换歌也要给客户端准备时间。 */
+    public void selectTrack(int index, long nowTick, int delayTicks) {
         currentIndex = Math.max(0, index);
         baseElapsedMs = 0L;
-        anchorTick = Math.max(1L, nowTick);
+        anchorTick = Math.max(1L, nowTick + Math.max(0, delayTicks));
         durationMs = 0L;
     }
 
@@ -198,14 +242,14 @@ public final class PlaybackTimeline {
         }
         if (repeatOne) {
             baseElapsedMs = 0L;
-            anchorTick = Math.max(1L, nowTick);
+            anchorTick = Math.max(1L, nowTick + startDelayTicks);
             state = PlaybackState.PLAYING;
             return true;
         }
         if (currentIndex + 1 < trackCount) {
             currentIndex++;
             baseElapsedMs = 0L;
-            anchorTick = Math.max(1L, nowTick);
+            anchorTick = Math.max(1L, nowTick + startDelayTicks);
             durationMs = 0L;
             state = PlaybackState.PLAYING;
             return true;

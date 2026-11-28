@@ -2,7 +2,11 @@ package com.ginka.explainstone.client;
 
 import java.io.File;
 
+import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.net.PacketClientHello;
+import com.ginka.explainstone.net.Protocol;
 
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.client.ClientCommandHandler;
@@ -32,6 +36,13 @@ public final class ClientSetup {
      * 就分不清哪些是本地曲源、哪些是缓存，`/es reload` 与上传源也会互相污染。
      */
     public static File cacheDir;
+    /**
+     * 这次连接上报过 {@code ClientHello} 没有（R6 批 3）。
+     *
+     * <p>不用登录事件而用 tick 里的"第一次看到玩家"：1.12.2 的登录事件在单人/多人两条路径上
+     * 触发时机不一样，而 {@code player != null} 是所有路径的共同点。离开世界时清掉。
+     */
+    private static boolean helloSent;
 
     private ClientSetup() {
     }
@@ -90,7 +101,18 @@ public final class ClientSetup {
                 // 上传任务：换世界/断线时作废，其余时候推进分片（b3）
                 if (Minecraft.getMinecraft().world == null || Minecraft.getMinecraft().player == null) {
                     Uploader.reset();
+                    // 换服/回主菜单时把上一个服的身份清掉，否则单人里的 OP 会带进别人的服
+                    if (helloSent || ClientSession.isKnown()) {
+                        helloSent = false;
+                        ClientSession.reset();
+                    }
                 } else {
+                    // R6 批 3：每次连接报一次协议版本。服务端据此提醒"两侧版本不一致"
+                    if (!helloSent) {
+                        helloSent = true;
+                        ModNetwork.sendToServer(
+                            new PacketClientHello(Protocol.PROTOCOL_VERSION, Explainstone.VERSION));
+                    }
                     Uploader.tick();
                     // 投放口新文件自动上传（0.10.12）：一趟只处理一个，与手工上传共用同一条通道
                     AutoUploader.tick();

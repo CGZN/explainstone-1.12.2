@@ -7,7 +7,9 @@ import java.util.Set;
 
 import com.ginka.explainstone.client.ClientCatalog;
 import com.ginka.explainstone.client.ClientSpeakerCache;
+import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.speaker.PlayMode;
+import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketSpeakerAction;
 
 import net.minecraft.client.gui.GuiButton;
@@ -120,8 +122,14 @@ public class SpeakerScreen extends GuiScreen {
         buttonList.add(new GuiButton(BTN_CLOSE, left, y, LEFT_W, 20, I18n.format("gui.explainstone.ui.close")));
 
         // 播放模式：右上角，点一下在"顺序 → 单曲循环"之间切（决策 BK）
-        modeButton = new GuiButton(BTN_MODE, width - PAD - MODE_W, 4, MODE_W, 16, modeLabel());
+        // 高度必须 ≥20：GuiButton 的贴图是 20px，之前传 16 会把底边裁掉（实测"最下面一部分显示不出来"）
+        modeButton = new GuiButton(BTN_MODE, width - PAD - MODE_W, 2, MODE_W, 20, modeLabel());
         buttonList.add(modeButton);
+
+        // 打开界面就要一份状态（0.13.1）。服务端只在"状态变化"时推快照，方块静止时永远不推——
+        // 于是刚进服、或者一块停着的方块，界面会一直写着"还没收到方块的状态"。
+        // 这里主动要一次，代价是一个几十字节的包，换来界面一定有位子显示列表与进度。
+        ModNetwork.sendToServer(PacketSpeakerAction.requestState(pos));
 
         int fieldY = height - 26;
         volumeField = new GuiTextField(0, fontRenderer, left + 30, fieldY, FIELD_W, 16);
@@ -509,7 +517,7 @@ public class SpeakerScreen extends GuiScreen {
         return I18n.format("gui.explainstone.title");
     }
 
-    /** 没有临时文案时显示：正在播什么 / 勾了几首。 */
+    /** 没有临时文案时显示：正在播什么 / 勾了几首（暂停时补一句是谁按的，R6 批 3）。 */
     private String currentLine() {
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
         if (snapshot == null) {
@@ -517,7 +525,12 @@ public class SpeakerScreen extends GuiScreen {
         }
         String track = snapshot.current >= 0 && snapshot.current < snapshot.tracks.size()
             ? snapshot.tracks.get(snapshot.current) : "—";
-        return I18n.format("gui.explainstone.simple.line", track, String.valueOf(checked.size()));
+        String line = I18n.format("gui.explainstone.simple.line", track, String.valueOf(checked.size()));
+        // 「由 X 暂停」：只在真的暂停且知道是谁的时候加。播放中/停止时没有归属可谈
+        if (snapshot.state == PlaybackState.PAUSED && !snapshot.operator.isEmpty()) {
+            line = line + " " + I18n.format("gui.explainstone.simple.by", snapshot.operator);
+        }
+        return line;
     }
 
     /** 上传界面关闭时回来，列表可能已经有新曲目了。 */

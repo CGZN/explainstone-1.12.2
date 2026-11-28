@@ -2,8 +2,8 @@ package com.ginka.explainstone.block;
 
 import java.util.Locale;
 
-import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketOpenSpeaker;
+import com.ginka.explainstone.net.Protocol;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
 
 import net.minecraft.block.Block;
@@ -156,7 +156,8 @@ public class SpeakerBlock extends Block {
                     "8"));
                 return true;
             }
-            ModNetwork.sendTo(serverPlayer, new PacketOpenSpeaker(pos));
+            // 走统一的入口发送点：ITEM 之类的未实现来源在那一处就拒收并留痕（PLAN §4.8）
+            PacketOpenSpeaker.sendEntry(serverPlayer, pos, Protocol.SOURCE_BLOCK);
         }
         return true;
     }

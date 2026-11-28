@@ -19,7 +19,11 @@ import com.ginka.explainstone.client.TrackLibrary;
 import com.ginka.explainstone.logic.GainBudget;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketSpeakerAction;
+import com.ginka.explainstone.net.PacketSyncRequest;
+import com.ginka.explainstone.net.PacketSyncState;
+import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.playback.SeekPlan;
+import com.ginka.explainstone.playback.SkipBudget;
 import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
 
@@ -92,6 +96,14 @@ public final class PlaybackEngine {
     private static final Map<BlockPos, Long> RESUME_PENDING = new HashMap<BlockPos, Long>();
     /** 等快照的上限（tick）：60 tick ≈ 3 秒，正常几十毫秒就回来。 */
     private static final int RESUME_TIMEOUT_TICKS = 60;
+    /** 对账周期：5 秒（决策 W）。 */
+    private static final int SYNC_INTERVAL_TICKS = 100;
+    /** 包年龄补偿上限（tick），与状态快照同一口径。 */
+    private static final long SYNC_MAX_AGE_TICKS = 20L;
+    /** 每个方块最后一次对账请求的序号：只认自己最后发出的那个。 */
+    private static final Map<BlockPos, Integer> SYNC_SEQ = new HashMap<BlockPos, Integer>();
+    /** 每个方块下一次该发对账的 tick。 */
+    private static final Map<BlockPos, Long> SYNC_NEXT_AT = new HashMap<BlockPos, Long>();
     private static long lastEmptyDiagTick = Long.MIN_VALUE / 2L;
 
     private PlaybackEngine() {
@@ -328,6 +340,7 @@ public final class PlaybackEngine {
         int skippedNoTrack = 0;
         int skippedSilent = 0;
         int skippedSuspended = 0;
+        int skippedStarting = 0;
 
         for (BlockPos pos : SPEAKERS) {
             if (!minecraft.world.isBlockLoaded(pos)) {
@@ -389,6 +402,12 @@ public final class PlaybackEngine {
                 continue;
             }
             playingSeen++;
+            // 起播/换歌有 1 秒准备时间（决策 BI ②）：锚点还没到的方块，这一 tick 不建源。
+            // 不这样做的话，解码快的那台先出声，服务端一判曲末就把慢的那台切掉。
+            if (snapshot != null && snapshot.msUntilStart(now) > 0L) {
+                skippedStarting++;
+                continue;
+            }
             Group group = fresh.get(track);
             if (group == null) {
                 group = new Group(track);
@@ -399,6 +418,7 @@ public final class PlaybackEngine {
             long serverDurationMs = snapshot != null ? snapshot.durationMs : 0L;
             PlayMode mode = snapshot != null ? snapshot.mode : speaker.getMode();
             group.collect(pos, amplitude, elapsedMs, serverDurationMs, mode == PlayMode.REPEAT_ONE);
+            requestSync(pos, now);
             spawnNotes(minecraft, pos);
         }
 
@@ -438,7 +458,9 @@ public final class PlaybackEngine {
 
         // 诊断：有方块在播、却一个组都没建起来——这是"点了播放没声音且日志空白"的唯一形态，
         // 每 40 tick 最多一行，避免刷屏
-        if (playingSeen > 0 && GROUPS.isEmpty() && now - lastEmptyDiagTick >= DIAG_INTERVAL) {
+        // 起播等待期内没有源是**正常现象**，不能报成故障
+        if (playingSeen > 0 && GROUPS.isEmpty() && skippedStarting == 0
+            && now - lastEmptyDiagTick >= DIAG_INTERVAL) {
             lastEmptyDiagTick = now;
             System.err.println("[Explainstone] 有 " + playingSeen + " 块在播但没有建声源："
                 + "无曲目名 " + skippedNoTrack + " 块、振幅为 0 " + skippedSilent + " 块、Esc 挂起/等快照 "
@@ -447,10 +469,101 @@ public final class PlaybackEngine {
         }
     }
 
+    // ------------------------------------------------------------------ 5 秒对账（R6）
+
+    /** 找到包含这个方块的组。 */
+    private static Group groupAt(BlockPos pos) {
+        for (Group group : GROUPS.values()) {
+            if (group.members.contains(pos)) {
+                return group;
+            }
+        }
+        return null;
+    }
+
+    /** 每 5 秒问一次服务端"这首该在播到哪"（决策 W 的兜底那条腿）。 */
+    private static void requestSync(BlockPos pos, long now) {
+        Long next = SYNC_NEXT_AT.get(pos);
+        if (next != null && now < next.longValue()) {
+            return;
+        }
+        Group group = groupAt(pos);
+        if (group == null || group.source == null) {
+            return;
+        }
+        SYNC_NEXT_AT.put(pos, now + SYNC_INTERVAL_TICKS);
+        Integer previous = SYNC_SEQ.get(pos);
+        int seq = (previous == null ? 0 : previous.intValue()) + 1;
+        SYNC_SEQ.put(pos, seq);
+        ModNetwork.sendToServer(new PacketSyncRequest(pos, seq, group.enginePositionMs()));
+    }
+
+    /**
+     * 收到权威进度：**只在这里决定要不要动声源**。
+     *
+     * <p>分级交给 {@link SeekPlan}：偏差 ≤750ms 只改界面数字；往前追用解码丢弃；
+     * 往回退只能重开文件（AL 的源没有"倒退"）。三种都由决策 W 定，这里只负责执行。
+     */
+    public static void acceptSync(PacketSyncState message) {
+        BlockPos pos = message.getPos();
+        Integer seq = SYNC_SEQ.get(pos);
+        if (seq == null || seq.intValue() != message.getSeq()) {
+            return; // 过期回包：网络抖动时前一次可能比后一次晚到
+        }
+        Group group = groupAt(pos);
+        if (group == null || group.source == null) {
+            return; // 还没建源：起播等待期里不要乱动
+        }
+        Minecraft minecraft = Minecraft.getMinecraft();
+        long now = minecraft.world == null ? 0L : minecraft.world.getTotalWorldTime();
+        long age = message.getServerTick() > 0L ? now - message.getServerTick() : 0L;
+        age = Math.max(0L, Math.min(SYNC_MAX_AGE_TICKS, age));
+        long target = message.getState() == PlaybackState.PLAYING
+            ? message.getElapsedMs() + age * 50L
+            : message.getElapsedMs();
+        if (message.getDurationMs() > 0L) {
+            target = Math.min(target, message.getDurationMs());
+        }
+        long enginePos = group.enginePositionMs();
+        SeekPlan plan = SeekPlan.decide(enginePos, target);
+        if (plan.action() == SeekPlan.Action.NONE) {
+            group.elapsedMs = target;
+            return;
+        }
+        System.err.println("[Explainstone] 对账 曲目「" + group.track + "」本机 " + enginePos
+            + "ms 服务端 " + target + "ms 差 " + (target - enginePos) + "ms → " + plan.action());
+        if (plan.action() == SeekPlan.Action.SKIP_FORWARD) {
+            group.pendingSkipMs += plan.skipMs();
+            return;
+        }
+        group.dispose();
+        group.elapsedMs = target;
+        group.pendingSkipMs = 0L;
+    }
+
+    /** 从流里解码丢弃，直到补上 {@code pendingSkipMs}。 */
+    private static void skipForward(Group group) {
+        while (group.pendingSkipMs > 0L) {
+            byte[] chunk = group.stream.pollChunk();
+            if (chunk == null) {
+                group.pendingSkipMs = 0L;
+                return;
+            }
+            long ms = SkipBudget.millisOf(chunk.length, group.stream.channels(),
+                group.stream.sampleRate());
+            group.pendingSkipMs -= Math.max(1L, ms);
+        }
+    }
+
     /** 让一个分组在 AL 里有一个在播的源，并跟上当前增益与位置。 */
     private static void drive(Group group, float gain) {
         reportDurationIfNeeded(group);
         group.gain = gain;
+
+        // 对账判定"落后太多"时先解码丢弃差额，而不是重建声源（决策 W）
+        if (group.pendingSkipMs > 0L && group.source != null && group.stream != null) {
+            skipForward(group);
+        }
 
         // 文件可能是**后到的**（多人下这首刚从服务端下载下来）：每 tick 重查一次，
         // 下载完成就能直接出声，不必等换曲或重进世界。
@@ -517,6 +630,7 @@ public final class PlaybackEngine {
                 System.err.println("[Explainstone] 曲目「" + group.track + "」起播点 "
                     + group.elapsedMs + "ms 落在曲末（时长 " + durationMs + "ms），改从头播");
             }
+            group.startOffsetMs = startMs;
             group.stream = new OggStream(group.file, startMs);
             group.source = new AlStreamSource(group.stream.channels(), group.stream.sampleRate());
             fill(group.source, group.stream);
@@ -715,6 +829,10 @@ public final class PlaybackEngine {
         float dominantAmplitude = -1f;
         BlockPos anchor;
         long elapsedMs;
+        /** 建源时的起播点（毫秒）：真实位置 = startOffsetMs + source.positionMs()。 */
+        long startOffsetMs;
+        /** 还差多少毫秒要从流里解码丢弃（对账判定"落后太多"时用，决策 W 要求不重建声源）。 */
+        long pendingSkipMs;
         /** 服务端给的曲目时长（0 = 还不知道）。起播的结尾保护区优先用它，本地还没扫出来也能兜住。 */
         long serverDurationMs;
         boolean repeatOne;
@@ -766,6 +884,12 @@ public final class PlaybackEngine {
             this.repeatOne = other.repeatOne;
             this.members.clear();
             this.members.addAll(other.members);
+        }
+
+        /** 真实播放位置（毫秒）：起播点 + 源自身已播的样本数。 */
+        long enginePositionMs() {
+            long inSource = source == null ? 0L : source.positionMs();
+            return startOffsetMs + Math.max(0L, inSource);
         }
 
         boolean isFinished() {

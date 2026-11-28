@@ -52,19 +52,32 @@ public class SeekPlanTest {
         assertEquals(65_000L, plan.targetMs());
     }
 
-    /** 目标在当前之前（别人重播/切歌/拖回）：没有"倒退"，只能重开文件再跳过。 */
+    /** 目标远在当前之前（别人重播/切歌/拖回）：没有"倒退"，只能重开文件再跳过。 */
     @Test
-    public void backwardTargetRequiresRestart() {
+    public void largeBackwardJumpRequiresRestart() {
         SeekPlan plan = SeekPlan.decide(60_000L, 10_000L);
         assertEquals(SeekPlan.Action.RESTART_AND_SKIP, plan.action());
         assertEquals(10_000L, plan.skipMs());
         assertTrue(plan.isSeekNeeded());
     }
 
-    /** 只往回 1ms 也必须重开——AL 的源不能倒退。 */
+    /**
+     * 只超前 1ms **不许**重开——实测（S1）这条正是"每 5 秒断一次"的来源：
+     * 客户端位置跟真实时间走、目标位置按 tick 累加，落后一点点超前一点点都是常态。
+     */
     @Test
-    public void oneMillisecondBackwardStillRestarts() {
-        assertEquals(SeekPlan.Action.RESTART_AND_SKIP, SeekPlan.decide(10_000L, 9_999L).action());
+    public void tinyBackwardDriftIsIgnored() {
+        assertEquals(SeekPlan.Action.NONE, SeekPlan.decide(10_000L, 9_999L).action());
+        assertEquals(SeekPlan.Action.NONE, SeekPlan.decide(10_000L, 9_900L).action());
+        assertEquals(SeekPlan.Action.NONE, SeekPlan.decide(10_000L, 9_000L).action());
+    }
+
+    /** 超前到重开门槛（2 秒）以外才动手：那时已经能听出"两边不是同一句"。 */
+    @Test
+    public void largeBackwardDriftRestarts() {
+        assertEquals(SeekPlan.Action.RESTART_AND_SKIP, SeekPlan.decide(10_000L, 7_000L).action());
+        assertEquals(SeekPlan.Action.NONE,
+            SeekPlan.decide(10_000L, 10_000L - SeekPlan.RESTART_TOLERANCE_MS).action());
     }
 
     @Test

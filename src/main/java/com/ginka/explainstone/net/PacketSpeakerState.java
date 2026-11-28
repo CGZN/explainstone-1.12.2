@@ -12,6 +12,7 @@ import com.ginka.explainstone.playback.PlaybackState;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.math.BlockPos;
+import net.minecraftforge.fml.common.network.ByteBufUtils;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
@@ -57,6 +58,10 @@ public class PacketSpeakerState implements IMessage {
     private byte mode;
     /** 发包瞬间的服务端世界时间（tick）。0 = 没带（旧包）。 */
     private long serverTick;
+    /** 时间轴锚点（服务端世界时间）。0.13 起带：客户端据此算"还要等多久才出声"（决策 BI ②）。 */
+    private long anchorTick;
+    /** 最后一个操作者（玩家名）。空串 = 不知道。**只用于显示**，不参与权限判定（R6 批 3）。 */
+    private String operator = "";
     private List<String> tracks = Collections.emptyList();
 
     public PacketSpeakerState() {
@@ -65,7 +70,7 @@ public class PacketSpeakerState implements IMessage {
     public PacketSpeakerState(BlockPos pos, PlaybackState state, boolean playing,
                               long elapsedMs, long durationMs, int current,
                               int volume, int audibleRange, byte mode, List<String> tracks,
-                              long serverTick) {
+                              long serverTick, long anchorTick, String operator) {
         this.pos = pos.toLong();
         this.state = (byte) state.ordinal();
         this.playing = playing;
@@ -76,6 +81,8 @@ public class PacketSpeakerState implements IMessage {
         this.audibleRange = audibleRange;
         this.mode = mode;
         this.serverTick = Math.max(0L, serverTick);
+        this.anchorTick = Math.max(0L, anchorTick);
+        this.operator = operator == null ? "" : operator;
         this.tracks = tracks == null ? Collections.<String>emptyList() : new ArrayList<String>(tracks);
     }
 
@@ -126,6 +133,16 @@ public class PacketSpeakerState implements IMessage {
         return serverTick;
     }
 
+    /** 服务端时间轴的锚点；0 = 没带（旧包，按"立刻起播"处理）。 */
+    public long getAnchorTick() {
+        return anchorTick;
+    }
+
+    /** 最后一个操作者；空串 = 不知道（旧包 / 旧存档）。 */
+    public String getOperator() {
+        return operator == null ? "" : operator;
+    }
+
     @Override
     public void fromBytes(ByteBuf buffer) {
         pos = buffer.readLong();
@@ -147,6 +164,9 @@ public class PacketSpeakerState implements IMessage {
         }
         tracks = names;
         serverTick = buffer.isReadable(8) ? buffer.readLong() : 0L;
+        anchorTick = buffer.isReadable(8) ? buffer.readLong() : 0L;
+        // 追加在最后：老包读到这儿没有字节，就当"不知道谁动的"
+        operator = buffer.isReadable(1) ? ByteBufUtils.readUTF8String(buffer) : "";
     }
 
     @Override
@@ -167,6 +187,8 @@ public class PacketSpeakerState implements IMessage {
             buffer.writeBytes(bytes);
         }
         buffer.writeLong(serverTick);
+        buffer.writeLong(anchorTick);
+        ByteBufUtils.writeUTF8String(buffer, getOperator());
     }
 
     public static class Handler implements IMessageHandler<PacketSpeakerState, IMessage> {

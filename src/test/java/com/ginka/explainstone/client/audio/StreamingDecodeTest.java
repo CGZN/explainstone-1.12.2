@@ -11,12 +11,12 @@ import org.junit.Assume;
 import org.junit.Test;
 
 /**
- * 用**真实 ogg**验证流式解码链。
+ * 用**真实 ogg**验证新的流式解码链（R2 的核心风险点）。
  *
- * <p>为什么走环境变量而不是放进 {@code src/test/resources}：一首 4MB 的音频不该进仓库。
- * 需要验证时自己指一个本地 ogg：
+ * <p>为什么走环境变量而不是放进 {@code src/test/resources}：一首 4MB 的音频不该进仓库
+ * （旧存档式的仓库膨胀问题）。本设备验证时这样跑：
  * <pre>
- *   EXPLAINSTONE_TEST_OGG="/path/to/some-track.ogg" \
+ *   EXPLAINSTONE_TEST_OGG="D:/PCL2/.minecraft/versions/1.12.2-Forge_Dev/config/explainstone/music/C418 - Sweden.ogg" \
  *     gradle test --tests "com.ginka.explainstone.client.audio.StreamingDecodeTest" --offline
  * </pre>
  * 没设变量时这条用例自动跳过（{@link Assume}），CI/别人的机器上不会红。

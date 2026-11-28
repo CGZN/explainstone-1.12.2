@@ -23,7 +23,7 @@ public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "0.12.10";
+    public static final String VERSION = "0.13.1";
 
     /** preInit 时记录，供客户端初始化使用（1.12.2 没有 FMLPaths）。 */
     public static File configDir;

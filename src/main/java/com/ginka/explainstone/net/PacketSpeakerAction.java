@@ -242,19 +242,25 @@ public class PacketSpeakerAction implements IMessage {
         }
         SpeakerTileEntity tile = (SpeakerTileEntity) raw;
 
+        // 归属（R6 批 3）：只有"动过它"才算——要快照、查状态、报时长都不算，
+        // 否则站在旁边听歌的人每 5 秒一次对账，会把「谁暂停的」刷成他自己
+        if (action != REQUEST_STATE && action != QUERY && action != REPORT_DURATION) {
+            tile.setLastOperator(player.getName());
+        }
+
         switch (action) {
             case SET_TRACKS: {
                 List<String> incoming = parseTracks(text);
                 // 记一行：谁在什么时候把列表改成了多少首。0 首的包是"静默清空"的唯一嫌疑，
                 // 必须能在日志里认出来（0.8.6 实测：/es play 之后列表莫名变 0）
-                System.err.println("[Explainstone] SET_TRACKS pos=" + pos + " 收到 " + incoming.size()
+                System.err.println("[Explainstone] SET_TRACKS pos=" + pos + " by=" + player.getName() + " 收到 " + incoming.size()
                     + " 首" + (incoming.isEmpty() ? "（空包！会清空列表）"
                         : "，首=" + incoming.get(0)));
                 tile.setTracks(incoming);
                 // 当前那首被删掉 / 列表被清空 → setTracks 已把进度作废，
                 // 这里把 playing 一起落下，别让它在 Ticker 之前多响半秒
                 if (tile.state() != PlaybackState.PLAYING) {
-                    setPlaying(world, pos, state, false);
+                    setPlaying(world, pos, state, false, player.getName());
                 }
                 // 界面不做乐观更新（PLAN 4.7）：只认这条回执才把草稿转正。
                 // 回**清洗过**的结果（去重、限长、非法名已丢），客户端直接采信。
@@ -296,8 +302,8 @@ public class PacketSpeakerAction implements IMessage {
                 } else {
                     tile.play(now);
                 }
-                setPlaying(world, pos, state, true);
-                System.err.println("[Explainstone] 播放 pos=" + pos + " 曲目「" + tile.currentTrack()
+                setPlaying(world, pos, state, true, player.getName());
+                System.err.println("[Explainstone] 播放 pos=" + pos + " by=" + player.getName() + " 曲目「" + tile.currentTrack()
                     + "」列表 " + tile.tracks().size() + " 首 音量 " + tile.getVolume());
                 break;
             case PAUSE:
@@ -306,12 +312,12 @@ public class PacketSpeakerAction implements IMessage {
                     return;
                 }
                 tile.pause(world.getTotalWorldTime());
-                setPlaying(world, pos, state, false);
+                setPlaying(world, pos, state, false, player.getName());
                 break;
             case STOP:
                 // 停止才归零并回到第一首
                 tile.stop(world.getTotalWorldTime());
-                setPlaying(world, pos, state, false);
+                setPlaying(world, pos, state, false, player.getName());
                 break;
             case REQUEST_STATE:
                 // 只发给请求者：他自己看不到的方块没必要推送
@@ -387,12 +393,14 @@ public class PacketSpeakerAction implements IMessage {
     }
 
     /** {@code playing} 只由服务端写（决策 B），客户端通过包请求，不能直接改 blockstate。 */
-    private static void setPlaying(World world, BlockPos pos, IBlockState state, boolean playing) {
+    private static void setPlaying(World world, BlockPos pos, IBlockState state, boolean playing,
+                                   String who) {
         if (state.getValue(SpeakerBlock.PLAYING).booleanValue() == playing) {
             return;
         }
-        // 记一行：playing 的每次翻转都要能在日志里对上，否则"客户端没声音"永远说不清是谁没发
-        System.err.println("[Explainstone] playing " + pos + " → " + playing);
+        // 记一行：playing 的每次翻转都要能在日志里对上，否则"客户端没声音"永远说不清是谁没发。
+        // 0.13.1 起带上操作者——S3 要验"谁按的暂停"，只记时间点没法判定归属。
+        System.err.println("[Explainstone] playing " + pos + " → " + playing + " by=" + who);
         world.setBlockState(pos, state.withProperty(SpeakerBlock.PLAYING, Boolean.valueOf(playing)), 3);
     }
 }

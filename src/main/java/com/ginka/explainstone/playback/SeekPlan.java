@@ -31,6 +31,19 @@ public final class SeekPlan {
     /** 起播点离曲末小于这个距离时，改从 0 开始（见 {@link #restartTarget}）。 */
     public static final long TAIL_GUARD_MS = 500L;
 
+    /**
+     * 「本机超前」要超到这个数才值得重开声源。
+     *
+     * <p>超前没有廉价的修法：AL 的源不能倒退，唯一手段是关闭重开，代价是可听见的断点
+     * （几百毫秒的静音 + 重新填缓冲）。所以这道门槛比 {@link #DEFAULT_TOLERANCE_MS} 高一个量级——
+     * 宁可让玩家比服务端早一两秒，也不要每 5 秒断一次。
+     *
+     * <p>**这个偏差是结构性的**：本机位置取自 AL 已播采样（跟真实时间走），目标位置按客户端 tick
+     * 累加（20 tick/秒，卡一下就走慢）。服务端过载时客户端 tick 更容易掉，超前会更明显——
+     * 这正是"服务器忙的时候尤其频繁中断"的来源。
+     */
+    public static final long RESTART_TOLERANCE_MS = 2000L;
+
     public enum Action {
         /** 不动声源。 */
         NONE,
@@ -51,7 +64,11 @@ public final class SeekPlan {
     }
 
     public static SeekPlan decide(long enginePositionMs, long targetMs) {
-        return decide(enginePositionMs, targetMs, DEFAULT_TOLERANCE_MS);
+        return decide(enginePositionMs, targetMs, DEFAULT_TOLERANCE_MS, RESTART_TOLERANCE_MS);
+    }
+
+    public static SeekPlan decide(long enginePositionMs, long targetMs, long toleranceMs) {
+        return decide(enginePositionMs, targetMs, toleranceMs, RESTART_TOLERANCE_MS);
     }
 
     /**
@@ -80,20 +97,28 @@ public final class SeekPlan {
      * @param targetMs         服务端认为应该在哪
      * @param toleranceMs      允许不动的偏差；<=0 表示"必须精确"
      */
-    public static SeekPlan decide(long enginePositionMs, long targetMs, long toleranceMs) {
+    public static SeekPlan decide(long enginePositionMs, long targetMs, long toleranceMs,
+                                  long restartToleranceMs) {
         long safeTarget = Math.max(0L, targetMs);
         long safeEngine = Math.max(0L, enginePositionMs);
         long tolerance = Math.max(0L, toleranceMs);
+        long restartTolerance = Math.max(0L, restartToleranceMs);
 
-        if (safeTarget < safeEngine) {
-            // 往回退：AL 的源没有"倒退"，只能关掉重开、解码丢弃到目标
-            return new SeekPlan(Action.RESTART_AND_SKIP, safeTarget, safeTarget);
-        }
+        // diff > 0：本机落后（要往前追）；diff < 0：本机超前（只能靠重开往回拉）
         long diff = safeTarget - safeEngine;
-        if (diff <= tolerance) {
+        if (Math.abs(diff) <= tolerance) {
             return new SeekPlan(Action.NONE, safeTarget, 0L);
         }
-        return new SeekPlan(Action.SKIP_FORWARD, safeTarget, diff);
+        if (diff > 0L) {
+            return new SeekPlan(Action.SKIP_FORWARD, safeTarget, diff);
+        }
+        // 超前：重开的代价是一次可听见的断点，所以门槛远高于容差。
+        // 0.13.1 之前这里没有这道判断，导致「本机比服务端早 9ms」也整源重开——
+        // 实测每 5 秒一次，听感就是"播放频繁中断"（S1）。
+        if (-diff <= restartTolerance) {
+            return new SeekPlan(Action.NONE, safeTarget, 0L);
+        }
+        return new SeekPlan(Action.RESTART_AND_SKIP, safeTarget, safeTarget);
     }
 
     public Action action() {

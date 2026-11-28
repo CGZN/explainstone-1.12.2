@@ -56,6 +56,22 @@ public final class ModNetwork {
     private static final int ID_OPEN_SPEAKER = 15;
     /** 服务端 → 客户端：你提交的列表已落盘（R5 的 Send 回执）。 */
     private static final int ID_PLAYLIST_COMMITTED = 16;
+    /**
+     * R6 的 5 秒对账：20 = 客户端问"该在哪"，21 = 服务端回答权威进度。
+     *
+     * <p>**20/21 自 0.13.0 起占用**，原规划给 `NearbySnapshot` 的 id 顺延到 22 起。
+     * 17 已退役、18/19 留给 1.0 之后的 `ClearDeleted` / `Blacklist`，都不要动。
+     */
+    private static final int ID_SYNC_REQUEST = 20;
+    private static final int ID_SYNC_STATE = 21;
+    /**
+     * R6 批 3 的握手：3 = 客户端报协议版本（C→S），4 = 服务端回协议版本 + OP 位 + 会话 id（S→C）。
+     *
+     * <p>这两个 id 是 1.0 规划里最早预留的两个（见 PLAN §4.4「规划中」），**自 0.13.0 起占用**。
+     * 它们只交换"我们是不是同一代"和"谁是管理员"，不参与任何数据同步。
+     */
+    private static final int ID_CLIENT_HELLO = 3;
+    private static final int ID_SERVER_HELLO = 4;
     /** 服务端 → 客户端：请打开讲解石界面。 */
     /**
      * id 1 曾是 {@code PacketOpenSpeaker}（旧界面）。**已退役，不要复用**——
@@ -97,6 +113,16 @@ public final class ModNetwork {
             ID_UPLOAD_DONE, Side.SERVER);
         net.registerMessage(PacketUploadReply.Handler.class, PacketUploadReply.class,
             ID_UPLOAD_REPLY, Side.CLIENT);
+        // R6：5 秒对账（C→S 问、S→C 答）。只读，不改任何状态
+        net.registerMessage(PacketSyncRequest.Handler.class, PacketSyncRequest.class,
+            ID_SYNC_REQUEST, Side.SERVER);
+        net.registerMessage(PacketSyncState.Handler.class, PacketSyncState.class,
+            ID_SYNC_STATE, Side.CLIENT);
+        // R6 批 3：登录握手。只报版本与权限，不同步任何数据（协议版本不一致只提示、不断线）
+        net.registerMessage(PacketClientHello.Handler.class, PacketClientHello.class,
+            ID_CLIENT_HELLO, Side.SERVER);
+        net.registerMessage(PacketServerHello.Handler.class, PacketServerHello.class,
+            ID_SERVER_HELLO, Side.CLIENT);
         channel = net;
     }
 

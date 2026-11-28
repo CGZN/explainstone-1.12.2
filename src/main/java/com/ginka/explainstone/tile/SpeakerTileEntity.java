@@ -68,6 +68,40 @@ public class SpeakerTileEntity extends TileEntity {
     private PlaybackTimeline timeline = new PlaybackTimeline();
     /** 玩家是否动过配置。未配置的方块在开界面时会套用客户端"上次设置"的值。 */
     private boolean configured;
+    /**
+     * 最后一个动了这个方块的人（玩家名，空 = 没人动过 / 旧存档）。
+     *
+     * <p>R6 批 3 起填。**只用于显示**——状态行的「由 X 暂停」、`/es status` 的归属，以及将来
+     * 冲突提示（"你改的时候 A 也在改"）。**不参与任何权限判断**：8 格内任何玩家都能操作，
+     * 这一条没有变。
+     *
+     * <p>存进 NBT：重启之后「谁暂停的」还答得出来。旧存档没有这个键 → 空串，不是什么要迁移的东西。
+     */
+    private String lastOperator = "";
+
+    // ------------------------------------------------------------------ 操作者
+
+    /** 最后一个操作这个方块的玩家名；空串 = 不知道（旧存档 / 没人动过）。 */
+    public String lastOperator() {
+        return lastOperator;
+    }
+
+    /**
+     * 记下这次是谁动的。传 null/空等于"不知道"，不会写成 "null"。
+     *
+     * <p>只在**动作类**操作里调（见 {@code PacketSpeakerAction}）：上报时长和要快照不算"动过"，
+     * 否则"谁最后碰了它"会被每隔几秒就来的对账请求刷成一个只是站在旁边听的人。
+     */
+    public void setLastOperator(String name) {
+        String safe = name == null ? "" : name.trim();
+        if (safe.length() > 32) {
+            safe = safe.substring(0, 32);
+        }
+        if (!safe.equals(lastOperator)) {
+            lastOperator = safe;
+            sync();
+        }
+    }
 
     // ------------------------------------------------------------------ 曲目列表
 
@@ -241,6 +275,11 @@ public class SpeakerTileEntity extends TileEntity {
         return timeline.state();
     }
 
+    /** 当前曲目在列表里的序号（R6 的对账回包要用它判断"是不是同一首"）。 */
+    public int currentIndex() {
+        return currentIndex;
+    }
+
     // ------------------------------------------------------------------ 时间轴
 
     /** 时间轴锚点（服务端世界时间）；0 = 没有锚点。Ticker 用它判"时间轴有没有在走"。 */
@@ -364,7 +403,11 @@ public class SpeakerTileEntity extends TileEntity {
             timeline.elapsedAt(now), timeline.durationMs(), currentIndex,
             volume, audibleRange, (byte) mode.ordinal(), tracks,
             // 发包瞬间的服务端世界时间：客户端据它估"包在路上多久"，把起播点往前补
-            world == null ? 0L : now);
+            world == null ? 0L : now,
+            // 时间轴锚点：客户端据此算"还有多久才该出声"（决策 BI ②，起播留 1 秒准备）
+            timeline.anchorTick(),
+            // 最后一个操作者：状态行显示「由 X 暂停」（R6 批 3）。只显示，不做权限判定
+            lastOperator);
     }
 
     /** 把当前状态推给附近客户端（不写存档、不动 blockstate）。 */
@@ -388,6 +431,9 @@ public class SpeakerTileEntity extends TileEntity {
         compound.setString("Mode", mode.getId());
         compound.setInteger("Current", currentIndex);
         compound.setBoolean("Configured", configured);
+        if (!lastOperator.isEmpty()) {
+            compound.setString("LastOperator", lastOperator);
+        }
 
         PlaybackState state = timeline.state();
         compound.setInteger("State", state.ordinal());
@@ -424,6 +470,8 @@ public class SpeakerTileEntity extends TileEntity {
         currentIndex = compound.hasKey("Current") ? compound.getInteger("Current") : 0;
         currentIndex = tracks.isEmpty() ? 0 : Math.max(0, Math.min(tracks.size() - 1, currentIndex));
         configured = compound.getBoolean("Configured");
+        // 旧存档没有这个键 → 空串（不知道谁动的），不是要迁移的东西
+        lastOperator = compound.getString("LastOperator");
 
         // 三态：新键优先；没有就按 0.7.x 的 Paused + StartTick 推断（旧存档）
         // 没有 State 一律当停止：不猜 0.7.x 的 Paused/StartTick。宁可让方块显示"已停止"，

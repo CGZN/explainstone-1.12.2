@@ -1,7 +1,10 @@
 package com.ginka.explainstone.server;
 
 import com.ginka.explainstone.Explainstone;
+import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketCatalogDigest;
+import com.ginka.explainstone.net.PacketServerHello;
+import com.ginka.explainstone.net.Protocol;
 
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.server.MinecraftServer;
@@ -67,8 +70,13 @@ public final class CatalogTicker {
         if (!(event.player instanceof EntityPlayerMP)) {
             return;
         }
+        EntityPlayerMP player = (EntityPlayerMP) event.player;
+        // R6 批 3：先握手（协议版本 + OP 位 + 会话 id），再报目录版本。
+        // 顺序有意义：客户端拿到 ServerHello 才知道自己是管理员，界面据此决定画不画管理员区
+        ModNetwork.sendTo(player, new PacketServerHello(Protocol.PROTOCOL_VERSION,
+            Permissions.level(player), Protocol.SESSION_NONE));
         CatalogStore.ensureScanned();
-        PacketCatalogDigest.announce((EntityPlayerMP) event.player);
+        PacketCatalogDigest.announce(player);
     }
 
     /** 下线：进行中的上传直接作废（他的客户端已经发不出片，留着只会等超时）。 */
