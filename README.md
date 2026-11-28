@@ -1,5 +1,7 @@
 # Explainstone and Songmelyn · Minecraft 1.12.2 Forge 移植（beta）
 
+注意：本模组是AI写# Explainstone and Songmelyn · Minecraft 1.12.2 Forge 移植（beta）
+
 注意：本模组是AI写的，作者参与设计和测试。本README.md经过人工校审。
 把 Ogg 音乐放进服务器，用可放置的**音箱方块**让所有人一起听。
 
@@ -134,4 +136,4 @@ src/main/java/com/ginka/explainstone/
 ## 反馈
 
 问题与建议请提到本仓库的 Issues。报告问题时请附上：
-游戏版本、Forge 版本、是否单人、客户端与服务端的模组版本，以及 `logs/latest.log` 里与 `explainstone` 相关的行。
+游戏版本、Forge 版本、是否单人、客户端与服务端的模组版本，以及 `logs/latest.log` 里与 `explainstone` 相关的行。的，作者参与设计和测试。
