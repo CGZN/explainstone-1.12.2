@@ -2,6 +2,7 @@ package com.ginka.explainstone.client.audio;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -30,6 +31,7 @@ import com.ginka.explainstone.tile.SpeakerTileEntity;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiIngameMenu;
+import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumParticleTypes;
@@ -102,8 +104,13 @@ public final class PlaybackEngine {
     private static final long SYNC_MAX_AGE_TICKS = 20L;
     /** 每个方块最后一次对账请求的序号：只认自己最后发出的那个。 */
     private static final Map<BlockPos, Integer> SYNC_SEQ = new HashMap<BlockPos, Integer>();
-    /** 每个方块下一次该发对账的 tick。 */
+    /** 每个方块下一次该发对账的 tick。
+     *
+     * <p>存的是**世界 tick**，所以它的寿命只能是一个世界实例——换存档 / 换维度必须整体作废，
+     * 见 {@link #resetSyncStateIfWorldChanged(WorldClient)}。 */
     private static final Map<BlockPos, Long> SYNC_NEXT_AT = new HashMap<BlockPos, Long>();
+    /** 上一 tick 见到的客户端世界。用弱引用：维度切换会换实例，又不会把旧世界拖住不放。 */
+    private static WeakReference<WorldClient> lastSyncWorld = new WeakReference<WorldClient>(null);
     private static long lastEmptyDiagTick = Long.MIN_VALUE / 2L;
 
     private PlaybackEngine() {
@@ -236,6 +243,29 @@ public final class PlaybackEngine {
         ClientSuspension.clear();
         STATE_REQUESTED_AT.clear();
         RESUME_PENDING.clear();
+        SYNC_SEQ.clear();
+        SYNC_NEXT_AT.clear();
+        lastSyncWorld = new WeakReference<WorldClient>(null);
+    }
+
+    /**
+     * 换世界 / 换维度 / 重进存档时，把 5 秒对账的状态整体作废。
+     *
+     * <p><b>为什么必须做</b>：{@code SYNC_NEXT_AT} 里的截止时间是**世界 tick**，而两个存档的
+     * `totalTime` 毫不相干（全新测试存档从 0 起）。不清的话，同一坐标上的方块要等新世界的 tick
+     * 追上旧世界的值才会重新对账——玩到 5 万 tick 再换新存档，就是四十多分钟一条 {@code 对账}
+     * 日志都没有，看起来像"一直在播却从不纠偏"（附录 C 踩坑 38）。
+     *
+     * <p>用世界实例比较而不是"时间倒退就清"：{@code /time set} 不动 `totalTime`，
+     * 而客户端时钟会因为晚到的时间同步包往回跳最多 20 tick——拿时间当判据会误清。
+     */
+    private static void resetSyncStateIfWorldChanged(WorldClient world) {
+        if (lastSyncWorld.get() == world) {
+            return;
+        }
+        lastSyncWorld = new WeakReference<WorldClient>(world);
+        SYNC_SEQ.clear();
+        SYNC_NEXT_AT.clear();
     }
 
     // ------------------------------------------------------------------ tick
@@ -247,6 +277,7 @@ public final class PlaybackEngine {
             escSuspended = false;
             return;
         }
+        resetSyncStateIfWorldChanged(minecraft.world);
 
         // 挂起只从"暂停菜单"开始；**恢复必须等真的回到游戏（没有界面）**。
         // 否则在暂停菜单里点"选项/统计信息"，currentScreen 从 GuiIngameMenu 换成别的界面，

@@ -485,7 +485,12 @@ public class SpeakerScreen extends GuiScreen {
                 y + 2, 0x808080);
         }
 
-        // 底部：音量 / 范围 + 状态行
+        // 底部：音量 / 范围（输入框）＋ 状态行
+        //
+        // **状态行必须画在输入框上方**，不能画在 height-12：输入框占 [height-26, height-10]，
+        // 状态行画在 height-12 会整行压在框里（实测"正在播放…"与「音量」「范围」叠在一起）。
+        // 这里与 UploadScreen 用同一套口径：状态行 height-38（占 9px 到 height-29），
+        // 输入框仍在 height-26，两者留 3px，列表下沿 height-44 在状态行之上 6px。
         int fieldY = height - 26;
         fontRenderer.drawString(I18n.format("gui.explainstone.volume"), PAD, fieldY + 4, 0xC0C0C0);
         volumeField.drawTextBox();
@@ -494,7 +499,7 @@ public class SpeakerScreen extends GuiScreen {
 
         String line = status != null ? status : currentLine();
         fontRenderer.drawString(fontRenderer.trimStringToWidth(line, width - 2 * PAD),
-            PAD, height - 12, 0xD0D0D0);
+            PAD, height - 38, 0xD0D0D0);
     }
 
     /**

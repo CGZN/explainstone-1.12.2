@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
+import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.block.SpeakerBlock;
 import com.ginka.explainstone.client.audio.PcmCache;
 import com.ginka.explainstone.client.audio.PcmData;
@@ -785,7 +786,7 @@ public class CommandExplainstone implements ICommand {
     }
 
     private void chat(EntityPlayer player, String text) {
-        player.sendMessage(new TextComponentString("\u00A7b[Explainstone] \u00A7r" + text));
+        player.sendMessage(new TextComponentString(Explainstone.CHAT_PREFIX + text));
     }
 
     @Override

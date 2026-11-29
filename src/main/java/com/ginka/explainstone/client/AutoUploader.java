@@ -41,6 +41,15 @@ public final class AutoUploader {
     private static final Set<String> HANDLED = new HashSet<String>();
 
     private static long nextScanTick;
+    /**
+     * 自己的 tick 计数，**不用 `world.getTotalWorldTime()`**（0.13.6 修）。
+     *
+     * <p>原因是踩坑 38 的同一类：世界 tick 每换一个存档/维度就从 0 重来，而 {@link #nextScanTick}
+     * 是静态的、跨世界不清。在旧存档玩到几万 tick 再进新存档，`now < nextScanTick` 会一直成立，
+     * 自动上传要等新世界把 tick 数追上来（最长几十分钟）才会恢复——现象是"拷了歌却一直不传"。
+     * 自增计数在换世界时继续往前走，最多等一个扫描周期（2 秒）。
+     */
+    private static long tick;
 
     private AutoUploader() {
     }
@@ -59,11 +68,11 @@ public final class AutoUploader {
         if (!ClientCatalog.isKnown()) {
             return;
         }
-        long now = minecraft.world.getTotalWorldTime();
-        if (now < nextScanTick) {
+        tick++;
+        if (tick < nextScanTick) {
             return;
         }
-        nextScanTick = now + SCAN_TICKS;
+        nextScanTick = tick + SCAN_TICKS;
         File dir = ClientSetup.musicDir;
         if (dir == null || !dir.isDirectory()) {
             return;

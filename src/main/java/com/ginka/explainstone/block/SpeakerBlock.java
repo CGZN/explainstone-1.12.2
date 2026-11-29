@@ -146,6 +146,8 @@ public class SpeakerBlock extends Block {
             if (!(world.getTileEntity(pos) instanceof SpeakerTileEntity)) {
                 // 方块在、实体不在（区块刚加载/被别的模组动过）：明说，别让玩家对着空气右键
                 serverPlayer.sendMessage(new TextComponentTranslation("gui.explainstone.block_missing"));
+                System.err.println("[Explainstone] open rejected tile-missing player=" + serverPlayer.getName()
+                    + " pos=" + pos);
                 return true;
             }
             // 与界面里的写操作同一道门槛：8 格。远处右键会被明确拒掉而不是开出一个改不动的界面
@@ -154,6 +156,9 @@ public class SpeakerBlock extends Block {
                     String.format(Locale.ROOT, "%.1f",
                         Double.valueOf(Math.sqrt(serverPlayer.getDistanceSq(pos)))),
                     "8"));
+                System.err.println("[Explainstone] open rejected too-far player=" + serverPlayer.getName()
+                    + " pos=" + pos + " dist=" + String.format(Locale.ROOT, "%.1f",
+                        Double.valueOf(Math.sqrt(serverPlayer.getDistanceSq(pos)))));
                 return true;
             }
             // 走统一的入口发送点：ITEM 之类的未实现来源在那一处就拒收并留痕（PLAN §4.8）

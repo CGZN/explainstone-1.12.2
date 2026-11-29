@@ -15,6 +15,7 @@ import java.util.Set;
 import com.ginka.explainstone.client.audio.PcmCache;
 import com.ginka.explainstone.client.audio.PlaybackEngine;
 import com.ginka.explainstone.download.DownloadJob;
+import com.ginka.explainstone.logic.RetryBackoff;
 import com.ginka.explainstone.media.Hasher;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.net.ChunkPlan;
@@ -23,8 +24,6 @@ import com.ginka.explainstone.net.PacketFileChunk;
 import com.ginka.explainstone.net.PacketFileRequest;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.I18n;
-import net.minecraft.util.text.TextComponentString;
 
 /**
  * 客户端缺曲目时，向服务端要一份。
@@ -99,6 +98,13 @@ public final class FileFetcher {
     private static final int ABSENT_RETRY_TICKS = 20 * 60;
     /** track → 可以重试的 tick。 */
     private static final Map<String, Long> RETRY_AT = new HashMap<String, Long>();
+    /**
+     * track → **连续**失败次数。成功取回、{@code /es reload}、换曲目都会清掉。
+     *
+     * <p>它只做一件事：把"无限重试"变成有限次（{@link RetryBackoff#MAX_AUTO_RETRIES}），
+     * 否则一首始终失败的歌会让客户端每隔十秒重下整首，持续吃带宽与磁盘写。
+     */
+    private static final Map<String, Integer> FAILURES = new HashMap<String, Integer>();
     private static long tick;
     /** 上一 tick 有没有活动连接：用来抓"刚连上"那一帧，立刻把在途请求补发（决策 AP）。 */
     private static boolean connectionWasPresent;
@@ -173,6 +179,11 @@ public final class FileFetcher {
         if (retryAt != null && tick < retryAt.longValue()) {
             return;
         }
+        if (RetryBackoff.exhausted(failures(track))) {
+            // 连续失败到上限：停手。日志已在 fail() 里打过一行，这里静默——
+            // 引擎每 tick 都会再问一次，跟着打就会变成每秒一行的刷屏
+            return;
+        }
         if (JOBS.size() >= MAX_ACTIVE) {
             return;
         }
@@ -214,6 +225,7 @@ public final class FileFetcher {
         JOBS.clear();
         ABSENT_UNTIL.clear();
         RETRY_AT.clear();
+        FAILURES.clear();
         ANNOUNCED.clear();
     }
 
@@ -234,8 +246,9 @@ public final class FileFetcher {
         job.timeouts = 0;
         if (message.totalBytes() < 0L) {
             ABSENT_UNTIL.put(job.track, tick + ABSENT_RETRY_TICKS);
-            fail(job.track, "服务端也没有这首（" + job.track + "）");
-            reply(I18n.format("msg.explainstone.download.absent", job.track));
+            // 只进日志（见附录 F 的「聊天栏 vs 日志」）：这是后台自动发起的请求，玩家没在等这一条，
+            // 而它每次走近大方块都会重来一遍。fail() 已经把曲目名与原因写进日志。
+            fail(job.track, "服务端也没有这首（" + job.track + "）", false);
             return;
         }
         if (job.download == null) {
@@ -329,8 +342,8 @@ public final class FileFetcher {
         long received = job.download == null ? 0L : job.download.receivedBytes();
         long total = job.download == null ? 0L : job.download.totalBytes();
         if (job.timeouts >= MAX_TIMEOUTS) {
+            // 同样是后台事件：fail() 的日志里有曲目名与「连续 N 次没有响应」，聊天栏不再重复一遍
             fail(job.track, "服务端连续 " + MAX_TIMEOUTS + " 次没有响应");
-            reply(I18n.format("msg.explainstone.download.timeout", job.track));
             return;
         }
         job.waiting = true;
@@ -410,15 +423,28 @@ public final class FileFetcher {
         }
         JOBS.remove(job.track);
         // 新文件进来了：失败标记与旧元信息都得作废，否则引擎还会认为它坏/老时长
+        // 成功取回：连续失败计数清零，否则一首歌偶尔失败几次会被后面的成功掩盖成全好，
+        // 而"停手"那一步又会因为旧计数提前触发
+        FAILURES.remove(job.track);
         PcmCache.clear();
         // 不再 `TrackLibrary.rescan()`：缓存目录不参与"本地曲源"的扫描，引擎按 id 直接找得到它
         PlaybackEngine.requestScan();
+        // 成功也只在日志里留一行：取回一首歌是后台常态，而玩家已经能听见声音了
         System.err.println("[Explainstone] 曲目已从服务端取回：id=" + job.id.shortHex()
-            + " name=" + job.track);
-        reply(I18n.format("msg.explainstone.download.done", job.track));
+            + " name=" + job.track
+            + " bytes=" + target.length());
     }
 
     private static void fail(String track, String reason) {
+        fail(track, reason, true);
+    }
+
+    /**
+     * @param countFailure 是否算作一次"传输失败"。**服务端明确说没有这首时传 {@code false}**：
+     *                     那种情况由 {@link #ABSENT_UNTIL} 每 60 秒温和地问一次，不该把重试次数烧光
+     *                     ——否则管理员十分钟后补了歌，客户端已经停手，玩家得自己 {@code /es reload}
+     */
+    private static void fail(String track, String reason, boolean countFailure) {
         Job job = JOBS.remove(track);
         if (job != null) {
             closeQuietly(job);
@@ -426,8 +452,27 @@ public final class FileFetcher {
                 job.part.delete();
             }
         }
-        RETRY_AT.put(track, tick + RETRY_COOLDOWN_TICKS);
-        System.err.println("[Explainstone] 下载曲目失败「" + track + "」：" + reason);
+        int fails = countFailure ? failures(track) + 1 : failures(track);
+        if (countFailure) {
+            FAILURES.put(track, Integer.valueOf(fails));
+        }
+        // 退避递增：常数冷却会让"一首始终失败"的歌每 10 秒重下整首（32 MiB），
+        // 而取回是引擎每 tick 都会再问的，所以必须靠这里把节奏拉开（见 RetryBackoff）
+        int delay = RetryBackoff.delayTicks(fails <= 0 ? 1 : fails);
+        RETRY_AT.put(track, Long.valueOf(tick + delay));
+        System.err.println("[Explainstone] 下载曲目失败「" + track + "」：" + reason
+            + " fails=" + fails + " retry_in=" + (delay / 20) + "s");
+        if (countFailure && RetryBackoff.exhausted(fails)) {
+            // 到上限就停手：之后再失败也不会自动重试，必须 /es reload 或换一首
+            System.err.println("[Explainstone] 下载已停止自动重试「" + track + "」：连续失败 " + fails
+                + " 次；排除原因（服务端 store/ 里的文件、网络丢片）后 /es reload");
+        }
+    }
+
+    /** 这首连续失败了几次（没有记录 = 0）。 */
+    private static int failures(String track) {
+        Integer value = FAILURES.get(track);
+        return value == null ? 0 : value.intValue();
     }
 
     private static void closeQuietly(Job job) {
@@ -438,14 +483,6 @@ public final class FileFetcher {
                 // 关不掉就算了，下一次会先 delete 再重建
             }
             job.out = null;
-        }
-    }
-
-    private static void reply(String text) {
-        Minecraft minecraft = Minecraft.getMinecraft();
-        if (minecraft.player != null) {
-            minecraft.player.sendMessage(new TextComponentString(
-                "\u00A7b[Explainstone] \u00A7r" + text));
         }
     }
 }

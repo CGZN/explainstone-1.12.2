@@ -13,7 +13,7 @@ apply plugin: 'net.minecraftforge.gradle'
 apply plugin: 'eclipse'
 apply plugin: 'maven-publish'
 
-version = '0.13.1'
+version = '1.0.0'
 group = 'com.ginka.explainstone'
 archivesBaseName = 'explainstone'
 

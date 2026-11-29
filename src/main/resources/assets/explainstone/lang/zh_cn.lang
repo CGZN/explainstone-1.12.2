@@ -1,4 +1,4 @@
-itemGroup.explainstone=讲解石与颂美铃
+itemGroup.explainstone=讲解石
 tile.explainstone.speaker_block.name=讲解石
 tile.explainstone.songmelyn_block.name=颂美铃
 
@@ -19,17 +19,17 @@ gui.explainstone.volume=音量
 gui.explainstone.range=范围
 gui.explainstone.block_missing=方块实体已失效
 gui.explainstone.send=提交
-gui.explainstone.send.nochange=提交不了：草稿与方块当前的列表一致，没有要提交的改动
+gui.explainstone.send.nochange=无需提交：草稿与方块当前的列表一致
 gui.explainstone.status.cached=已缓存
 gui.explainstone.status.pending=未下载
-gui.explainstone.waiting_catalog=还在等服务器的音频文件列表…
+gui.explainstone.waiting_catalog=正在等待服务器下发音频文件列表…
 
 # ---- 聊天与提示（/es、方块右键、服务端回话；文案由客户端按自己的语言渲染） ----
 msg.explainstone.target.not_speaker=那里不是讲解石：%1$s
 msg.explainstone.target.set=目标 = %1$s
 msg.explainstone.target.need_three_ints=坐标要三个整数
-msg.explainstone.target.none_near=8 格内没有讲解石：站近一点，或 /es target x y z
-msg.explainstone.target.missing=先选目标：站到讲解石旁边，或 /es target
+msg.explainstone.target.none_near=8 格内没有讲解石，站近一点，或 /es target x y z
+msg.explainstone.target.missing=先选目标，站到讲解石旁边，或 /es target
 msg.explainstone.target.gone=目标方块不在了，重新 /es target
 msg.explainstone.target.gone_at=目标方块不在了：%1$s
 
@@ -40,7 +40,7 @@ msg.explainstone.list.empty_server=音频文件列表是空的（服务端 confi
 
 msg.explainstone.edit.usage_add=用法：/es add <编号|文件名> …
 msg.explainstone.edit.usage_del=用法：/es del <编号|文件名> …
-msg.explainstone.edit.not_found=找不到曲目：%1$s（先 /es list 看编号）
+msg.explainstone.edit.not_found=找不到相应音频文件：%1$s（先 /es list 看编号）
 msg.explainstone.edit.unchanged=列表没有变化
 msg.explainstone.edit.now=列表现在 %1$s 首
 
@@ -61,7 +61,7 @@ msg.explainstone.status.device=本设备：%1$s（活动源 %2$s）
 msg.explainstone.status.device_position=本设备：%1$s，声源位置 %2$s（活动源 %3$s）
 msg.explainstone.status.snapshot_pending=§7[快照] 还没收到，已向服务端请求一次；再敲一次 /es status 即可
 msg.explainstone.status.list_empty=§e列表为空：先用 /es add <编号> 或 /es all 配几首
-msg.explainstone.status.too_far=§e距离超过 %1$s 格，服务端会拒绝操作；走近一点
+msg.explainstone.status.too_far=§e距离超过 %1$s 格，无法操作，走近一点
 msg.explainstone.status.duration_measured=§7时长已测出：%1$s，完整状态如下
 
 msg.explainstone.near.none=附近没有讲解石
@@ -84,45 +84,42 @@ msg.explainstone.audible.suspended=Esc 挂起（服务端仍在播放）
 msg.explainstone.audible.block_missing=方块不在
 msg.explainstone.audible.starting=正在起播
 
-msg.explainstone.download.done=已从服务端下载曲目：%1$s
-msg.explainstone.download.absent=服务端也没有这首：%1$s（把它放进服务端的 config/explainstone/music/）
-msg.explainstone.download.timeout=下载失败：服务端连续没有响应 %1$s（/es reload 后可再试）
 
 # ---- 上传（b3；/es upload） ----
 msg.explainstone.usage=/explainstone <target|list|add|del|all|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload>（可简写 /es）
 msg.explainstone.upload.usage=用法：/es upload <文件名>（从本设备的 config/explainstone/music/ 上传到服务端）
 msg.explainstone.upload.busy=已经有一份在上传：%1$s（等它结束再传下一首）
 msg.explainstone.upload.not_found=本设备没有这个音频文件：%1$s
-msg.explainstone.upload.bad_name=文件名不能用：%1$s（只能是单层文件名、以 .ogg 结尾、不超过 128 字）
-msg.explainstone.upload.empty=这是个空文件，服务端不收：%1$s
+msg.explainstone.upload.bad_name=文件名无法使用：%1$s（只能是单层文件名、以 .ogg 结尾、不超过 128 字）
+msg.explainstone.upload.empty=这是个空文件，服务端不接收：%1$s
 msg.explainstone.upload.too_large=文件太大：%1$s，上限 %2$s MiB
 msg.explainstone.upload.started=开始上传：%1$s
-msg.explainstone.upload.progress=正在上传：%1$s
 msg.explainstone.upload.done=上传完成：%1$s
 msg.explainstone.upload.read_failed=读不了这个文件：%1$s
-msg.explainstone.upload.timeout=上传超时：服务端没有回话（看服务端日志 [Explainstone]）
-msg.explainstone.upload.duplicate=服务端已经有这份内容：%1$s（不用再传）
-msg.explainstone.upload.duplicate_other=服务端已经有这份内容，名字是「%1$s」；不会自动改名（别人可能正引用着那个名字）
+msg.explainstone.upload.timeout=上传超时：服务端未回应（看服务端日志 [Explainstone]）
+msg.explainstone.upload.duplicate=服务端已经有这份内容：%1$s（无需再传）
+msg.explainstone.upload.duplicate_other=服务端已经有这份内容，名字是「%1$s」；不会自动改名
 msg.explainstone.upload.name_taken=这个名字已被另一份内容占用（id %1$s）；改个文件名再传
-msg.explainstone.upload.quota_bytes=上传配额不够：传完会有 %1$s MiB，上限 %2$s MiB
-msg.explainstone.upload.quota_tracks=上传的曲目数到顶了：已有 %1$s 首，上限 %2$s 首
+msg.explainstone.upload.quota_bytes=上传配额不足：传完会有 %1$s MiB，上限 %2$s MiB
+msg.explainstone.upload.quota_tracks=上传的音频文件数量已达上限：已有 %1$s 首，上限 %2$s 首
 msg.explainstone.upload.hash_mismatch=服务端复算的内容标识对不上：文件在上传过程中被改过？重新传一次
 msg.explainstone.upload.short=服务端只收到 %1$s/%2$s 字节（有片丢了），重新传一次
 msg.explainstone.upload.no_session=服务端没有这次上传（超时或已被新的一次顶掉）；重新 /es upload
 msg.explainstone.upload.io_error=服务端写盘失败（看服务端日志 [Explainstone]）
 msg.explainstone.upload.aborted=服务端中止了上传：%1$s
 msg.explainstone.upload.not_ogg=这不是有效的 ogg 音频文件：%1$s（扩展名对、内容不对；服务端按头 4 字节判定）
-msg.explainstone.upload.not_ogg_hint=这个文件看着不像真正的 ogg 音频：%1$s（扩展名对、内容不对）。还是会传上去，但服务端大概率会拒收
+msg.explainstone.upload.not_ogg_hint=这个文件可能不是真正的 ogg 音频：%1$s（扩展名对、内容不对）。仍会尝试上传，但服务端大概率会拒收
 
 msg.explainstone.too_far=§c[Explainstone] 距离太远：%1$s 格，上限 %2$s 格；走近一点再试
 msg.explainstone.entry_disabled=§c[Explainstone] 这个入口还不能用（手持物品的入口尚未实现），请直接右键方块
+msg.explainstone.version_mismatch=§e[Explainstone] 客户端与服务端的模组版本不一致（协议 %1$s / %2$s，客户端模组 %3$s）；可能缺歌、进度对不上，建议两侧装同一版本
 msg.explainstone.server_status=§7[Explainstone·服务端] %1$s 状态=%2$s playing=%3$s 列表=%4$s 曲目=%5$s 进度=%6$s/%7$s 锚点=%8$s
 
 # ---- 0.12.0 简单界面 / 上传界面 ----
 gui.explainstone.ui.upload=上传…
 gui.explainstone.ui.close=关闭
 gui.explainstone.ui.back=返回
-gui.explainstone.ui.rescan=重扫本机曲目
+gui.explainstone.ui.rescan=重扫本地文件
 gui.explainstone.simple.committed=已提交：方块现在有 %1$s 首
 gui.explainstone.simple.submitting=正在提交，等服务端确认…
 gui.explainstone.simple.submit_timeout=没等到服务端回执，这次提交可能没生效，稍后再试
@@ -142,7 +139,7 @@ gui.explainstone.upload.blocked.not_ogg=不是 .ogg：%1$s
 gui.explainstone.upload.blocked.empty=空文件：%1$s
 gui.explainstone.upload.blocked.too_large=超过 32 MiB：%1$s
 gui.explainstone.upload.already=已上传，不能再次上传：%1$s
-gui.explainstone.upload.catalog_pending=还没收到服务端的音频文件列表，先等等（收到后每行才有状态）
+gui.explainstone.upload.catalog_pending=尚未收到服务端的音频文件列表，请等待
 gui.explainstone.upload.in_progress=正在传这首：%1$s
 gui.explainstone.upload.progress=正在上传：%1$s（%2$s%%）
 gui.explainstone.upload.progress_unknown=正在上传：%1$s

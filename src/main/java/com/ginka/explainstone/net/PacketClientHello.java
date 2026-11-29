@@ -3,7 +3,7 @@ package com.ginka.explainstone.net;
 import io.netty.buffer.ByteBuf;
 
 import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
@@ -74,10 +74,10 @@ public class PacketClientHello implements IMessage {
             System.err.println("[Explainstone] 协议版本不一致 player=" + player.getName()
                 + " client=" + message.getProtocolVersion() + " server=" + Protocol.PROTOCOL_VERSION
                 + " clientMod=" + message.getModVersion());
-            player.sendMessage(new TextComponentString(
-                "[Explainstone] 客户端与服务端的模组版本不一致（协议 " + message.getProtocolVersion()
-                    + " / " + Protocol.PROTOCOL_VERSION
-                    + "）。可能缺歌、进度对不上，建议两侧装同一版本。"));
+            player.sendMessage(new TextComponentTranslation("msg.explainstone.version_mismatch",
+                String.valueOf(message.getProtocolVersion()),
+                String.valueOf(Protocol.PROTOCOL_VERSION),
+                message.getModVersion()));
         }
     }
 }

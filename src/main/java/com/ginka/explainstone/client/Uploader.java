@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.Locale;
 
+import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.client.audio.PlaybackEngine;
 import com.ginka.explainstone.logic.TrackNames;
 import com.ginka.explainstone.logic.TransferLimits;
@@ -385,10 +386,12 @@ public final class Uploader {
         }
         ModNetwork.sendToServer(new PacketUploadChunk(current.id, index, data));
         current.nextChunk++;
-        // "上传中"只报一次，而且只对"不止一片"的文件报：单片的歌三条消息连着出只是噪音
+        // "上传中"只在日志里报一次，而且只对"不止一片"的文件报：聊天栏里界面已经显示「上传中」，
+        // 单片的歌三条消息连着出只是噪音（附录 F 的「聊天栏 vs 日志」）
         if (!current.announcedUploading && current.nextChunk > 0 && current.chunkCount > 1) {
             current.announcedUploading = true;
-            reply(I18n.format("msg.explainstone.upload.progress", current.name));
+            System.err.println("[Explainstone] upload chunking name=" + current.name
+                + " chunks=" + current.chunkCount + " bytes=" + current.size);
         }
         return true;
     }
@@ -441,7 +444,7 @@ public final class Uploader {
         Minecraft minecraft = Minecraft.getMinecraft();
         if (minecraft.player != null) {
             minecraft.player.sendMessage(new TextComponentString(
-                "\u00A7b[Explainstone] \u00A7r" + text));
+                Explainstone.CHAT_PREFIX + text));
         }
     }
 }

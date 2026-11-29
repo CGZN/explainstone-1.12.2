@@ -230,6 +230,11 @@ public class PacketSpeakerAction implements IMessage {
             player.sendMessage(new TextComponentTranslation("msg.explainstone.too_far",
                 String.format(Locale.ROOT, "%.1f", Double.valueOf(Math.sqrt(player.getDistanceSq(pos)))),
                 String.valueOf((int) Math.sqrt(limitSq))));
+            // 聊天栏是给玩家的（他没看到界面，得知道自己被拒了）；日志是给服主/排查的
+            System.err.println("[Explainstone] action rejected too-far player=" + player.getName()
+                + " pos=" + pos + " dist=" + String.format(Locale.ROOT, "%.1f",
+                    Double.valueOf(Math.sqrt(player.getDistanceSq(pos))))
+                + " limit=" + (int) Math.sqrt(limitSq));
             return;
         }
         IBlockState state = world.getBlockState(pos);
