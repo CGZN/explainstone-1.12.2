@@ -39,6 +39,13 @@ public class PacketRejected implements IMessage {
     public static final byte TRACKS_TOO_MANY = 3;
     /** 名单里有不合法的曲目名；detail = 该名字（已截断、已替换控制字符）。 */
     public static final byte TRACK_NAME_INVALID = 4;
+    /**
+     * 「提交并播放」带了空列表；detail = 实得条数（通常是 0）。
+     *
+     * <p>空列表在 {@code SET_TRACKS} 里是**合法**的（那就是"清空列表"），但对「提交并播放」
+     * 等于"清空并播放"，没人想要这个结果。界面上按钮是灰的，这里是不信客户端的第二道。
+     */
+    public static final byte EMPTY_TRACKS = 5;
 
     private byte code;
     private String detail = "";
@@ -70,6 +77,8 @@ public class PacketRejected implements IMessage {
                 return "msg.explainstone.reject.too_many";
             case TRACK_NAME_INVALID:
                 return "msg.explainstone.reject.bad_name";
+            case EMPTY_TRACKS:
+                return "msg.explainstone.reject.empty_tracks";
             case MALFORMED:
             default:
                 return "msg.explainstone.reject.malformed";

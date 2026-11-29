@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.ginka.explainstone.block.SpeakerBlock;
+import com.ginka.explainstone.logic.SubmitAndPlay;
 import com.ginka.explainstone.logic.TrackListPayload;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.playback.PlaybackTimeline;
@@ -85,6 +86,21 @@ public class PacketSpeakerAction implements IMessage {
      * 在发现自己没有快照时主动要一次，快照因此成为**唯一**可信来源（D.28）。
      */
     public static final byte REQUEST_STATE = 10;
+    /**
+     * 「提交并播放」：一个动作完成"用草稿**整份替换**列表" + "从**第一首开头**播"（U21）。
+     *
+     * <p><b>为什么不复用 {@link #PLAY}</b>：PLAY 只在服务端**还没有列表**时才采纳包里那份
+     * （见 {@code handle} 里 PLAY 分支的注释）。那是刻意的保护——玩家一点播放，
+     * 别人刚配好的列表不该被他手里的旧副本盖掉。本条是**显式覆盖**：玩家主动点了
+     * 「提交并播放」，意思就是"用我勾的这份替换掉现在的"。
+     *
+     * <p><b>起播位置也不同</b>：PLAY 在暂停态从暂停点续播；本条一律从列表第一首的开头，
+     * 因为"列表刚被换掉，却接着上一首的进度"没有意义。
+     *
+     * <p><b>编号 14</b>：0–10 已用；11/12 留给 U18 的会话、13 留给 U19 的本地声明
+     * （它们更晚做，但动作号是身份不是顺序，先占住）。
+     */
+    public static final byte SET_TRACKS_AND_PLAY = 14;
 
     /** 8 格，与容器交互的常规距离一致。 */
     private static final double MAX_DISTANCE_SQ = 64.0D;
@@ -119,15 +135,23 @@ public class PacketSpeakerAction implements IMessage {
         this.text = text == null ? "" : text;
     }
 
-    public static PacketSpeakerAction tracks(BlockPos pos, List<String> names) {
+    /** 曲目名列表 → 线上用的一份换行分隔文本。三个带列表的动作共用（少一份复制就少一处漏改）。 */
+    private static String join(List<String> names) {
         StringBuilder builder = new StringBuilder();
+        if (names == null) {
+            return "";
+        }
         for (String name : names) {
             if (builder.length() > 0) {
                 builder.append('\n');
             }
             builder.append(name);
         }
-        return new PacketSpeakerAction(pos, SET_TRACKS, 0, builder.toString());
+        return builder.toString();
+    }
+
+    public static PacketSpeakerAction tracks(BlockPos pos, List<String> names) {
+        return new PacketSpeakerAction(pos, SET_TRACKS, 0, join(names));
     }
 
     public static PacketSpeakerAction volume(BlockPos pos, int volume) {
@@ -152,16 +176,17 @@ public class PacketSpeakerAction implements IMessage {
      * <p>为什么要带：见 {@code handle()} 里 PLAY 分支的注释——播放不能依赖"另一条包已经先到了"。
      */
     public static PacketSpeakerAction play(BlockPos pos, List<String> names) {
-        StringBuilder builder = new StringBuilder();
-        if (names != null) {
-            for (String name : names) {
-                if (builder.length() > 0) {
-                    builder.append('\n');
-                }
-                builder.append(name);
-            }
-        }
-        return new PacketSpeakerAction(pos, PLAY, 0, builder.toString());
+        return new PacketSpeakerAction(pos, PLAY, 0, join(names));
+    }
+
+    /**
+     * 「提交并播放」：整份列表 + 从第一首开头（U21）。
+     *
+     * <p>带上列表是因为它与 {@link #play(BlockPos, List)} 同理——不能让"写列表"和"起播"
+     * 拆成两条包：中间隔一 tick，别人就可能插一脚，或者其中一条丢了。
+     */
+    public static PacketSpeakerAction tracksAndPlay(BlockPos pos, List<String> names) {
+        return new PacketSpeakerAction(pos, SET_TRACKS_AND_PLAY, 0, join(names));
     }
 
     public static PacketSpeakerAction pause(BlockPos pos) {
@@ -280,7 +305,7 @@ public class PacketSpeakerAction implements IMessage {
             return;
         }
         List<String> incoming = null;
-        if (action == SET_TRACKS || action == PLAY) {
+        if (action == SET_TRACKS || action == PLAY || action == SET_TRACKS_AND_PLAY) {
             TrackListPayload.Result parsed =
                 TrackListPayload.parse(text, SpeakerTileEntity.MAX_TRACKS);
             if (!parsed.ok()) {
@@ -324,35 +349,48 @@ public class PacketSpeakerAction implements IMessage {
                 tile.setMode(PlayMode.byOrdinal(value));
                 break;
             case PLAY:
-                // **PLAY 自带曲目列表**（2026-11-25 修 X1）：0.8.0 实测"勾选后点播放没声，
-                // 取消再勾一下就响了"。根因是"点播放"依赖另一条 SET_TRACKS 先落地——
-                // 两条包之间只要有一条丢了/晚了，服务端就会因为"列表为空"拒绝播放，
-                // 而客户端看到 playing=false 就永远不建声源。把列表塞进 PLAY，一次原子生效。
-                // **只有服务端还没有列表时**才采用包里那份：列表是服务端的状态，
-                // 客户端手里的副本可能滞后（TE 的 NBT 同步会整份重置，D.21）。
-                // 无条件覆盖会出现"玩家一点播放，别人刚配好的列表被他那份旧副本盖掉"。
-                if (!incoming.isEmpty() && !tile.hasTracks()) {
-                    tile.setTracks(incoming);
-                }
-                if (!tile.hasTracks()) {
-                    // 勾选列表为空时点播放什么都不会发生。这条日志用来区分"包没到"与"到了但没曲目"：
-                    // 0.7.2 之前这里是静默 return，玩家只能看到"点了没反应"。
-                    System.err.println("[Explainstone] 播放被拒：方块 " + pos + " 的曲目列表为空"
-                        + "（勾选可能没提交成功，或曲目名被校验丢弃）");
+                if (!startPlayback(player, world, pos, state, tile, incoming)) {
                     return;
                 }
-                // 停止态 → 从这一首开头起；暂停态 → **从暂停点续播**（0.8.3，决策 Q）；
-                // 已经在播 → 幂等，什么都不做（界面没有"从头播放"按钮）
-                long now = world.getTotalWorldTime();
-                if (tile.state() == PlaybackState.STOPPED) {
-                    tile.startTrack(now);
-                } else {
-                    tile.play(now);
-                }
-                setPlaying(world, pos, state, true, player.getName());
-                System.err.println("[Explainstone] 播放 pos=" + pos + " by=" + player.getName() + " 曲目「" + tile.currentTrack()
-                    + "」列表 " + tile.tracks().size() + " 首 音量 " + tile.getVolume());
                 break;
+            case SET_TRACKS_AND_PLAY: {
+                // 三条分支由纯逻辑决定（{@code logic/SubmitAndPlay}，有单测）：覆盖 / 只播 / 拒收。
+                // 判断放服务端而不是客户端：客户端手里的列表是快照、可能滞后（D.21），
+                // 拿它比"和现有列表一致吗"会出现"该覆盖时没覆盖"。
+                SubmitAndPlay.Decision decision = SubmitAndPlay.decide(incoming, tile.tracks());
+                if (decision == SubmitAndPlay.Decision.EMPTY) {
+                    // 「提交并播放」的空列表等于"清空并播放"。界面上按钮是灰的，但服务端不指望
+                    // 客户端守规矩（伪造包 / 老客户端）：放过它只会留下一个空列表。
+                    reject(player, PacketRejected.EMPTY_TRACKS, String.valueOf(incoming.size()));
+                    return;
+                }
+                if (decision == SubmitAndPlay.Decision.PLAY_ONLY) {
+                    // 勾的就是列表里已有的、顺序也一样：**不写列表**，退化成一次普通播放。
+                    // 防的是"什么都没改、手滑点了一下，正在播的那首被打断重来"；
+                    // 顺带不会把 configured 与「最后一个操作者」刷成这个人。
+                    System.err.println("[Explainstone] 提交并播放：勾选与列表一致，按普通播放处理 pos="
+                        + pos + " by=" + player.getName() + " n=" + incoming.size());
+                    startPlayback(player, world, pos, state, tile, incoming);
+                    // 仍然回执：界面在等它把"提交中…"结束掉（单点 PLAY 不发回执，因为它不等）
+                    ModNetwork.sendTo(player, new PacketPlaylistCommitted(pos, tile.tracks()));
+                    break;
+                }
+                long now = world.getTotalWorldTime();
+                // 覆盖前后各留一条。判据要能分开"换了列表"与"只是让它播"；
+                // 而一旦出现"列表怎么变成这样"的疑问，before 那行是唯一的现场。
+                System.err.println("[Explainstone] set_tracks_and_play before pos=" + pos
+                    + " by=" + player.getName() + " 原 " + tile.tracks().size() + " 首"
+                    + (tile.hasTracks()
+                        ? "（当前「" + tile.currentTrack() + "」/" + tile.state() + "）" : "（空）"));
+                // 一次写完"换列表 + 归零 + 起播"：不留"列表已换、播放没开始"的中间态
+                tile.setTracksAndPlay(incoming, now);
+                System.err.println("[Explainstone] set_tracks_and_play after pos=" + pos
+                    + " by=" + player.getName() + " 现 " + tile.tracks().size() + " 首，从第一首「"
+                    + tile.currentTrack() + "」开头");
+                setPlaying(world, pos, state, true, player.getName());
+                ModNetwork.sendTo(player, new PacketPlaylistCommitted(pos, tile.tracks()));
+                break;
+            }
             case PAUSE:
                 // 暂停**保留进度**：冻住已播基准，只停声源（决策 Q）
                 if (tile.state() != PlaybackState.PLAYING) {
@@ -423,10 +461,52 @@ public class PacketSpeakerAction implements IMessage {
     }
 
     /**
+     * 起播：{@link #PLAY} 与「提交并播放」的一致分支共用。
+     *
+     * <p><b>PLAY 为什么自带曲目列表</b>（2026-11-25 修 X1）：0.8.0 实测"勾选后点播放没声，
+     * 取消再勾一下就响了"。根因是"点播放"依赖另一条 {@code SET_TRACKS} 先落地——两条包之间
+     * 只要有一条丢了或晚了，服务端就会因为"列表为空"拒绝播放，而客户端看到 {@code playing=false}
+     * 就永远不建声源。把列表塞进 PLAY，一次原子生效。
+     *
+     * <p><b>但只在服务端还没有列表时采纳</b>：列表是服务端的状态，客户端手里的副本可能滞后
+     * （TE 的 NBT 同步会整份重置，D.21）。无条件覆盖会出现"玩家一点播放，别人刚配好的列表
+     * 被他那份旧副本盖掉"。要**显式覆盖**请走 {@link #SET_TRACKS_AND_PLAY}。
+     *
+     * <p>语义：停止态 → 从这一首开头；暂停态 → **从暂停点续播**（0.8.3，决策 Q）；
+     * 已经在播 → 幂等（界面没有"从头播放"按钮）。
+     *
+     * @return false 表示没起播（方块没有可播的曲目）
+     */
+    private boolean startPlayback(EntityPlayerMP player, World world, BlockPos pos, IBlockState state,
+                                  SpeakerTileEntity tile, List<String> incoming) {
+        if (incoming != null && !incoming.isEmpty() && !tile.hasTracks()) {
+            tile.setTracks(incoming);
+        }
+        if (!tile.hasTracks()) {
+            // 勾选列表为空时点播放什么都不会发生。这条日志用来区分"包没到"与"到了但没曲目"：
+            // 0.7.2 之前这里是静默 return，玩家只能看到"点了没反应"。
+            System.err.println("[Explainstone] 播放被拒：方块 " + pos + " 的曲目列表为空"
+                + "（勾选可能没提交成功，或曲目名被校验丢弃）");
+            return false;
+        }
+        long now = world.getTotalWorldTime();
+        if (tile.state() == PlaybackState.STOPPED) {
+            tile.startTrack(now);
+        } else {
+            tile.play(now);
+        }
+        setPlaying(world, pos, state, true, player.getName());
+        System.err.println("[Explainstone] 播放 pos=" + pos + " by=" + player.getName() + " 曲目「"
+            + tile.currentTrack() + "」列表 " + tile.tracks().size() + " 首 音量 " + tile.getVolume());
+        return true;
+    }
+
+    /**
      * 动作号是不是我们认识的。
      *
-     * <p>0/1/2/3/5/6/7/8/9/10 有效；4（`CYCLE_MODE`）已退役。发来不认识的号说明对面不是这个
-     * 版本的客户端，或者是伪造包——**明确拒收**比静默忽略好：旧客户端至少知道自己没生效。
+     * <p>0/1/2/3/5/6/7/8/9/10/14 有效；4（`CYCLE_MODE`）已退役，11/12/13 留给 U18/U19。
+     * 发来不认识的号说明对面不是这个版本的客户端，或者是伪造包——**明确拒收**比静默忽略好：
+     * 旧客户端至少知道自己没生效。
      */
     private static boolean isKnownAction(byte action) {
         switch (action) {
@@ -440,6 +520,7 @@ public class PacketSpeakerAction implements IMessage {
             case REPORT_DURATION:
             case QUERY:
             case REQUEST_STATE:
+            case SET_TRACKS_AND_PLAY:
                 return true;
             default:
                 return false;

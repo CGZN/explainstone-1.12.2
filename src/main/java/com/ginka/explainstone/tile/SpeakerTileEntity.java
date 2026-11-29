@@ -127,6 +127,41 @@ public class SpeakerTileEntity extends TileEntity {
      * `PLAY` 每次都自带列表，所以"列表没变"必须走保留分支，不能一律重置。
      */
     public void setTracks(Collection<String> names) {
+        applyTracks(names);
+        configured = true;
+        sync();
+    }
+
+    /**
+     * 「提交并播放」（U21）：整份替换列表，并**从第一首开头**起播。
+     *
+     * <p><b>为什么要在方块实体里合成一个方法</b>：调用方若分两次写（{@code setTracks} 然后
+     * {@code startTrack}），中间会各广播一次快照——客户端可能先收到"列表换了但还在停着"，
+     * 再收到"在播"；多人下更糟：两次 sync 之间别的玩家界面会闪一下。这里把"换列表 + 下标归零
+     * + 时间轴从头"写成一个方法，只同步一次，服务端也不存在中间态。
+     *
+     * <p><b>下标为什么强制归零</b>：{@link #setTracks} 的规矩是"当前这首还在新列表里就保留进度"
+     * （删掉它前面的曲目不该让歌从头开始）。但「提交并播放」的语义是玩家明确要求"重新来一遍"，
+     * 保留进度反而违背按钮本身的意思。
+     *
+     * <p>时长归零是必须的：上一首的 {@code durationMs} 若留着，Ticker 会拿它判曲末，
+     * 新的第一首还没测出时长就可能被判"已经播完"而直接跳走。
+     */
+    public void setTracksAndPlay(Collection<String> names, long now) {
+        applyTracks(names);
+        configured = true;
+        currentIndex = 0;
+        timeline.stop();
+        timeline.setDurationMs(0L);
+        timeline.play(now);
+        sync();
+    }
+
+    /**
+     * {@link #setTracks} 与 {@link #setTracksAndPlay} 共用的那一半：只改列表与下标，
+     * 不碰 {@code configured}，也不同步——同步的时机由调用方决定（一次还是两次）。
+     */
+    private void applyTracks(Collection<String> names) {
         String previous = currentTrack();
         tracks.clear();
         if (names != null) {
@@ -155,8 +190,6 @@ public class SpeakerTileEntity extends TileEntity {
                 resetProgress();
             }
         }
-        configured = true;
-        sync();
     }
 
     /** 进度作废：停止 + 清时长。换曲目（推进）与列表变更都走这里，语义只有一条"从头"。 */

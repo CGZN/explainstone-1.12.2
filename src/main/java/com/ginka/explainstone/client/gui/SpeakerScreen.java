@@ -45,6 +45,8 @@ public class SpeakerScreen extends GuiScreen {
     private static final int BTN_CLOSE = 6;
     /** 右上角的播放模式切换（顺序 / 单曲循环）。 */
     private static final int BTN_MODE = 7;
+    /** 「提交并播放」：一次动作完成"替换列表 + 从第一首开头"（U21）。 */
+    private static final int BTN_SEND_PLAY = 8;
 
     private static final int LEFT_W = 86;
     private static final int ROW_H = 12;
@@ -76,9 +78,23 @@ public class SpeakerScreen extends GuiScreen {
     private boolean seeded;
     /** 右上角的模式按钮：文案随快照变，所以要留引用。 */
     private GuiButton modeButton;
+    /**
+     * 「提交并播放」按钮：勾选为空时要置灰，得留引用。
+     *
+     * <p>为什么灰而不是"点了没反应"：空勾选点它等于"清空列表并播放"，
+     * 这是那种"手滑一次就要收拾半天"的动作，必须在按下去之前就拦住。
+     */
+    private GuiButton sendPlayButton;
     private int scroll;
     private String status;
     private boolean submitting;
+    /**
+     * 这次等待回执的是不是「提交并播放」。
+     *
+     * <p>两种动作的回执是同一个包（{@code PlaylistCommitted}，PLAN 4.7：只认回执），
+     * 服务端不区分也不该为一句文案加字段，所以由客户端记住自己刚点了哪个。
+     */
+    private boolean submitPlays;
     private long submitDeadline;
     private long nextRefresh;
     private List<String> lastServerNames = new ArrayList<String>();
@@ -117,6 +133,12 @@ public class SpeakerScreen extends GuiScreen {
         y += 32;
         buttonList.add(new GuiButton(BTN_SEND, left, y, LEFT_W, 20, I18n.format("gui.explainstone.send")));
         y += 24;
+        // 「提交并播放」紧贴「提交」下方（U21）：两者只差"要不要真的替换掉现有列表"，
+        // 放一列相邻才好对比。它不改下面三个播放键的含义，所以任何方块都能用。
+        sendPlayButton = new GuiButton(BTN_SEND_PLAY, left, y, LEFT_W, 20,
+            I18n.format("gui.explainstone.send_play"));
+        buttonList.add(sendPlayButton);
+        y += 24;
         buttonList.add(new GuiButton(BTN_UPLOAD, left, y, LEFT_W, 20, I18n.format("gui.explainstone.ui.upload")));
         y += 24;
         buttonList.add(new GuiButton(BTN_CLOSE, left, y, LEFT_W, 20, I18n.format("gui.explainstone.ui.close")));
@@ -142,6 +164,9 @@ public class SpeakerScreen extends GuiScreen {
 
         seedCheckedFromSnapshot();
         refreshRows(true);
+        // 首帧就可能被画出来（updateScreen 晚一帧），所以这里先算一次；
+        // 之后每 tick 由 updateScreen 跟着勾选刷新
+        sendPlayButton.enabled = !checked.isEmpty();
         ClientCatalog.requestRefresh();
     }
 
@@ -189,6 +214,7 @@ public class SpeakerScreen extends GuiScreen {
         SpeakerScreen screen = opened;
         if (screen != null) {
             screen.submitting = false;
+            screen.submitPlays = false;
             screen.setStatus(message);
         }
     }
@@ -198,7 +224,12 @@ public class SpeakerScreen extends GuiScreen {
         checked.addAll(tracks);
         seeded = true;
         submitting = false;
-        setStatus(I18n.format("gui.explainstone.simple.committed", String.valueOf(tracks.size())));
+        // 两种动作的回执是同一个包，文案按本地记住的不是哪一个动作来选
+        // （服务端"勾选与列表一致→按普通播放处理"时也回这份回执，所以文案只说"已请求播放"）
+        setStatus(I18n.format(submitPlays
+            ? "gui.explainstone.simple.committed_play"
+            : "gui.explainstone.simple.committed", String.valueOf(tracks.size())));
+        submitPlays = false;
     }
 
     private void refreshRows(boolean force) {
@@ -257,8 +288,15 @@ public class SpeakerScreen extends GuiScreen {
                 modeButton.displayString = label;
             }
         }
+        if (sendPlayButton != null) {
+            // 勾选是"点一行就变"的，所以每 tick 同步一次（initGui 里算一次不够）。
+            // 服务端也会拒收空列表（PacketRejected.EMPTY_TRACKS）——这里是第一道，
+            // 目的只是别让人按下去之后才看到一句"不行"。
+            sendPlayButton.enabled = !checked.isEmpty();
+        }
         if (submitting && now > submitDeadline) {
             submitting = false;
+            submitPlays = false;
             setStatus(I18n.format("gui.explainstone.simple.submit_timeout"));
         }
     }
@@ -280,6 +318,9 @@ public class SpeakerScreen extends GuiScreen {
                 break;
             case BTN_SEND:
                 submit();
+                break;
+            case BTN_SEND_PLAY:
+                submitAndPlay();
                 break;
             case BTN_UPLOAD:
                 commitFields();
@@ -328,8 +369,33 @@ public class SpeakerScreen extends GuiScreen {
         }
         send(PacketSpeakerAction.tracks(pos, wanted));
         submitting = true;
+        submitPlays = false;
         submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
         setStatus(I18n.format("gui.explainstone.simple.submitting"));
+    }
+
+    /**
+     * 「提交并播放」（U21）：把当前勾选发上去，让服务端一次做完"替换列表 + 从第一首开头"。
+     *
+     * <p><b>为什么不在本地判断"草稿与列表一致就改发普通播放"</b>：客户端手里的列表是快照，
+     * 可能滞后（方块实体的 NBT 同步会整份重置，D.21），拿它比会出现"该覆盖时没覆盖"——
+     * 玩家明明改了勾选，服务端却按普通播放置之不理。一致性判断在服务端做
+     * （{@code logic/SubmitAndPlay}），这里照发整份勾选。
+     */
+    private void submitAndPlay() {
+        if (submitting) {
+            return;
+        }
+        if (checked.isEmpty()) {
+            // 按钮此时是灰的，走不到；留着是因为"灰"只是视觉，键盘/鼠标事件仍可能进来
+            setStatus(I18n.format("gui.explainstone.simple.need_one"));
+            return;
+        }
+        send(PacketSpeakerAction.tracksAndPlay(pos, new ArrayList<String>(checked)));
+        submitting = true;
+        submitPlays = true;
+        submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
+        setStatus(I18n.format("gui.explainstone.simple.submitting_play"));
     }
 
     private List<String> currentTracks() {
