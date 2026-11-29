@@ -14,8 +14,9 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 /**
  * Explainstone and Songmelyn —— Minecraft 1.12.2 移植版。
  *
- * <p>上游是 1.21 / 26.x 的 Fabric + NeoForge 双平台实现，本项目按 1.12.2 的 API 重写，
- * 分阶段推进：P0 方块地基 → P0.5 音频原型 → P1 接入方块 → P2 界面与上传 → P3 广播与同步。
+ * <p>上游是 1.21 / 26.x 的 Fabric + NeoForge 双平台实现，本项目按 1.12.2 的 API 重写。
+ * 代码分四层：{@code logic} / {@code media} / {@code playback} 是纯逻辑（零 {@code net.minecraft}
+ * 引用、带单测），{@code server} 与 {@code client} 各自接平台 API，{@code net} 只走本模组自己的通道。
  */
 @Mod(modid = Explainstone.MODID, name = Explainstone.NAME, version = Explainstone.VERSION,
      acceptedMinecraftVersions = "[1.12,1.13)")
@@ -23,7 +24,7 @@ public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.0.1";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";

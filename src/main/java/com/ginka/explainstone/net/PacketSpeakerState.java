@@ -63,6 +63,10 @@ public class PacketSpeakerState implements IMessage {
     /** 最后一个操作者（玩家名）。空串 = 不知道。**只用于显示**，不参与权限判定（R6 批 3）。 */
     private String operator = "";
     private List<String> tracks = Collections.emptyList();
+    /** 解析时接受的列表条数上限。方块实体自身的上限是 256（{@code MAX_TRACKS}），这里留一倍余量。 */
+    private static final int MAX_TRACKS_READ = 512;
+    /** 单条曲目名的字节上限，与 {@code PacketPlaylistCommitted} 同一口径。 */
+    private static final int MAX_NAME_BYTES = 64 * 1024;
 
     public PacketSpeakerState() {
     }
@@ -154,10 +158,27 @@ public class PacketSpeakerState implements IMessage {
         volume = buffer.readInt();
         audibleRange = buffer.readInt();
         mode = buffer.readByte();
+        // 列表长度：负值或超过上限的包整份作废。以前只把 ArrayList 的**容量**夹住了，
+        // 循环仍按线上的 count 走——一个畸形包就能让客户端在这一行分配可疑大小的数组、
+        // 或直接读越界（PacketPlaylistCommitted 一直是两边都夹的，这里补齐成同一口径）
         int count = buffer.readInt();
-        List<String> names = new ArrayList<String>(Math.max(0, Math.min(count, 512)));
+        if (count < 0 || count > MAX_TRACKS_READ) {
+            tracks = Collections.emptyList();
+            return;
+        }
+        List<String> names = new ArrayList<String>(count);
         for (int i = 0; i < count; i++) {
+            if (!buffer.isReadable(4)) {
+                tracks = Collections.emptyList();
+                return;
+            }
             int length = buffer.readInt();
+            // 单条名字上限 64KB（与 PacketPlaylistCommitted 同值）：负长度会抛
+            // NegativeArraySizeException，超长则是一次白给的大分配，两者都当畸形包
+            if (length < 0 || length > MAX_NAME_BYTES || !buffer.isReadable(length)) {
+                tracks = Collections.emptyList();
+                return;
+            }
             byte[] bytes = new byte[length];
             buffer.readBytes(bytes);
             names.add(new String(bytes, StandardCharsets.UTF_8));

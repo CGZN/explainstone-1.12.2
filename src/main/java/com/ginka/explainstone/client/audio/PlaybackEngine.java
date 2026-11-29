@@ -249,12 +249,19 @@ public final class PlaybackEngine {
     }
 
     /**
-     * 换世界 / 换维度 / 重进存档时，把 5 秒对账的状态整体作废。
+     * 换世界 / 换维度 / 重进存档时，把"以世界 tick 记截止时刻"的状态整体作废。
      *
-     * <p><b>为什么必须做</b>：{@code SYNC_NEXT_AT} 里的截止时间是**世界 tick**，而两个存档的
-     * `totalTime` 毫不相干（全新测试存档从 0 起）。不清的话，同一坐标上的方块要等新世界的 tick
-     * 追上旧世界的值才会重新对账——玩到 5 万 tick 再换新存档，就是四十多分钟一条 {@code 对账}
-     * 日志都没有，看起来像"一直在播却从不纠偏"（附录 C 踩坑 38）。
+     * <p><b>为什么必须做</b>：{@code SYNC_NEXT_AT}、{@code RESUME_PENDING}、{@code STATE_REQUESTED_AT}
+     * 存的都是**世界 tick**，而两个存档（以及同一存档的两个维度）的 `totalTime` 毫不相干
+     * （新维度从 0 起）。不清的话：
+     * <ul>
+     *   <li>同一坐标上的方块要等新世界的 tick 追上旧值才会重新对账——玩到 5 万 tick 再换新存档，
+     *       就是四十多分钟一条 {@code 对账} 日志都没有，看起来像"一直在播却从不纠偏"（附录 C 踩坑 38）；</li>
+     *   <li>等快照的截止时刻留在未来，{@link #waitingForSnapshot} 会一直判"还在等"，
+     *       那块方块在新世界里长时间不出声（只有坐标恰好相同才会撞上，但撞上就查不出原因）；</li>
+     *   <li>{@code now - last} 在时钟后退后是负数，{@link #requestStateThrottled} 的节流会一直拦着，
+     *       新快照永远要不回来——正好和上一条叠加成"永久静音"。</li>
+     * </ul>
      *
      * <p>用世界实例比较而不是"时间倒退就清"：{@code /time set} 不动 `totalTime`，
      * 而客户端时钟会因为晚到的时间同步包往回跳最多 20 tick——拿时间当判据会误清。
@@ -266,6 +273,8 @@ public final class PlaybackEngine {
         lastSyncWorld = new WeakReference<WorldClient>(world);
         SYNC_SEQ.clear();
         SYNC_NEXT_AT.clear();
+        RESUME_PENDING.clear();
+        STATE_REQUESTED_AT.clear();
     }
 
     // ------------------------------------------------------------------ tick

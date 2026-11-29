@@ -28,7 +28,7 @@ public final class ModBlocks {
     private static final List<Block> BLOCKS = new ArrayList<>();
 
     public static Block songmelynBlock;
-    /** P3 阶段启用广播发信器时在这里补一个字段。 */
+    /** 广播发信器（U14）落地时在这里补一个字段。 */
     public static Block broadcastTransmitterBlock;
 
     private ModBlocks() {
