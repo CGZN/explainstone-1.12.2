@@ -8,7 +8,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * 分片切分的回归网（R4a）。
+ * 分片切分的回归网。
  *
  * <p>盯着两条不变量：**不重不漏**（所有批合起来正好覆盖全部条目）、**单条超预算也要发**
  * （宁可超一点，也不能因为装不下而把一首歌悄悄丢掉——那会表现成"客户端列表少一首"）。

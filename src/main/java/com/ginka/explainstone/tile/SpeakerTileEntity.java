@@ -71,7 +71,7 @@ public class SpeakerTileEntity extends TileEntity {
     /**
      * 最后一个动了这个方块的人（玩家名，空 = 没人动过 / 旧存档）。
      *
-     * <p>R6 批 3 起填。**只用于显示**——状态行的「由 X 暂停」、`/es status` 的归属，以及将来
+     * <p>现在会填。**只用于显示**——状态行的「由 X 暂停」、`/es status` 的归属，以及将来
      * 冲突提示（"你改的时候 A 也在改"）。**不参与任何权限判断**：8 格内任何玩家都能操作，
      * 这一条没有变。
      *
@@ -275,7 +275,7 @@ public class SpeakerTileEntity extends TileEntity {
         return timeline.state();
     }
 
-    /** 当前曲目在列表里的序号（R6 的对账回包要用它判断"是不是同一首"）。 */
+    /** 当前曲目在列表里的序号（对账回包要用它判断"是不是同一首"）。 */
     public int currentIndex() {
         return currentIndex;
     }
@@ -406,7 +406,7 @@ public class SpeakerTileEntity extends TileEntity {
             world == null ? 0L : now,
             // 时间轴锚点：客户端据此算"还有多久才该出声"（决策 BI ②，起播留 1 秒准备）
             timeline.anchorTick(),
-            // 最后一个操作者：状态行显示「由 X 暂停」（R6 批 3）。只显示，不做权限判定
+            // 最后一个操作者：状态行显示「由 X 暂停」。只显示，不做权限判定
             lastOperator);
     }
 

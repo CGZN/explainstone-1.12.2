@@ -16,7 +16,7 @@ public final class TrackOwner {
 
     /** 玩家名（展示用；上传之后可能改过名）。管理员手放的文件为 {@link #NONE}。 */
     public static final String NONE = "";
-    /** 本模组不知道来源（投放口扫描登记、b3 之前的老条目）的 UUID。 */
+    /** 本模组不知道来源（投放口扫描登记的老条目）的 UUID。 */
     public static final String NO_UUID = "";
 
     private final String name;

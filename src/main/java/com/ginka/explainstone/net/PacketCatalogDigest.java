@@ -147,7 +147,7 @@ public class PacketCatalogDigest implements IMessage {
             TrackId id = TrackId.parseOrNull(ByteBufUtils.readUTF8String(buffer));
             String name = ByteBufUtils.readUTF8String(buffer);
             long size = buffer.readLong();
-            // 时长：服务端不解码，上传方补报之前恒为 0（b4 会把它写进索引）
+            // 时长：服务端不解码，上传方补报之前恒为 0（之后会把它写进索引）
             long durationMs = buffer.readLong();
             if (id == null || name == null || name.isEmpty() || size < 0L || durationMs < 0L) {
                 // 任何一条不合法就整批作废：半个列表比没列表更难查（与 CatalogAssembler 同一条原则）

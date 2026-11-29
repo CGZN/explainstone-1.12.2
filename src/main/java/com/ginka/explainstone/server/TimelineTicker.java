@@ -27,7 +27,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * <p>每 10 tick 检查一次（0.5 秒精度）：足够让所有人"同时"曲终，又不必每 tick 遍历方块实体。
  * 用 {@code getTotalWorldTime()} 而不是 {@code getWorldTime()}——后者会被 {@code /time set} 改。
  *
- * <p><b>时长从哪来</b>：客户端上报（它是唯一有音频文件的一端）。b4 起它落在
+ * <p><b>时长从哪来</b>：客户端上报（它是唯一有音频文件的一端）。现在它落在
  * **`index.json` 的 `durationMs`**（曲目属性，重启不丢）而不是内存表——同曲多块时只有一块
  * 收到过上报，其余方块靠这里从索引补齐，否则它们永远不换歌（0.7.1 修过同一类问题）。
  */

@@ -8,12 +8,12 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 /**
- * 算音频文件的 `<sha1>`（R4b 的内容寻址 id）。纯 `java.io` / `java.security`，不引用 Minecraft。
+ * 算音频文件的 `<sha1>`（内容寻址 id）。纯 `java.io` / `java.security`，不引用 Minecraft。
  *
  * <p><b>为什么 id 是内容哈希</b>（决策 O/V）：文件名会被改、同名文件内容会被换、换台机器可能重名。
  * 内容哈希让"同一首歌"在任何机器、任何名字下都是同一个 id，去重与缓存校验都变成一句话。
  *
- * <p><b>为什么必须分块流式算</b>：一首 5MB 的歌整读进内存只为算哈希，等于把 R4b 做成第二个
+ * <p><b>为什么必须分块流式算</b>：一首 5MB 的歌整读进内存只为算哈希，等于把上传做成第二个
  * 0.7.0 的 53MB 事故。这里固定 64KB 缓冲，内存占用与文件大小无关。
  *
  * <p>调用方（`CatalogStore`）负责**控制频率**：一次只算一个文件，别在 tick 里连算几十首。

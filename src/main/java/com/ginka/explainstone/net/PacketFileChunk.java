@@ -11,7 +11,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
 /**
- * 服务端 → 客户端：id 的一份文件的第 index 片。id 13（b2 起按内容寻址；8 号已退役，不复用）。
+ * 服务端 → 客户端：id 的一份文件的第 index 片。id 13（按内容寻址；8 号已退役，不复用）。
  *
  * <p>{@code totalBytes < 0} 是"服务端也没有这个 id"的约定值——**必须回一个明确的否**，
  * 否则客户端会一直等下一片，又变成"没声音也没提示"。

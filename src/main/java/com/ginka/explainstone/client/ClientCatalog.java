@@ -17,7 +17,7 @@ import com.ginka.explainstone.net.PacketCatalogRequest;
 import net.minecraft.client.Minecraft;
 
 /**
- * 客户端保存的**服务端音频文件列表**（R4a）。
+ * 客户端保存的**服务端音频文件列表**。
  *
  * <p>它回答一个问题：**服务端现在有什么歌可以给我**。之前的答案是"我本地目录里有什么"，
  * 于是在多人下"别人能点的歌我这里根本没有"，管理员补歌要等玩家重进世界。

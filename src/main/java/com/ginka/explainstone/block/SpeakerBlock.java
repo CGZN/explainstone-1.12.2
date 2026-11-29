@@ -124,7 +124,7 @@ public class SpeakerBlock extends Block {
     }
 
     /**
-     * 右键：**服务端**发一条"开界面"的包（R5）。
+     * 右键：**服务端**发一条"开界面"的包（{@code PacketOpenSpeaker}）。
      *
      * <p>为什么由服务端发起：界面里能改的是服务端数据，打开动作必须先过距离与方块类型校验。
      * 客户端自己 {@code displayGuiScreen} 等于把"能不能改这块方块"的决定权交给客户端。

@@ -48,16 +48,16 @@ public final class ModNetwork {
      * ——那两个已经是按 id 的文件收发（b2）。
      */
     private static final int ID_UPLOAD_REPLY = 14;
-    /** 服务端 → 客户端：音频文件列表（整份或分批，或只有版本号）。R4a。 */
+    /** 服务端 → 客户端：音频文件列表（整份或分批，或只有版本号）。 */
     private static final int ID_CATALOG_DIGEST = 5;
-    /** 客户端 → 服务端：我手上是第几版音频文件列表。R4a。 */
+    /** 客户端 → 服务端：我手上是第几版音频文件列表。 */
     private static final int ID_CATALOG_REQUEST = 6;
-    /** 服务端 → 客户端：请你打开这个方块的界面（R5）。 */
+    /** 服务端 → 客户端：请你打开这个方块的界面。 */
     private static final int ID_OPEN_SPEAKER = 15;
-    /** 服务端 → 客户端：你提交的列表已落盘（R5 的 Send 回执）。 */
+    /** 服务端 → 客户端：你提交的列表已落盘（Send 回执）。 */
     private static final int ID_PLAYLIST_COMMITTED = 16;
     /**
-     * R6 的 5 秒对账：20 = 客户端问"该在哪"，21 = 服务端回答权威进度。
+     * 5 秒对账：20 = 客户端问"该在哪"，21 = 服务端回答权威进度。
      *
      * <p>**20/21 自 0.13.0 起占用**，原规划给 `NearbySnapshot` 的 id 顺延到 22 起。
      * 17 已退役、18/19 留给 1.0 之后的 `ClearDeleted` / `Blacklist`，都不要动。
@@ -65,7 +65,7 @@ public final class ModNetwork {
     private static final int ID_SYNC_REQUEST = 20;
     private static final int ID_SYNC_STATE = 21;
     /**
-     * R6 批 3 的握手：3 = 客户端报协议版本（C→S），4 = 服务端回协议版本 + OP 位 + 会话 id（S→C）。
+     * 登录握手：3 = 客户端报协议版本（C→S），4 = 服务端回协议版本 + OP 位 + 会话 id（S→C）。
      *
      * <p>这两个 id 是 1.0 规划里最早预留的两个（见 PLAN §4.4「规划中」），**自 0.13.0 起占用**。
      * 它们只交换"我们是不是同一代"和"谁是管理员"，不参与任何数据同步。
@@ -100,12 +100,12 @@ public final class ModNetwork {
             ID_FILE_REQUEST, Side.SERVER);
         net.registerMessage(PacketFileChunk.Handler.class, PacketFileChunk.class,
             ID_FILE_CHUNK, Side.CLIENT);
-        // R4a：音频文件列表的热更新。id 5/6 自 0.9.0 起占用，不要复用
+        // 音频文件列表的热更新。id 5/6 自 0.9.0 起占用，不要复用
         net.registerMessage(PacketCatalogDigest.Handler.class, PacketCatalogDigest.class,
             ID_CATALOG_DIGEST, Side.CLIENT);
         net.registerMessage(PacketCatalogRequest.Handler.class, PacketCatalogRequest.class,
             ID_CATALOG_REQUEST, Side.SERVER);
-        // R5：界面。15 = 服务端让客户端开界面（必须由服务端发起，距离校验在服务端），
+        // 界面。15 = 服务端让客户端开界面（必须由服务端发起，距离校验在服务端），
         // 16 = Send 的回执（客户端不做乐观更新，只认这条才把草稿转正）
         net.registerMessage(PacketOpenSpeaker.Handler.class, PacketOpenSpeaker.class,
             ID_OPEN_SPEAKER, Side.CLIENT);
@@ -120,12 +120,12 @@ public final class ModNetwork {
             ID_UPLOAD_DONE, Side.SERVER);
         net.registerMessage(PacketUploadReply.Handler.class, PacketUploadReply.class,
             ID_UPLOAD_REPLY, Side.CLIENT);
-        // R6：5 秒对账（C→S 问、S→C 答）。只读，不改任何状态
+        // 5 秒对账（C→S 问、S→C 答）。只读，不改任何状态
         net.registerMessage(PacketSyncRequest.Handler.class, PacketSyncRequest.class,
             ID_SYNC_REQUEST, Side.SERVER);
         net.registerMessage(PacketSyncState.Handler.class, PacketSyncState.class,
             ID_SYNC_STATE, Side.CLIENT);
-        // R6 批 3：登录握手。只报版本与权限，不同步任何数据（协议版本不一致只提示、不断线）
+        // 登录握手。只报版本与权限，不同步任何数据（协议版本不一致只提示、不断线）
         net.registerMessage(PacketClientHello.Handler.class, PacketClientHello.class,
             ID_CLIENT_HELLO, Side.SERVER);
         net.registerMessage(PacketServerHello.Handler.class, PacketServerHello.class,

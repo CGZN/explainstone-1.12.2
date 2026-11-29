@@ -145,7 +145,7 @@ public final class PlaybackEngine {
         AUDIBLE,
         /** 方块实体不在（区块没加载 / 已被移除）。 */
         NOT_FOUND,
-        /** 音频文件不在本设备（R4 之前是"没上传"，之后是"没下载"）。 */
+        /** 音频文件不在本设备（以前是"没上传"，之后是"没下载"）。 */
         FILE_MISSING,
         /** 这一块的音量为 0。 */
         VOLUME_ZERO,
@@ -509,7 +509,7 @@ public final class PlaybackEngine {
         }
     }
 
-    // ------------------------------------------------------------------ 5 秒对账（R6）
+    // ------------------------------------------------------------------ 5 秒对账
 
     /** 找到包含这个方块的组。 */
     private static Group groupAt(BlockPos pos) {
@@ -645,7 +645,7 @@ public final class PlaybackEngine {
             group.finishedTicks++;
             if (group.finishedTicks > FINISHED_GRACE_TICKS && !group.restartedOnce) {
                 // 服务端还在播、本设备却已经放完：多半是时长对不上。从头重来一次兜住，
-                // 否则这里会静音到玩家去列表里点一下（0.8.0 R2 实测到的那条 X1 症状）
+                // 否则这里会静音到玩家去列表里点一下（0.8.0 实测到的那条 X1 症状）
                 group.restartedOnce = true;
                 group.finishedTicks = 0;
                 System.err.println("[Explainstone] 曲目「" + group.track
@@ -723,7 +723,7 @@ public final class PlaybackEngine {
             + " 成员=" + group.members.size() + "）");
     }
 
-    /** 时长上报：服务端手上没有文件，曲末推进需要它（R4 之后改由 index.json 提供）。 */
+    /** 时长上报：服务端手上没有文件，曲末推进需要它（现由 index.json 提供）。 */
     private static void reportDurationIfNeeded(Group group) {
         if (group.reported || group.pcm == null || group.anchor == null) {
             return;
@@ -829,7 +829,7 @@ public final class PlaybackEngine {
      *
      * <p>解析统一走 {@link TrackLibrary#fileOf}：缓存（{@code cache/<sha1>.ogg}）优先、本地曲源回落。
      * 引擎不再自己拼 {@code music/<name>}——两处各拼一份的话，下载到缓存里的歌引擎就看不见
-     * （b2 之前这里就有一份自己的拼法，见 0.9.x）。
+     * （以前这里有一份自己的拼法，见 0.9.x）。
      */
     private static File trackFile(String track) {
         File file = TrackLibrary.fileOf(track);

@@ -290,7 +290,7 @@ public class PacketSpeakerAction implements IMessage {
             incoming = parsed.names();
         }
 
-        // 归属（R6 批 3）：只有"动过它"才算——要快照、查状态、报时长都不算，
+        // 归属：只有"动过它"才算——要快照、查状态、报时长都不算，
         // 否则站在旁边听歌的人每 5 秒一次对账，会把「谁暂停的」刷成他自己
         if (action != REQUEST_STATE && action != QUERY && action != REPORT_DURATION) {
             tile.setLastOperator(player.getName());
@@ -324,7 +324,7 @@ public class PacketSpeakerAction implements IMessage {
                 tile.setMode(PlayMode.byOrdinal(value));
                 break;
             case PLAY:
-                // **PLAY 自带曲目列表**（2026-11-25 修 X1）：0.8.0 R2 实测"勾选后点播放没声，
+                // **PLAY 自带曲目列表**（2026-11-25 修 X1）：0.8.0 实测"勾选后点播放没声，
                 // 取消再勾一下就响了"。根因是"点播放"依赖另一条 SET_TRACKS 先落地——
                 // 两条包之间只要有一条丢了/晚了，服务端就会因为"列表为空"拒绝播放，
                 // 而客户端看到 playing=false 就永远不建声源。把列表塞进 PLAY，一次原子生效。

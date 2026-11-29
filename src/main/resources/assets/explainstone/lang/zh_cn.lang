@@ -2,7 +2,7 @@ itemGroup.explainstone=讲解石
 tile.explainstone.speaker_block.name=讲解石
 tile.explainstone.songmelyn_block.name=颂美铃
 
-# ---- 界面（R5 的 GUI 读这些；当前没有界面，键先留着） ----
+# ---- 界面（服务端让开界面时客户端读这些；当前没有界面，键先留着） ----
 gui.explainstone.title=讲解石
 gui.explainstone.status.playing=播放中
 gui.explainstone.status.paused=已暂停
@@ -85,7 +85,7 @@ msg.explainstone.audible.block_missing=方块不在
 msg.explainstone.audible.starting=正在起播
 
 
-# ---- 上传（b3；/es upload） ----
+# ---- 上传（/es upload） ----
 msg.explainstone.usage=/explainstone <target|list|add|del|all|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload>（可简写 /es）
 msg.explainstone.upload.usage=用法：/es upload <文件名>（从本设备的 config/explainstone/music/ 上传到服务端）
 msg.explainstone.upload.busy=已经有一份在上传：%1$s（等它结束再传下一首）

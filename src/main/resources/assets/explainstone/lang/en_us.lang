@@ -2,7 +2,7 @@ itemGroup.explainstone=Explainstone
 tile.explainstone.speaker_block.name=Explainstone
 tile.explainstone.songmelyn_block.name=Songmelyn
 
-# ---- GUI (the R5 screen reads these; there is no screen yet, keys are kept) ----
+# ---- GUI (read when the server opens the screen; there is no screen yet, keys are kept) ----
 gui.explainstone.title=Explainstone
 gui.explainstone.status.playing=Playing
 gui.explainstone.status.paused=Paused
@@ -85,7 +85,7 @@ msg.explainstone.audible.block_missing=Block is gone
 msg.explainstone.audible.starting=Starting
 
 
-# ---- Upload (b3; /es upload) ----
+# ---- Upload (/es upload) ----
 msg.explainstone.usage=/explainstone <target|list|add|del|all|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload> (alias /es)
 msg.explainstone.upload.usage=Usage: /es upload <file> (sends a file from this device's config/explainstone/music/ to the server)
 msg.explainstone.upload.busy=Another upload is already running: %1$s (wait for it to finish)

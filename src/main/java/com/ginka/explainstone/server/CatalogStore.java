@@ -22,7 +22,7 @@ import com.ginka.explainstone.media.TrackOwner;
 import com.ginka.explainstone.playback.PlaybackTimeline;
 
 /**
- * 服务端音频文件列表：内存索引 + 内容寻址实体 + 单调版本号（R4a 起，R4b 加 sha1）。
+ * 服务端音频文件列表：内存索引 + 内容寻址实体 + 单调版本号（含 sha1 内容寻址）。
  *
  * <p><b>三份东西，分工见决策 AF</b>：
  * <ul>
@@ -457,7 +457,7 @@ public final class CatalogStore {
         }
         // **同一份内容换个名字出现：扫描不替玩家改名**（实测踩到过：把一首歌拷成副本，
         // 目录里原本那首会被"改名"成副本名，引用旧名字的方块全变"缺失"）。
-        // 改名只由 b3 的上传触发（那是玩家的显式声明）；扫描只负责"发现新文件"。
+        // 改名只由上传触发（那是玩家的显式声明）；扫描只负责"发现新文件"。
         TrackEntry sameContent = CATALOG.entry(id);
         if (sameContent != null && !sameContent.name().equals(name)) {
             IDS.put(name, id);
@@ -518,7 +518,7 @@ public final class CatalogStore {
         }
     }
 
-    /** 时长：b1 服务端不解码，一律 0；b4 把 `REPORT_DURATION` 写进索引后才非 0。 */
+    /** 时长：服务端不解码，一律 0；客户端 `REPORT_DURATION` 写进索引后才非 0。 */
     private static long durationOf(TrackId id) {
         TrackEntry existing = CATALOG.entry(id);
         return existing == null ? 0L : existing.durationMs();
@@ -682,7 +682,7 @@ public final class CatalogStore {
     /**
      * 条目快照（按登记顺序）。
      *
-     * <p>b2 起直接给 {@link TrackEntry}（带 id）——线上协议、客户端缓存、索引三处从此是同一种条目，
+     * <p>现在直接给 {@link TrackEntry}（带 id）——线上协议、客户端缓存、索引三处从此是同一种条目，
      * 不再有"扫描结果去掉 id 再拼回去"这种丢信息的转换。
      */
     public static synchronized List<TrackEntry> entries() {

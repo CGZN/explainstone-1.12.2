@@ -3,9 +3,9 @@ package com.ginka.explainstone.server;
 import net.minecraft.entity.player.EntityPlayerMP;
 
 /**
- * 服务端的权限判定（R6 批 3 只做骨架）。
+ * 服务端的权限判定（只做骨架）。
  *
- * <p>R6 里它只有一处用途：把"谁是 OP"填进 {@code ServerHello}。**目前没有任何操作靠它拦**
+ * <p>目前它只有一处用途：把"谁是 OP"填进 {@code ServerHello}。**目前没有任何操作靠它拦**
  * ——播放/音量/提交对所有 8 格内的玩家开放（PLAN §4.8）。等到 U14 的默认列表读写与 U9 的
  * 控制台方块落地，第一道判定就从这里开始，别在各处写 {@code canUseCommand} 的副本。
  *

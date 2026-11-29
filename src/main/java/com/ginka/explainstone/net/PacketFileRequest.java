@@ -11,7 +11,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
 /**
- * 客户端 → 服务端：**要 id 的第 index 片**。id 12（b2 起按内容寻址；7 号已退役，不复用）。
+ * 客户端 → 服务端：**要 id 的第 index 片**。id 12（按内容寻址；7 号已退役，不复用）。
  *
  * <p>按片请求而不是"给我整个文件"：一首 5MB 的歌一次发不完（1.12.2 单包上限 32767 字节），
  * 而且分片让客户端能边收边写、断线后从下一片继续。

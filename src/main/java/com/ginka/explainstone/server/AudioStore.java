@@ -22,7 +22,7 @@ import net.minecraft.entity.player.EntityPlayerMP;
  * 曲目在服务端有一份，最直接的修法就是让客户端能按名字要过来。
  *
  * <p><b>这一步只到"按名字取整文件"</b>：没有 sha1、没有断点续传清单、没有上传，
- * 那些是 R4 的内容。这里刻意沿用 R4 的分片规则（{@link ChunkPlan}），
+ * 那些是上传的内容。这里刻意沿用上传的分片规则（{@link ChunkPlan}），
  * 到时候换的是"寻址方式"，传输这一段不用重写。
  *
  * <p>安全边界：文件名必须过 {@link TrackNames#sanitize}（挡路径穿越），大小上限
@@ -100,7 +100,7 @@ public final class AudioStore {
     }
 
     /**
-     * 发 id 的第 {@code index} 片给这个玩家（b2 起按内容寻址）。
+     * 发 id 的第 {@code index} 片给这个玩家（按内容寻址）。
      *
      * <p>文件不存在时发一个 {@code totalBytes = -1} 的空片，客户端据此收尾并给出原因
      * ——**不能静默不发**，否则客户端会一直等，表现又回到"没声音也没提示"。

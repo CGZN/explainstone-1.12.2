@@ -62,7 +62,7 @@ public class PacketSpeakerState implements IMessage {
     private long serverTick;
     /** 时间轴锚点（服务端世界时间）。0.13 起带：客户端据此算"还要等多久才出声"（决策 BI ②）。 */
     private long anchorTick;
-    /** 最后一个操作者（玩家名）。空串 = 不知道。**只用于显示**，不参与权限判定（R6 批 3）。 */
+    /** 最后一个操作者（玩家名）。空串 = 不知道。**只用于显示**，不参与权限判定。 */
     private String operator = "";
     private List<String> tracks = Collections.emptyList();
     /** 解析时接受的列表条数上限。方块实体自身的上限是 256（{@code MAX_TRACKS}），这里留一倍余量。 */

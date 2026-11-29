@@ -7,7 +7,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
- * 协议常量的判据（R6 批 3）。
+ * 协议常量的判据。
  *
  * <p>这些断言看着像废话，但它们钉住的是**两条会悄悄变坏的性质**：
  * <ol>

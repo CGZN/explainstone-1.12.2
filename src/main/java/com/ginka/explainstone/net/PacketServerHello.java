@@ -9,14 +9,14 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
 /**
- * 服务端 → 客户端：**你是谁、你算不算管理员、这段时间的状态归谁管**（R6 批 3，id 4）。
+ * 服务端 → 客户端：**你是谁、你算不算管理员、这段时间的状态归谁管**（id 4）。
  *
  * <p>三样东西：
  * <ul>
  *   <li>{@code protocolVersion}：服务端的协议版本，与 {@link PacketClientHello} 对得上才算同代；</li>
  *   <li>{@code opLevel}：0–4 的权限等级，{@code >= 2} 算 OP（与 {@code canUseCommand(2, …)} 同口径）；</li>
  *   <li>{@code sessionId}：{@link Protocol#SESSION_NONE} = 跟着方块；{@link Protocol#SESSION_GLOBAL}
- *       = 全服会话。<b>R6 只让这个值能被表达</b>，服务端目前一律发 {@code SESSION_NONE}，
+ *       = 全服会话。<b>目前只让这个值能被表达</b>，服务端目前一律发 {@code SESSION_NONE}，
  *       全服会话的方块与命令随 U14 到 1.0 之后。</li>
  * </ul>
  *

@@ -7,7 +7,7 @@ import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
 /**
- * 客户端手上的"我在这个服里算什么"（R6 批 3）。
+ * 客户端手上的"我在这个服里算什么"。
  *
  * <p>只有三样：协议版本、权限等级、会话 id。**不参与任何权限判断**——界面据此决定
  * "管理员区画不画"，真正的拦截在服务端。把这个类当成一块缓存，别让它长出业务逻辑，
@@ -67,7 +67,7 @@ public final class ClientSession {
         return known && opLevel >= 2;
     }
 
-    /** 当前是不是全服会话（R6 只会是 false，U14 之后才可能为 true）。 */
+    /** 当前是不是全服会话（目前恒为 false，U14 之后才可能为 true）。 */
     public static boolean isGlobalSession() {
         return known && Protocol.isSessionGlobal(sessionId);
     }

@@ -15,9 +15,9 @@ import net.minecraftforge.fml.common.gameevent.PlayerEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 
 /**
- * 服务端音频文件列表的**热更新驱动**：定时重扫，变了就喊一嗓子（R4a）。
+ * 服务端音频文件列表的**热更新驱动**：定时重扫，变了就喊一嗓子。
  *
- * <p>R4a 的出口是"管理员把歌拷进去，两端都不用重启"——那件事只能靠轮询发现，因为文件系统不会
+ * <p>这条链的出口是"管理员把歌拷进去，两端都不用重启"——那件事只能靠轮询发现，因为文件系统不会
  * 通知我们。2 秒一次（40 tick）是权衡：够快到"拷完就去看列表"；一次重扫只是几百次 `stat`。
  *
  * <p><b>广播只发版本号</b>（{@link PacketCatalogDigest#ANNOUNCE}）：真正落后的客户端自己来要全量，
@@ -71,7 +71,7 @@ public final class CatalogTicker {
             return;
         }
         EntityPlayerMP player = (EntityPlayerMP) event.player;
-        // R6 批 3：先握手（协议版本 + OP 位 + 会话 id），再报目录版本。
+        // 先握手（协议版本 + OP 位 + 会话 id），再报目录版本。
         // 顺序有意义：客户端拿到 ServerHello 才知道自己是管理员，界面据此决定画不画管理员区
         ModNetwork.sendTo(player, new PacketServerHello(Protocol.PROTOCOL_VERSION,
             Permissions.level(player), Protocol.SESSION_NONE));

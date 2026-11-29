@@ -12,7 +12,7 @@ import com.ginka.explainstone.logic.TrackNames;
 /**
  * 扫一次音频文件目录，产出一份**不可变快照**（条目 + 指纹）。纯 `java.io`，不引用 Minecraft。
  *
- * <p><b>为什么单独成类</b>：R4a 的出口是"补歌免重启"，而这条链里唯一能脱离游戏断言的就是这一步——
+ * <p><b>为什么单独成类</b>：热更新的出口是"补歌免重启"，而这条链里唯一能脱离游戏断言的就是这一步——
  * "往目录里加一首，指纹必须变；覆盖同名文件，指纹也必须变"。抽出来之后 {@code CatalogScanTest}
  * 可以用临时目录把四种变化（增/删/改名/同名覆盖）全测一遍，不用起客户端。
  *
@@ -26,8 +26,8 @@ import com.ginka.explainstone.logic.TrackNames;
 public final class CatalogScan {
 
     /**
-     * 一条扫描结果。`mtimeMs` 只参与指纹、不发客户端；`durationMs` 只走网络（R4a 恒为 0，
-     * R4b 由上传方补报），**不参与指纹**——时长来自 `index.json` 而不是目录本身。
+     * 一条扫描结果。`mtimeMs` 只参与指纹、不发客户端；`durationMs` 只走网络（目前恒为 0，
+     * 之后由上传方补报），**不参与指纹**——时长来自 `index.json` 而不是目录本身。
      */
     public static final class Entry {
         public final String name;

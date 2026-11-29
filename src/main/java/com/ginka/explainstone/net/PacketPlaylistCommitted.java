@@ -15,7 +15,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
 /**
- * 服务端 → 客户端：**你提交的列表已经落盘**（R5 的 `Send` 回执）。
+ * 服务端 → 客户端：**你提交的列表已经落盘**（`Send` 回执）。
  *
  * <p>为什么需要它（PLAN 4.7）：客户端**不做乐观更新**——点了 `Send` 只把按钮变灰、
  * 状态行写"等待服务器确认"，收到这条回执才把草稿转正。没有回执，就可能出现

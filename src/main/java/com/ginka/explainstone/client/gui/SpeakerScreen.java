@@ -536,7 +536,7 @@ public class SpeakerScreen extends GuiScreen {
         return I18n.format("gui.explainstone.title");
     }
 
-    /** 没有临时文案时显示：正在播什么 / 勾了几首（暂停时补一句是谁按的，R6 批 3）。 */
+    /** 没有临时文案时显示：正在播什么 / 勾了几首（暂停时补一句是谁按的）。 */
     private String currentLine() {
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
         if (snapshot == null) {

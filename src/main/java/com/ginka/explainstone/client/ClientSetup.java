@@ -37,7 +37,7 @@ public final class ClientSetup {
      */
     public static File cacheDir;
     /**
-     * 这次连接上报过 {@code ClientHello} 没有（R6 批 3）。
+     * 这次连接上报过 {@code ClientHello} 没有。
      *
      * <p>不用登录事件而用 tick 里的"第一次看到玩家"：1.12.2 的登录事件在单人/多人两条路径上
      * 触发时机不一样，而 {@code player != null} 是所有路径的共同点。离开世界时清掉。
@@ -107,7 +107,7 @@ public final class ClientSetup {
                         ClientSession.reset();
                     }
                 } else {
-                    // R6 批 3：每次连接报一次协议版本。服务端据此提醒"两侧版本不一致"
+                    // 每次连接报一次协议版本。服务端据此提醒"两侧版本不一致"
                     if (!helloSent) {
                         helloSent = true;
                         ModNetwork.sendToServer(

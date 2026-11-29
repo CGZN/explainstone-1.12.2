@@ -14,7 +14,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * 内容哈希的回归网（R4b 的地基）。
+ * 内容哈希的回归网（内容寻址的地基）。
  *
  * <p>哈希算错的表现极其难查：两个不同文件被判成同一首（去重吃掉一个）、或同一文件在两次扫描里
  * 得到不同 id（缓存全部失效）。所以这里钉三件事：**与标准向量一致**、**同内容同 id**、

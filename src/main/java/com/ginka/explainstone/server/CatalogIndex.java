@@ -122,7 +122,7 @@ public final class CatalogIndex {
      * 整份写盘。先写 `.tmp` 再替换，避免写一半留下坏文件。
      *
      * @param mtimes 名字 → 投放口里那次见到的 mtime（与 {@code size} 一起判"文件有没有变"）
-     * @param owners id → 来源记录（个人配额靠它过重启；b3 起非空）
+     * @param owners id → 来源记录（个人配额靠它过重启；上传功能上线后非空）
      */
     public static void save(TrackCatalog catalog, int version, java.util.Map<String, Long> mtimes,
                             java.util.Map<TrackId, TrackOwner> owners) {
@@ -179,7 +179,7 @@ public final class CatalogIndex {
         long durationMs;
         long mtimeMs;
         String addedBy;
-        /** b3 新增：配额按 UUID 统计（改名不该翻倍）；老 index 没有这个字段 → null。 */
+        /** 配额按 UUID 统计（改名不该翻倍）；老 index 没有这个字段 → null。 */
         String addedByUuid;
         long addedAt;
     }

@@ -12,7 +12,7 @@ import com.ginka.explainstone.client.audio.PlaybackEngine;
 import com.ginka.explainstone.playback.PlaybackState;
 
 /**
- * 服务端 → 客户端：**权威进度**（R6 的 5 秒对账回包，id 21）。
+ * 服务端 → 客户端：**权威进度**（5 秒对账回包，id 21）。
  *
  * <p>只回答"该在哪"，不说"你该怎么办"——分不分区、要不要 seek，由客户端用
  * {@link com.ginka.explainstone.playback.SeekPlan} 自己判（偏差 ≤750ms 只改界面数字，

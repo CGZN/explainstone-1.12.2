@@ -15,7 +15,7 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * 音频文件目录扫描的回归网（R4a 的出口判据有一半落在这里）。
+ * 音频文件目录扫描的回归网（热更新的出口判据有一半落在这里）。
  *
  * <p>要守住的三件事：
  * <ul>

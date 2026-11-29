@@ -93,7 +93,7 @@ public final class TrackLibrary {
      *
      * <p>两个来源，缓存优先：
      * <ol>
-     *   <li>{@code cache/<sha1>.ogg}——从服务端下来的（b2 起按 id 落地，改名也找得到）；</li>
+     *   <li>{@code cache/<sha1>.ogg}——从服务端下来的（按 id 落地，改名也找得到）；</li>
      *   <li>{@code music/<name>.ogg}——玩家自己的曲源（单人/离线/上传源）。</li>
      * </ol>
      * 名字到 id 的解析走 {@link ClientCatalog}；列表还没到时只有第二项可用——

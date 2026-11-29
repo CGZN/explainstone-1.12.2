@@ -61,7 +61,7 @@ public final class FileFetcher {
     /** 一首曲子的下载现场。{@code download} 为 null 表示"已请求第 0 片，还没收到"。 */
     private static final class Job {
         final String track;
-        /** 这份曲目在服务端的身份（b2 起按它要文件）。 */
+        /** 这份曲目在服务端的身份（按它要文件）。 */
         final TrackId id;
         /**
          * 边收边算的 sha1。

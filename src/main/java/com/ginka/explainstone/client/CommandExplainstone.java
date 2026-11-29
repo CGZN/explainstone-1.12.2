@@ -42,7 +42,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
  * 剥出来：命令直接调 {@link PacketSpeakerAction}，与界面走**完全相同的服务端路径**。
  * 于是"功能能不能用"与"界面好不好看"彻底解耦。
  *
- * <p>它也是 R5 新界面的地基：新 GUI 只允许做两件事——调同一组动作（发包）、读只读快照（显示）。
+ * <p>它也是界面的地基：新 GUI 只允许做两件事——调同一组动作（发包）、读只读快照（显示）。
  * 逻辑一行都不许写在界面里，这样**界面写废了，模组仍然完整可用**。
  *
  * <pre>
@@ -298,7 +298,7 @@ public class CommandExplainstone implements ICommand {
                 ordered.add(name);
             }
         }
-        // **列表外的名字要留着**（R4a）：服务端删掉一首歌之后，方块列表里引用它的条目
+        // **列表外的名字要留着**：服务端删掉一首歌之后，方块列表里引用它的条目
         // 属于"缺失"（决策 V / D5 / AE），不能因为一次 `/es add` 就把它顺手删掉。
         for (String name : current) {
             if (!ordered.contains(name)) {
@@ -725,7 +725,7 @@ public class CommandExplainstone implements ICommand {
     }
 
     /**
-     * **可点曲目的来源**：服务端音频文件列表优先（R4a），还没收到就回落本地目录。
+     * **可点曲目的来源**：服务端音频文件列表优先，还没收到就回落本地目录。
      *
      * <p>为什么要分两份：`ClientCatalog` 是"服务端有什么"（能点什么），`TrackLibrary` 是"本机磁盘上有什么"
      * （能不能播）。多人下这两份本来就不一样——回落只发生在"刚进服、列表还没到"那一小段，

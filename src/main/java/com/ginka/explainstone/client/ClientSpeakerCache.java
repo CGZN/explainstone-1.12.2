@@ -47,7 +47,7 @@ public final class ClientSpeakerCache {
         public final int audibleRange;
         public final PlayMode mode;
         public final List<String> tracks;
-        /** 最后一个操作者（玩家名）；空串 = 不知道。**只用于显示**（R6 批 3）。 */
+        /** 最后一个操作者（玩家名）；空串 = 不知道。**只用于显示**。 */
         public final String operator;
         /** 收到时的本设备 tick，用来累加。 */
         private final long receivedAtTick;

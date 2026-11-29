@@ -11,7 +11,7 @@ import org.junit.Assume;
 import org.junit.Test;
 
 /**
- * 用**真实 ogg**验证新的流式解码链（R2 的核心风险点）。
+ * 用**真实 ogg**验证新的流式解码链（流式解码的核心风险点）。
  *
  * <p>为什么走环境变量而不是放进 {@code src/test/resources}：一首 4MB 的音频不该进仓库
  * （旧存档式的仓库膨胀问题）。本设备验证时这样跑：

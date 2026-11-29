@@ -12,7 +12,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
 /**
- * 服务端 → 客户端：**这块方块允许你操作**（R5 的入口包，id 15）。
+ * 服务端 → 客户端：**这块方块允许你操作**（入口包，id 15）。
  *
  * <p>为什么由服务端发起（PLAN 4.7）：能改的是服务端数据，打开动作必须先过服务端的
  * 距离与方块类型校验。客户端自己判定等于把"能不能改这块方块"的决定权交给客户端。
@@ -22,7 +22,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  *
  * <p>id 1 曾是旧界面的同名包（0.8.7 随旧界面删除，**未复用**）；本包从 0.10.0 起用 id 15。
  *
- * <p><b>R6 批 3 补 {@code source}</b>：入口有两类（右键方块 / 手持物品）。字段追加在末尾，
+ * <p><b>补 {@code source}</b>：入口有两类（右键方块 / 手持物品）。字段追加在末尾，
  * 读端用 {@code isReadable(1)} 兜底——老服务端发的包读不到就当 {@code BLOCK}，正好是它唯一
  * 会发的值。服务端侧统一走 {@link #sendEntry}，拒收规则只写在那一处。
  */

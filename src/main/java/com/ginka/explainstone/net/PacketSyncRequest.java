@@ -13,7 +13,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
 
 /**
- * 客户端 → 服务端：**这块方块现在到底播到哪**（R6 的 5 秒对账，id 20）。
+ * 客户端 → 服务端：**这块方块现在到底播到哪**（5 秒对账，id 20）。
  *
  * <p><b>为什么要有它</b>：状态快照只在"状态变化"时推（决策 W 的"变化即时推"）。一旦某台客户端
  * 的解码比别的机器慢、或者中途卡了一下，它就会一直按自己的本地时钟往前跑，再没有人把它拉回来——

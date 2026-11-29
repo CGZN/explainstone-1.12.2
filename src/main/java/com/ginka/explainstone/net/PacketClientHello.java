@@ -10,7 +10,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
 /**
- * 客户端 → 服务端：**我进来了，这是我的协议版本**（R6 批 3，id 3）。
+ * 客户端 → 服务端：**我进来了，这是我的协议版本**（id 3）。
  *
  * <p>为什么需要它：单向的 {@code ServerHello}（登录时服务端主动发）拿不到"对面是谁"，
  * 服务端就没法判断该不该提醒"你俩版本不一样"。两端各报一次，握手才是双向的。

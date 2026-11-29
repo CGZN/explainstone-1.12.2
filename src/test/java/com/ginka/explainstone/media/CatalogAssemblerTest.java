@@ -12,7 +12,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * 分批列表的重组（R4a 接收侧，b2 起条目带 id）。这里的错都是**静默**的：拼错偏移只会得到"少一首"。
+ * 分批列表的重组（列表分批接收，条目带 id）。这里的错都是**静默**的：拼错偏移只会得到"少一首"。
  */
 public class CatalogAssemblerTest {
 
