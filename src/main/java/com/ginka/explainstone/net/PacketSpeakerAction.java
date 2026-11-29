@@ -1,10 +1,10 @@
 package com.ginka.explainstone.net;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 import com.ginka.explainstone.block.SpeakerBlock;
+import com.ginka.explainstone.logic.TrackListPayload;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.playback.PlaybackTimeline;
 import com.ginka.explainstone.server.CatalogStore;
@@ -33,6 +33,13 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  *
  * <p><b>服务端一律不信任客户端</b>：距离、方块类型、方块实体类型、曲目名合法性、列表长度
  * 全部在这里复核；数值越界由 {@code SpeakerTileEntity} 的 setter 再 clamp 一次。
+ *
+ * <p><b>不合格就整包拒收</b>（1.0.2）：包畸形、动作号不认识、名单超长 / 超量 / 含非法名字，
+ * 一律**在改动任何状态之前**拒收——服务端一个字段都不改，日志一行 WARN，回一条
+ * {@link PacketRejected} 让玩家当场知道"这次没生效、为什么"。
+ * 以前这里是"能救就救"（超长当空列表、超量截断、非法名只丢那一条），
+ * 结果都是"点了没用 / 勾了不播 / 列表自己变空"，而且日志里没有一句对得上的话。
+ * 只有**数值**越界（音量、范围、模式号）仍然 clamp：那是可以在服务端定义域里安全表达的输入。
  */
 public class PacketSpeakerAction implements IMessage {
 
@@ -89,20 +96,18 @@ public class PacketSpeakerAction implements IMessage {
      * 放宽后最坏的滥用也就是让某首曲目的曲末提前或延后，且仍需站在 48 格内。
      */
     private static final double MAX_DATA_DISTANCE_SQ = 48.0D * 48.0D;
-    /** 名单包体上限，超了直接丢，避免有人塞一个巨大包。 */
-    /**
-     * 一份名单文本的上限（字符）。
-     *
-     * <p>必须容得下满编列表：{@code MAX_TRACKS} ×（名字上限 + 换行）≈ 33k。
-     * 定小了不会报错，而是**整包当空**处理——表现就是"刚配好的一整列曲目被清空"。
-     * 这里留到 64k，超出的才当异常丢弃（正常情况下永远到不了）。
-     */
-    private static final int MAX_TEXT_LENGTH = 64 * 1024;
 
     private BlockPos pos;
     private byte action;
     private int value;
     private String text;
+    /**
+     * 解析阶段就判定这份包不完整（字节数不够 / 字符串长度越界）。
+     *
+     * <p>为什么不在 {@link #fromBytes} 里直接抛：那会抛在 Netty 线程上，玩家看到的是断线，
+     * 而不是"这次操作被拒收"。记下来交给 {@link #handle} 回一句明确的话，服务端什么都不改。
+     */
+    private String malformed;
 
     public PacketSpeakerAction() {
     }
@@ -183,10 +188,23 @@ public class PacketSpeakerAction implements IMessage {
 
     @Override
     public void fromBytes(ByteBuf buffer) {
+        // 13 = pos(8) + action(1) + value(4)。读不满就别往下读了——少一个字节就抛在 Netty 线程上，
+        // 玩家看到的是断线；这里记成"畸形"，由 handle() 回一句明确的话
+        if (buffer.readableBytes() < 13) {
+            malformed = "字段不足（" + buffer.readableBytes() + " 字节）";
+            text = "";
+            return;
+        }
         pos = BlockPos.fromLong(buffer.readLong());
         action = buffer.readByte();
         value = buffer.readInt();
-        text = ByteBufUtils.readUTF8String(buffer);
+        try {
+            text = ByteBufUtils.readUTF8String(buffer);
+        } catch (RuntimeException e) {
+            // 字符串长度前缀是线上给的，越界时 readUTF8String 会抛；同样记成畸形而不是崩线程
+            malformed = "名单字段读不出（" + e.getClass().getSimpleName() + "）";
+            text = "";
+        }
     }
 
     @Override
@@ -215,6 +233,11 @@ public class PacketSpeakerAction implements IMessage {
     }
 
     private void handle(EntityPlayerMP player) {
+        // 包本身就畸形（字段不足 / 字符串越界）：一个字都没读过，也就谈不上改什么
+        if (malformed != null) {
+            reject(player, PacketRejected.MALFORMED, malformed);
+            return;
+        }
         World world = player.world;
         if (world == null || pos == null || !world.isBlockLoaded(pos)) {
             return;
@@ -247,6 +270,26 @@ public class PacketSpeakerAction implements IMessage {
         }
         SpeakerTileEntity tile = (SpeakerTileEntity) raw;
 
+        // ------------------------------------------------------------------ 整包校验
+        // **在动任何状态之前**：一处不合格就整包拒收——服务端一个字段都不改，日志一行 WARN，
+        // 回一条 PacketRejected 让玩家当场知道"这次没生效、为什么"。
+        // 以前这里是"能救就救"：超长当空列表（等于清空勾选）、超量悄悄截断、非法名字只丢那一条。
+        // 三种都会变成"点了没用 / 勾了不播 / 列表自己变空"，且日志里没有一句对得上的话。
+        if (!isKnownAction(action)) {
+            reject(player, PacketRejected.UNKNOWN_ACTION, String.valueOf(action));
+            return;
+        }
+        List<String> incoming = null;
+        if (action == SET_TRACKS || action == PLAY) {
+            TrackListPayload.Result parsed =
+                TrackListPayload.parse(text, SpeakerTileEntity.MAX_TRACKS);
+            if (!parsed.ok()) {
+                reject(player, codeOf(parsed.problem()), parsed.detail());
+                return;
+            }
+            incoming = parsed.names();
+        }
+
         // 归属（R6 批 3）：只有"动过它"才算——要快照、查状态、报时长都不算，
         // 否则站在旁边听歌的人每 5 秒一次对账，会把「谁暂停的」刷成他自己
         if (action != REQUEST_STATE && action != QUERY && action != REPORT_DURATION) {
@@ -255,7 +298,6 @@ public class PacketSpeakerAction implements IMessage {
 
         switch (action) {
             case SET_TRACKS: {
-                List<String> incoming = parseTracks(text);
                 // 记一行：谁在什么时候把列表改成了多少首。0 首的包是"静默清空"的唯一嫌疑，
                 // 必须能在日志里认出来（0.8.6 实测：/es play 之后列表莫名变 0）
                 System.err.println("[Explainstone] SET_TRACKS pos=" + pos + " by=" + player.getName() + " 收到 " + incoming.size()
@@ -289,8 +331,8 @@ public class PacketSpeakerAction implements IMessage {
                 // **只有服务端还没有列表时**才采用包里那份：列表是服务端的状态，
                 // 客户端手里的副本可能滞后（TE 的 NBT 同步会整份重置，D.21）。
                 // 无条件覆盖会出现"玩家一点播放，别人刚配好的列表被他那份旧副本盖掉"。
-                if (!text.isEmpty() && !tile.hasTracks()) {
-                    tile.setTracks(parseTracks(text));
+                if (!incoming.isEmpty() && !tile.hasTracks()) {
+                    tile.setTracks(incoming);
                 }
                 if (!tile.hasTracks()) {
                     // 勾选列表为空时点播放什么都不会发生。这条日志用来区分"包没到"与"到了但没曲目"：
@@ -366,7 +408,8 @@ public class PacketSpeakerAction implements IMessage {
                 break;
             }
             default:
-                // 未知动作忽略：老服务端遇到新客户端不会崩
+                // 走不到：不认识的号在 switch 之前就整包拒收了。留着只为"以后加了常量却忘了
+                // 在 isKnownAction 里登记"时不至于执行到这里的空分支之外的行为
                 break;
         }
 
@@ -379,22 +422,53 @@ public class PacketSpeakerAction implements IMessage {
         }
     }
 
-    /** 换行分隔的名单 → 列表；长度超限直接当空处理。 */
-    private static List<String> parseTracks(String text) {
-        List<String> names = new ArrayList<String>();
-        if (text == null || text.isEmpty() || text.length() > MAX_TEXT_LENGTH) {
-            return names;
+    /**
+     * 动作号是不是我们认识的。
+     *
+     * <p>0/1/2/3/5/6/7/8/9/10 有效；4（`CYCLE_MODE`）已退役。发来不认识的号说明对面不是这个
+     * 版本的客户端，或者是伪造包——**明确拒收**比静默忽略好：旧客户端至少知道自己没生效。
+     */
+    private static boolean isKnownAction(byte action) {
+        switch (action) {
+            case SET_TRACKS:
+            case SET_VOLUME:
+            case SET_RANGE:
+            case SET_MODE:
+            case PLAY:
+            case PAUSE:
+            case STOP:
+            case REPORT_DURATION:
+            case QUERY:
+            case REQUEST_STATE:
+                return true;
+            default:
+                return false;
         }
-        for (String line : text.split("\n")) {
-            String safe = SpeakerTileEntity.sanitizeTrackName(line);
-            if (safe != null) {
-                names.add(safe);
-            }
-            if (names.size() >= SpeakerTileEntity.MAX_TRACKS) {
-                break;
-            }
+    }
+
+    /** 名单问题 → 回话里的原因码。 */
+    private static byte codeOf(TrackListPayload.Problem problem) {
+        switch (problem) {
+            case TOO_LONG:
+                return PacketRejected.TRACKS_TOO_LONG;
+            case TOO_MANY:
+                return PacketRejected.TRACKS_TOO_MANY;
+            case BAD_NAME:
+                return PacketRejected.TRACK_NAME_INVALID;
+            default:
+                return PacketRejected.MALFORMED;
         }
-        return names;
+    }
+
+    /**
+     * 整包拒收：**不改任何状态**，日志一行 WARN，回一条 {@link PacketRejected}。
+     *
+     * <p>日志是给服主/排查的，聊天是给玩家的——两处都要有，否则"为什么这次没生效"永远说不清。
+     */
+    private void reject(EntityPlayerMP player, byte code, String detail) {
+        System.err.println("[Explainstone] [WARN] 拒收动作包 player=" + player.getName() + " pos=" + pos
+            + " action=" + action + " code=" + code + " detail=" + detail);
+        ModNetwork.sendTo(player, new PacketRejected(code, detail));
     }
 
     /** {@code playing} 只由服务端写（决策 B），客户端通过包请求，不能直接改 blockstate。 */

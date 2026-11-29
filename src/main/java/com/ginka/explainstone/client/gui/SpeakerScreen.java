@@ -179,6 +179,20 @@ public class SpeakerScreen extends GuiScreen {
         }
     }
 
+    /**
+     * 服务端**整包拒收**了这次操作（1.0.2）：把"提交中"停掉，状态行直接写原因。
+     *
+     * <p>聊天栏已经有一条同样的提示，这里再落到状态行是因为玩家的视线在界面上：
+     * 只弹聊天的话，界面会停在"提交中…"直到超时，看起来像"服务端没反应"。
+     */
+    public static void onRejected(String message) {
+        SpeakerScreen screen = opened;
+        if (screen != null) {
+            screen.submitting = false;
+            screen.setStatus(message);
+        }
+    }
+
     private void applyCommitted(List<String> tracks) {
         checked.clear();
         checked.addAll(tracks);

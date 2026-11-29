@@ -11,7 +11,9 @@ import com.ginka.explainstone.client.ClientSpeakerCache;
 import com.ginka.explainstone.playback.PlaybackState;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
@@ -67,6 +69,13 @@ public class PacketSpeakerState implements IMessage {
     private static final int MAX_TRACKS_READ = 512;
     /** 单条曲目名的字节上限，与 {@code PacketPlaylistCommitted} 同一口径。 */
     private static final int MAX_NAME_BYTES = 64 * 1024;
+    /**
+     * 这份包在解析阶段就判定为畸形（原因串，null = 正常）。
+     *
+     * <p>畸形包**整份丢掉**，不往缓存里写半个快照：一份"列表空着、其余字段还有值"的快照会被
+     * 当成"服务端说没有曲目"用下去，比没有快照更难查。丢弃的代价只是回到"等下一份"。
+     */
+    private String malformed;
 
     public PacketSpeakerState() {
     }
@@ -149,6 +158,12 @@ public class PacketSpeakerState implements IMessage {
 
     @Override
     public void fromBytes(ByteBuf buffer) {
+        // pos(8) + state(1) + playing(1) + elapsed(8) + duration(8) + current/volume/range(12)
+        // + mode(1) + count(4) = 43。读不满就别往下读，否则抛在 Netty 线程上等于让玩家断线
+        if (buffer.readableBytes() < 43) {
+            malformed = "字段不足（" + buffer.readableBytes() + " 字节）";
+            return;
+        }
         pos = buffer.readLong();
         state = buffer.readByte();
         playing = buffer.readBoolean();
@@ -163,12 +178,14 @@ public class PacketSpeakerState implements IMessage {
         // 或直接读越界（PacketPlaylistCommitted 一直是两边都夹的，这里补齐成同一口径）
         int count = buffer.readInt();
         if (count < 0 || count > MAX_TRACKS_READ) {
+            malformed = "条数 " + count;
             tracks = Collections.emptyList();
             return;
         }
         List<String> names = new ArrayList<String>(count);
         for (int i = 0; i < count; i++) {
             if (!buffer.isReadable(4)) {
+                malformed = "第 " + i + " 条没有长度前缀";
                 tracks = Collections.emptyList();
                 return;
             }
@@ -176,6 +193,7 @@ public class PacketSpeakerState implements IMessage {
             // 单条名字上限 64KB（与 PacketPlaylistCommitted 同值）：负长度会抛
             // NegativeArraySizeException，超长则是一次白给的大分配，两者都当畸形包
             if (length < 0 || length > MAX_NAME_BYTES || !buffer.isReadable(length)) {
+                malformed = "第 " + i + " 条名字长度 " + length;
                 tracks = Collections.emptyList();
                 return;
             }
@@ -187,7 +205,21 @@ public class PacketSpeakerState implements IMessage {
         serverTick = buffer.isReadable(8) ? buffer.readLong() : 0L;
         anchorTick = buffer.isReadable(8) ? buffer.readLong() : 0L;
         // 追加在最后：老包读到这儿没有字节，就当"不知道谁动的"
-        operator = buffer.isReadable(1) ? ByteBufUtils.readUTF8String(buffer) : "";
+        if (buffer.isReadable(1)) {
+            try {
+                operator = ByteBufUtils.readUTF8String(buffer);
+            } catch (RuntimeException e) {
+                // 操作者只是显示用的一个名字：读坏了不值得把整份健康快照丢掉，记成"不知道"
+                operator = "";
+            }
+        } else {
+            operator = "";
+        }
+    }
+
+    /** 解析阶段判定为畸形的原因；null = 正常。畸形包由 Handler 整份丢弃。 */
+    public String malformed() {
+        return malformed;
     }
 
     @Override
@@ -221,6 +253,19 @@ public class PacketSpeakerState implements IMessage {
             Minecraft.getMinecraft().addScheduledTask(new Runnable() {
                 @Override
                 public void run() {
+                    if (message.malformed() != null) {
+                        // **整份丢掉**，不写半个快照：列表空、其余字段仍然有值的那种快照会被
+                        // 当成"服务端说没有曲目"用下去，比没有快照难查得多。
+                        // 丢弃的代价只是继续等下一份——引擎本来就有"没快照先不出声"的等待期。
+                        System.err.println("[Explainstone] [WARN] 丢弃一份畸形的方块状态快照："
+                            + message.malformed());
+                        EntityPlayer player = Minecraft.getMinecraft().player;
+                        if (player != null) {
+                            player.sendMessage(new TextComponentTranslation(
+                                "msg.explainstone.state.bad", message.malformed()));
+                        }
+                        return;
+                    }
                     ClientSpeakerCache.accept(message);
                 }
             });

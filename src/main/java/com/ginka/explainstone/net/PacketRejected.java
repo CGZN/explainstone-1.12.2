@@ -1,0 +1,125 @@
+package com.ginka.explainstone.net;
+
+import com.ginka.explainstone.client.gui.SpeakerScreen;
+
+import io.netty.buffer.ByteBuf;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.util.text.TextComponentTranslation;
+import net.minecraftforge.fml.common.network.ByteBufUtils;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
+import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
+import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
+
+/**
+ * 服务端 → 客户端：**刚才那个包我拒收了**（id 23）。
+ *
+ * <p><b>为什么需要它</b>：客户端送来的动作包里凡是"不合格"的，以前都是静默降级——
+ * 名单超长当空列表（等于清空玩家的勾选）、条数超限悄悄截断、某个名字非法就只丢那一条。
+ * 玩家看到的是"点了没反应""勾了不播""列表自己变空了"，日志里也没有一句对得上的话。
+ * 这条包把"服务端拒收"变成一次明确的回答：服务端**一个字段都没改**，客户端弹一条聊天提示、
+ * 日志留一行 WARN。
+ *
+ * <p><b>与 14（`UploadReply`）分开</b>：那条是上传会话的一问一答（带会话状态），语义与动作无关；
+ * 硬塞进去会让上传的状态机多出一种"可能永远不来"的回话。
+ *
+ * <p>{@link #code} 是机器判定的部分，{@link #detail} 只用来填提示语的参数（数字或原始名字），
+ * **语言中立**——文案在 lang 里，别把中文写进协议。判定逻辑不许读 detail。
+ */
+public class PacketRejected implements IMessage {
+
+    /** 包本身不完整 / 读不出字段（字节数不够、字符串长度越界）。 */
+    public static final byte MALFORMED = 0;
+    /** 动作号不在已定义的集合里（含已退役的 4）。 */
+    public static final byte UNKNOWN_ACTION = 1;
+    /** 名单文本超过 {@code TrackListPayload.MAX_TEXT_LENGTH}；detail = "实得/上限"。 */
+    public static final byte TRACKS_TOO_LONG = 2;
+    /** 名单条数超过上限；detail = "实得/上限"。 */
+    public static final byte TRACKS_TOO_MANY = 3;
+    /** 名单里有不合法的曲目名；detail = 该名字（已截断、已替换控制字符）。 */
+    public static final byte TRACK_NAME_INVALID = 4;
+
+    private byte code;
+    private String detail = "";
+
+    public PacketRejected() {
+    }
+
+    public PacketRejected(byte code, String detail) {
+        this.code = code;
+        this.detail = detail == null ? "" : detail;
+    }
+
+    public byte code() {
+        return code;
+    }
+
+    public String detail() {
+        return detail;
+    }
+
+    /** code → lang 键。未知 code（新服务端 + 旧客户端）退回通用提示，不静默。 */
+    public static String messageKey(byte code) {
+        switch (code) {
+            case UNKNOWN_ACTION:
+                return "msg.explainstone.reject.unknown_action";
+            case TRACKS_TOO_LONG:
+                return "msg.explainstone.reject.too_long";
+            case TRACKS_TOO_MANY:
+                return "msg.explainstone.reject.too_many";
+            case TRACK_NAME_INVALID:
+                return "msg.explainstone.reject.bad_name";
+            case MALFORMED:
+            default:
+                return "msg.explainstone.reject.malformed";
+        }
+    }
+
+    @Override
+    public void fromBytes(ByteBuf buffer) {
+        if (!buffer.isReadable(2)) {
+            code = MALFORMED;
+            detail = "";
+            return;
+        }
+        code = buffer.readByte();
+        try {
+            detail = ByteBufUtils.readUTF8String(buffer);
+        } catch (RuntimeException e) {
+            // 连提示语都读不出来：照样弹出"包有问题"，别让客户端一声不响
+            code = MALFORMED;
+            detail = "";
+        }
+    }
+
+    @Override
+    public void toBytes(ByteBuf buffer) {
+        buffer.writeByte(code);
+        ByteBufUtils.writeUTF8String(buffer, detail == null ? "" : detail);
+    }
+
+    public static class Handler implements IMessageHandler<PacketRejected, IMessage> {
+
+        @Override
+        public IMessage onMessage(final PacketRejected message, MessageContext context) {
+            Minecraft.getMinecraft().addScheduledTask(new Runnable() {
+                @Override
+                public void run() {
+                    // 聊天栏 + 日志两条都要：玩家得知道"这次操作没生效"，排查的人得能对上服务端那一行
+                    String detail = message.detail.isEmpty() ? "-" : message.detail;
+                    String key = messageKey(message.code);
+                    System.err.println("[Explainstone] [WARN] 服务端拒收了这次操作：code=" + message.code
+                        + " detail=" + detail);
+                    EntityPlayer player = Minecraft.getMinecraft().player;
+                    if (player != null) {
+                        player.sendMessage(new TextComponentTranslation(key, detail));
+                    }
+                    // 界面还开着的话，别让它停在"提交中…"：状态行直接写原因
+                    SpeakerScreen.onRejected(I18n.format(key, detail));
+                }
+            });
+            return null;
+        }
+    }
+}

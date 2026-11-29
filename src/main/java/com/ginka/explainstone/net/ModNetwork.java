@@ -72,6 +72,13 @@ public final class ModNetwork {
      */
     private static final int ID_CLIENT_HELLO = 3;
     private static final int ID_SERVER_HELLO = 4;
+    /**
+     * 23：服务端**拒收**了刚才那个包（{@code PacketRejected}）。
+     *
+     * <p>取 23 而不是 22：22 是 §4.4「规划中」留给 `NearbySnapshot` 的号。
+     * 这条包的意思是"服务端一个字段都没改"，客户端据此弹一条聊天提示并记一行 WARN。
+     */
+    private static final int ID_REJECTED = 23;
     /** 服务端 → 客户端：请打开讲解石界面。 */
     /**
      * id 1 曾是 {@code PacketOpenSpeaker}（旧界面）。**已退役，不要复用**——
@@ -123,6 +130,9 @@ public final class ModNetwork {
             ID_CLIENT_HELLO, Side.SERVER);
         net.registerMessage(PacketServerHello.Handler.class, PacketServerHello.class,
             ID_SERVER_HELLO, Side.CLIENT);
+        // 23：整包拒收的报告（动作包不合格时回一条，服务端什么都不改）
+        net.registerMessage(PacketRejected.Handler.class, PacketRejected.class,
+            ID_REJECTED, Side.CLIENT);
         channel = net;
     }
 
