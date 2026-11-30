@@ -118,8 +118,9 @@ msg.explainstone.server_status=§7[Explainstone·server] %1$s state=%2$s playing
 
 # ---- 0.12.0 简单界面 / 上传界面 ----
 gui.explainstone.ui.upload=Upload...
-gui.explainstone.ui.close=Close
 gui.explainstone.ui.back=Back
+# 1.1.9: the bottom button opens the local music folder instead of closing the screen
+gui.explainstone.ui.add_local=Add local music
 gui.explainstone.ui.rescan=Rescan local files
 # Shown instead of the layout when the window is too small (1.1.7)
 gui.explainstone.window_too_small=Window too small: enlarge it or lower the GUI scale
@@ -132,6 +133,8 @@ gui.explainstone.simple.empty=The server has no tracks yet (drop .ogg files on i
 gui.explainstone.simple.no_snapshot=No state from the block yet
 gui.explainstone.simple.by=§7(last by %1$s)
 gui.explainstone.simple.line=Playing: %1$s  |  ticked %2$s
+gui.explainstone.simple.local_opened=Opened the local music folder; drop .ogg files in, then open Upload...
+gui.explainstone.simple.local_failed=Could not open the file manager; open it manually: %1$s
 gui.explainstone.upload.title=Local tracks (upload)
 gui.explainstone.upload.hint=Click a "ready" row to upload (rows that are already uploaded are not sent again). States: uploaded / uploading / retrying / blocked / ready
 gui.explainstone.upload.state.uploaded=uploaded

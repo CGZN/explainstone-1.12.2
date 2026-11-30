@@ -118,8 +118,9 @@ msg.explainstone.server_status=§7[Explainstone·服务端] %1$s 状态=%2$s pla
 
 # ---- 0.12.0 简单界面 / 上传界面 ----
 gui.explainstone.ui.upload=上传…
-gui.explainstone.ui.close=关闭
 gui.explainstone.ui.back=返回
+# 1.1.9：底部按钮改成"打开本机 music 目录"，不再关闭界面（关闭只有 ESC）
+gui.explainstone.ui.add_local=新增本地音乐
 gui.explainstone.ui.rescan=重扫本地文件
 # 窗口小到放不下界面时唯一显示的一句（1.1.7 起：低于下限不再往外挤）
 gui.explainstone.window_too_small=窗口太小，请调大窗口或调小 GUI 缩放
@@ -132,6 +133,8 @@ gui.explainstone.simple.empty=服务端还没有音频文件（先把 .ogg 放�
 gui.explainstone.simple.no_snapshot=还没收到方块的状态
 gui.explainstone.simple.by=§7（%1$s 操作）
 gui.explainstone.simple.line=正在播放：%1$s ｜ 已勾选 %2$s 首
+gui.explainstone.simple.local_opened=已打开本地音乐文件夹；把 .ogg 放进去后打开「上传…」即可看到
+gui.explainstone.simple.local_failed=打不开文件管理器，请手动打开：%1$s
 gui.explainstone.upload.title=本机曲目（上传）
 gui.explainstone.upload.hint=点「可上传」的行开始上传（已上传的行不重传）；状态：已上传 / 上传中 / 重传中 / 不可上传 / 可上传
 gui.explainstone.upload.state.uploaded=已上传

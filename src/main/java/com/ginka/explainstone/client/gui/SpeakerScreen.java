@@ -6,7 +6,10 @@ import java.util.List;
 import java.util.Set;
 
 import com.ginka.explainstone.client.ClientCatalog;
+import com.ginka.explainstone.client.ClientSetup;
 import com.ginka.explainstone.client.ClientSpeakerCache;
+import com.ginka.explainstone.client.OpenFolder;
+import com.ginka.explainstone.client.TrackLibrary;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.net.ModNetwork;
@@ -42,7 +45,13 @@ public class SpeakerScreen extends GuiScreen {
     private static final int BTN_STOP = 3;
     private static final int BTN_SEND = 4;
     private static final int BTN_UPLOAD = 5;
-    private static final int BTN_CLOSE = 6;
+    /**
+     * 底部那个按钮：1.1.9 起是「新增本地音乐」（打开本机 {@code music/} 目录），
+     * **不再关闭界面**——关闭交给 ESC，界面里不再有第二个出口。
+     *
+     * <p>id 仍留 6（动作号/按钮 id 是身份，不复用成别的键）。
+     */
+    private static final int BTN_ADD_LOCAL = 6;
     /** 右上角的播放模式切换（顺序 / 单曲循环）。 */
     private static final int BTN_MODE = 7;
     /** 「提交并播放」：一次动作完成"替换列表 + 从第一首开头"（U21）。 */
@@ -52,8 +61,12 @@ public class SpeakerScreen extends GuiScreen {
     private static final int ROW_H = 12;
     private static final int PAD = 6;
     private static final int FIELD_W = 44;
+    /** 左侧按钮列：按钮高、常规步进、"停止"之后的加宽间隔（顶边见 {@link StatusLayout#BUTTON_TOP}）。 */
+    private static final int BTN_H = 20;
+    private static final int BTN_STEP = 24;
+    private static final int BTN_GAP = 32;
     /** 折行后行与行的间距（状态行折成多行时用；单行时布局与以前逐像素相同）。 */
-    private static final int LINE_H = 11;
+    private static final int LINE_H = StatusLayout.LINE_H;
     /** 模式按钮宽（右上角）。 */
     private static final int MODE_W = 78;
     /** 提交等回执的时限（tick）：5 秒。 */
@@ -101,6 +114,8 @@ public class SpeakerScreen extends GuiScreen {
     /** 折行缓存（键 = 界面宽度 + 原文）：{@link #listBottom()} 每帧会被调多次，不该每帧重折。 */
     private String statusKey;
     private List<String> statusLines = java.util.Collections.emptyList();
+    /** 状态行是否让到了按钮列右侧那一栏（见 {@link StatusLayout#hitsButtons}）。 */
+    private boolean statusRight;
     private boolean submitting;
     /**
      * 这次等待回执的是不是「提交并播放」。
@@ -144,24 +159,28 @@ public class SpeakerScreen extends GuiScreen {
             return;
         }
         int left = PAD;
-        int y = 24;
-        buttonList.add(new GuiButton(BTN_PLAY, left, y, LEFT_W, 20, I18n.format("gui.explainstone.play")));
-        y += 24;
-        buttonList.add(new GuiButton(BTN_PAUSE, left, y, LEFT_W, 20, I18n.format("gui.explainstone.pause")));
-        y += 24;
-        buttonList.add(new GuiButton(BTN_STOP, left, y, LEFT_W, 20, I18n.format("gui.explainstone.stop")));
-        y += 32;
-        buttonList.add(new GuiButton(BTN_SEND, left, y, LEFT_W, 20, I18n.format("gui.explainstone.send")));
-        y += 24;
+        // 按钮列的竖直步进：24 / 24 / 24 / 32 / 24 / 24 / 24，7 个按钮的下沿 = 196。
+        // 这个 196 在 StatusLayout.BUTTON_COLUMN_BOTTOM 里也写着（状态行要靠它决定是否让位），
+        // 两处必须同步：改这里的步进就得改那里，否则 1.1.9 修掉的"状态行压按钮"会回来。
+        int y = StatusLayout.BUTTON_TOP;
+        buttonList.add(new GuiButton(BTN_PLAY, left, y, LEFT_W, BTN_H, I18n.format("gui.explainstone.play")));
+        y += BTN_STEP;
+        buttonList.add(new GuiButton(BTN_PAUSE, left, y, LEFT_W, BTN_H, I18n.format("gui.explainstone.pause")));
+        y += BTN_STEP;
+        buttonList.add(new GuiButton(BTN_STOP, left, y, LEFT_W, BTN_H, I18n.format("gui.explainstone.stop")));
+        y += BTN_GAP;
+        buttonList.add(new GuiButton(BTN_SEND, left, y, LEFT_W, BTN_H, I18n.format("gui.explainstone.send")));
+        y += BTN_STEP;
         // 「提交并播放」紧贴「提交」下方（U21）：两者只差"要不要真的替换掉现有列表"，
         // 放一列相邻才好对比。它不改下面三个播放键的含义，所以任何方块都能用。
-        sendPlayButton = new GuiButton(BTN_SEND_PLAY, left, y, LEFT_W, 20,
+        sendPlayButton = new GuiButton(BTN_SEND_PLAY, left, y, LEFT_W, BTN_H,
             I18n.format("gui.explainstone.send_play"));
         buttonList.add(sendPlayButton);
-        y += 24;
-        buttonList.add(new GuiButton(BTN_UPLOAD, left, y, LEFT_W, 20, I18n.format("gui.explainstone.ui.upload")));
-        y += 24;
-        buttonList.add(new GuiButton(BTN_CLOSE, left, y, LEFT_W, 20, I18n.format("gui.explainstone.ui.close")));
+        y += BTN_STEP;
+        buttonList.add(new GuiButton(BTN_UPLOAD, left, y, LEFT_W, BTN_H, I18n.format("gui.explainstone.ui.upload")));
+        y += BTN_STEP;
+        buttonList.add(new GuiButton(BTN_ADD_LOCAL, left, y, LEFT_W, BTN_H,
+            I18n.format("gui.explainstone.ui.add_local")));
 
         // 播放模式：右上角，点一下在"顺序 → 单曲循环"之间切（决策 BK）
         // 高度必须 ≥20：GuiButton 的贴图是 20px，之前传 16 会把底边裁掉（实测"最下面一部分显示不出来"）
@@ -376,11 +395,29 @@ public class SpeakerScreen extends GuiScreen {
                 setStatus(I18n.format("gui.explainstone.mode", I18n.format(next.getTranslationKey())));
                 break;
             }
-            case BTN_CLOSE:
-                mc.displayGuiScreen(null);
+            case BTN_ADD_LOCAL:
+                openLocalMusic();
                 break;
             default:
                 break;
+        }
+    }
+
+    /**
+     * 「新增本地音乐」：调起系统的文件管理器，直接停在 {@code config/explainstone/music}。
+     *
+     * <p>**界面不关**（1.1.9 起这个按钮不再当"关闭"用，退出只有 ESC）：玩家拖完文件回来，
+     * 点「上传…」页看列表即可——那一页每次打开都会重扫，而 {@code TrackLibrary.maybeRescan}
+     * 本来就按目录 mtime 自动重扫，所以这里只顺手补一次、不为它加任何轮询。
+     */
+    private void openLocalMusic() {
+        java.io.File dir = ClientSetup.musicDir;
+        if (OpenFolder.open(dir)) {
+            TrackLibrary.rescan();
+            setStatus(I18n.format("gui.explainstone.simple.local_opened"));
+        } else {
+            setStatus(I18n.format("gui.explainstone.simple.local_failed",
+                dir == null ? "?" : dir.getAbsolutePath()));
         }
     }
 
@@ -595,10 +632,27 @@ public class SpeakerScreen extends GuiScreen {
      */
     private List<String> statusLines() {
         String text = status != null ? status : currentLine();
-        String key = width + "|" + text;
+        String key = width + "|" + height + "|" + text;
         if (!key.equals(statusKey)) {
             statusKey = key;
-            statusLines = TextWrap.wrap(text, width - 2 * PAD, measure());
+            List<String> lines = TextWrap.wrap(text, width - 2 * PAD, measure());
+            statusRight = false;
+            // 折行会让状态行往上长，长到进入左侧按钮列的高度区间时就压住按钮（1.1.9 修的就是这个：
+            // GUI 高 222 时单行状态行的 y 是 184，而最下面那个按钮占 176–196）。
+            // 处理办法是**换栏**而不是砍字：挪到按钮列右侧那一栏（与列表同宽同左边界），从列表下方起画。
+            if (StatusLayout.hitsButtons(height, lines.size())) {
+                int rightWidth = listWidth() - 3;
+                if (rightWidth >= 40) {
+                    List<String> alt = TextWrap.wrap(text, rightWidth, measure());
+                    // 换到窄栏后行数会变多，得确认列表还留得下一行；否则宁可让文字压在按钮上
+                    // （读得到总比整页变成"窗口太小"强），这一档只在极窄极矮时才会走到。
+                    if (listTop() + ROW_H <= height - 44 - (Math.max(1, alt.size()) - 1) * LINE_H) {
+                        lines = alt;
+                        statusRight = true;
+                    }
+                }
+            }
+            statusLines = lines;
         }
         return statusLines;
     }
@@ -673,9 +727,11 @@ public class SpeakerScreen extends GuiScreen {
         rangeField.drawTextBox();
 
         List<String> lines = statusLines();
+        // 撞上按钮列时已换到右栏（与列表同左边界），否则仍是原来那条横跨底部的单栏
+        int statusX = statusRight ? listLeft() : PAD;
         for (int i = 0; i < lines.size(); i++) {
             int y = height - 38 - (lines.size() - 1 - i) * LINE_H;
-            fontRenderer.drawString(lines.get(i), PAD, y, 0xD0D0D0);
+            fontRenderer.drawString(lines.get(i), statusX, y, 0xD0D0D0);
         }
     }
 
