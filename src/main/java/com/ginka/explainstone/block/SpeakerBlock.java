@@ -1,6 +1,9 @@
 package com.ginka.explainstone.block;
 
+import java.util.List;
 import java.util.Locale;
+
+import javax.annotation.Nullable;
 
 import com.ginka.explainstone.net.PacketOpenSpeaker;
 import com.ginka.explainstone.net.Protocol;
@@ -14,6 +17,7 @@ import net.minecraft.block.properties.PropertyBool;
 import net.minecraft.block.properties.PropertyDirection;
 import net.minecraft.block.state.BlockStateContainer;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -23,6 +27,8 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.RayTraceResult;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
@@ -44,18 +50,37 @@ public class SpeakerBlock extends Block {
     public static final PropertyBool PLAYING = PropertyBool.create("playing");
 
     /**
-     * 四个朝向的外包盒，下标就是 {@link EnumFacing#getHorizontalIndex()}（北 0 / 东 1 / 南 2 / 西 3）。
+     * 逐层外形，{@code PARTS[朝向][层号]}，下标就是 {@link EnumFacing#getHorizontalIndex()}
+     * （北 0 / 东 1 / 南 2 / 西 3）。层号 0 在最下，往上逐层往里收。
      *
      * <p>盒子由 {@link SpeakerShape} 从模型几何算出来，这里只做一次转换。以前不覆写
-     * {@code getBoundingBox} 时，判定是整个 1×1×1：模型明明只有 x 0.9–14.4、z 1.5–12.9（1/16 格），
-     * 表现为"贴着边点不到""明明没挡住却挡视线"。
+     * {@code getBoundingBox} 时，判定是整个 1×1×1；2.1.0 改成**一个整体外包**之后仍然不对——
+     * 模型是台阶状往里收的（顶部小方块只有 4.6–10.4 × 4.2–10.8），一个大外包会在最上面
+     * 盖出一整块方块的平面，看着像"框往后退出去一截"。所以按台阶分层，逐层贴合。
      */
+    private static final AxisAlignedBB[][] PARTS = {
+        toBoxes(0),
+        toBoxes(1),
+        toBoxes(2),
+        toBoxes(3),
+    };
+
+    /** 整块外包，只给射线追踪与"大概占哪"用；碰撞与轮廓线都走 {@link #PARTS}。 */
     private static final AxisAlignedBB[] BODY = {
         toBox(SpeakerShape.bounds(0)),
         toBox(SpeakerShape.bounds(1)),
         toBox(SpeakerShape.bounds(2)),
         toBox(SpeakerShape.bounds(3)),
     };
+
+    private static AxisAlignedBB[] toBoxes(int quarterTurns) {
+        double[][] levels = SpeakerShape.levels(quarterTurns);
+        AxisAlignedBB[] boxes = new AxisAlignedBB[levels.length];
+        for (int i = 0; i < levels.length; i++) {
+            boxes[i] = toBox(levels[i]);
+        }
+        return boxes;
+    }
 
     private static AxisAlignedBB toBox(double[] bounds) {
         return new AxisAlignedBB(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]);
@@ -89,22 +114,67 @@ public class SpeakerBlock extends Block {
     }
 
     /**
-     * 外形 = 模型外包。同时决定**选中框与渲染轮廓**：
-     * {@code Block#getSelectedBoundingBox} 默认就是拿这个盒子再 {@code offset(pos)}。
+     * 整体外包。**不要拿它当碰撞箱或轮廓线**——它会把顶部那圈台阶也包进来，
+     * 那正是"框太靠后"的来源；它只用于射线追踪的兜底与"这一块大概占哪"。
      */
     @Override
     public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
-        return bodyOf(state);
-    }
-
-    /** 碰撞箱与外形同一份盒子；返回值同样是相对坐标，不要自己加偏移。 */
-    @Override
-    public AxisAlignedBB getCollisionBoundingBox(IBlockState state, IBlockAccess worldIn, BlockPos pos) {
-        return bodyOf(state);
-    }
-
-    private static AxisAlignedBB bodyOf(IBlockState state) {
         return BODY[state.getValue(FACING).getHorizontalIndex()];
+    }
+
+    /**
+     * 选中框（渲染轮廓）：原版只会画**一个**盒子，这里交最下面那一层，其余三层由
+     * {@code client/SpeakerOutline} 在 {@code RenderWorldLastEvent} 里补画——
+     * 1.12.2 没有"多盒轮廓"的接口，这是唯一能贴合台阶模型的画法。
+     */
+    @Override
+    public AxisAlignedBB getSelectedBoundingBox(IBlockState state, World worldIn, BlockPos pos) {
+        return parts(state)[0].offset(pos);
+    }
+
+    /** 碰撞箱：与外形同一套逐层盒；返回值同样是相对坐标，不要自己加偏移。 */
+    @Override
+    @Nullable
+    public AxisAlignedBB getCollisionBoundingBox(IBlockState state, IBlockAccess worldIn, BlockPos pos) {
+        return getBoundingBox(state, worldIn, pos);
+    }
+
+    /** 碰撞用逐层盒：站得台阶上、走不过去，都按模型实际外形算。 */
+    @Override
+    public void addCollisionBoxToList(IBlockState state, World worldIn, BlockPos pos,
+                                      AxisAlignedBB entityBox, List<AxisAlignedBB> collidingBoxes,
+                                      @Nullable Entity entityIn, boolean isActualState) {
+        for (AxisAlignedBB box : parts(state)) {
+            addCollisionBoxToList(pos, entityBox, collidingBoxes, box);
+        }
+    }
+
+    /**
+     * 准星判定也用逐层盒：点在台阶外侧的空气里不再算命中，
+     * 与画出来的轮廓线、实际碰撞保持一致（否则会出现"指着空气却亮框"）。
+     */
+    @Override
+    @Nullable
+    public RayTraceResult collisionRayTrace(IBlockState state, World worldIn, BlockPos pos, Vec3d start, Vec3d end) {
+        RayTraceResult nearest = null;
+        double nearestDistance = Double.MAX_VALUE;
+        for (AxisAlignedBB box : parts(state)) {
+            RayTraceResult hit = rayTrace(pos, start, end, box);
+            if (hit == null) {
+                continue;
+            }
+            double distance = hit.hitVec.squareDistanceTo(start);
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                nearest = hit;
+            }
+        }
+        return nearest;
+    }
+
+    /** 某一朝向的逐层盒。渲染侧补画轮廓线时也走这里，保证两边同一份数据。 */
+    public static AxisAlignedBB[] parts(IBlockState state) {
+        return PARTS[state.getValue(FACING).getHorizontalIndex()];
     }
 
     @Override

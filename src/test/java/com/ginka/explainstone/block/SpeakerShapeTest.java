@@ -103,4 +103,86 @@ public class SpeakerShapeTest {
         double[] first = SpeakerShape.bounds(0);
         assertNotSame(first, SpeakerShape.bounds(0));
     }
+
+    // ---- 2.1.1 起的分层外形 ----
+
+    /** 朝北的四层数据：模型从下往上四道台阶，单位 1/16 格。改模型就要同步改这里。 */
+    private static final double[][] LEVELS_NORTH = {
+        { 0.9, 0.0, 1.5, 14.4, 9.2, 12.9 },
+        { 1.9, 9.2, 2.1, 13.4, 12.2, 12.4 },
+        { 3.0, 12.2, 2.8, 12.0, 14.4, 12.0 },
+        { 4.6, 14.4, 4.2, 10.4, 16.0, 10.8 },
+    };
+
+    @Test
+    public void fourLevelsNorthMatchModel() {
+        assertEquals(4, SpeakerShape.LEVEL_COUNT);
+        double[][] levels = SpeakerShape.levels(0);
+        assertEquals(4, levels.length);
+        for (int i = 0; i < 4; i++) {
+            for (int k = 0; k < 6; k++) {
+                assertEquals("level " + i + " coord " + k, LEVELS_NORTH[i][k] / 16.0, levels[i][k], 1e-9);
+            }
+        }
+    }
+
+    /** 层 0 的 x/z 就是整体外包的 x/z，高到顶：外包由最下面那一层撑出来。 */
+    @Test
+    public void levelZeroCarriesTheUnionFootprint() {
+        double[] first = SpeakerShape.levels(0)[0];
+        double[] union = SpeakerShape.bounds(0);
+        assertEquals(union[0], first[0], 1e-9);
+        assertEquals(union[2], first[2], 1e-9);
+        assertEquals(union[3], first[3], 1e-9);
+        assertEquals(union[5], first[5], 1e-9);
+        assertEquals(0.0, first[1], 1e-9);
+    }
+
+    /** 从下往上逐层往里收：每一层的水平范围都必须落在下面一层的里面，否则轮廓线会交叉。 */
+    @Test
+    public void levelsTaperInwards() {
+        double[][] levels = SpeakerShape.levels(0);
+        for (int i = 1; i < levels.length; i++) {
+            double[] lower = levels[i - 1];
+            double[] upper = levels[i];
+            assertTrue("level " + i + " minX", upper[0] > lower[0]);
+            assertTrue("level " + i + " minZ", upper[2] > lower[2]);
+            assertTrue("level " + i + " maxX", upper[3] < lower[3]);
+            assertTrue("level " + i + " maxZ", upper[5] < lower[5]);
+        }
+    }
+
+    /** 四层在竖直方向首尾相接、不留缝也不重叠：台阶是连续的。 */
+    @Test
+    public void levelsStackFromGroundToTop() {
+        double[][] levels = SpeakerShape.levels(0);
+        assertEquals(0.0, levels[0][1], 1e-9);
+        assertEquals(1.0, levels[levels.length - 1][4], 1e-9);
+        for (int i = 1; i < levels.length; i++) {
+            assertEquals(levels[i - 1][4], levels[i][1], 1e-9);
+        }
+    }
+
+    /** 每一层都要跟着朝向转；层 0 的水平范围必须与同朝向的整体外包一致（同一个转法）。 */
+    @Test
+    public void everyLevelFollowsFacing() {
+        for (int turns = 0; turns < 4; turns++) {
+            double[][] levels = SpeakerShape.levels(turns);
+            double[] union = SpeakerShape.bounds(turns);
+            assertEquals("turns=" + turns, union[0], levels[0][0], 1e-9);
+            assertEquals("turns=" + turns, union[2], levels[0][2], 1e-9);
+            assertEquals("turns=" + turns, union[3], levels[0][3], 1e-9);
+            assertEquals("turns=" + turns, union[5], levels[0][5], 1e-9);
+            for (double[] level : levels) {
+                assertTrue("turns=" + turns, level[0] >= 0.0 && level[3] <= 1.0);
+                assertTrue("turns=" + turns, level[2] >= 0.0 && level[5] <= 1.0);
+            }
+        }
+    }
+
+    /** 每一层返回的也是新数组，四个朝向之间不共享。 */
+    @Test
+    public void levelsReturnFreshArrays() {
+        assertNotSame(SpeakerShape.levels(0)[0], SpeakerShape.levels(0)[0]);
+    }
 }

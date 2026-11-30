@@ -1,15 +1,24 @@
 package com.ginka.explainstone.block;
 
 /**
- * 讲解石的外包盒（按朝向）。
+ * 讲解石的外形（按朝向），逐层给出，不是一个大外包。
  *
  * <p><b>纯算术，不引用任何 Minecraft 类型</b>，这样能用普通单测锁住数据与旋转方向——
  * 四个朝向里只要有一个转反了，游戏里就是"贴边点不到、隔着空气被挡住"，很难靠肉眼发现。
  *
- * <p>数值来自 {@code models/block/speaker_block.json} 的 elements 外包（单位 1/16 格）：
- * <b>x 0.9–14.4、y 0–16.0、z 1.5–12.9</b>。朝北时正面的格栅在 z 小的那一侧。
- * 其余三个朝向由 {@link #bounds(int)} 按 {@code blockstate} 里 {@code y: 90/180/270}
- * 的同一方向（自上而下看顺时针）推出。
+ * <p>数值来自 {@code models/block/speaker_block.json} 的 elements（单位 1/16 格）。模型从下往上
+ * <b>一道台阶段往里收一次</b>，所以外盒也必须分层，否则最上面那圈会把整块方块的平面都盖住：
+ *
+ * <table>
+ *   <tr><th>层</th><th>y</th><th>x</th><th>z</th><th>对应 elements</th></tr>
+ *   <tr><td>0</td><td>0 – 9.2</td><td>0.9 – 14.4</td><td>1.5 – 12.9</td><td>两侧立柱 + 底座 + 主箱体</td></tr>
+ *   <tr><td>1</td><td>9.2 – 12.2</td><td>1.9 – 13.4</td><td>2.1 – 12.4</td><td>9.2 高的那圈檐</td></tr>
+ *   <tr><td>2</td><td>12.2 – 14.4</td><td>3.0 – 12.0</td><td>2.8 – 12.0</td><td>12.2 那圈</td></tr>
+ *   <tr><td>3</td><td>14.4 – 16.0</td><td>4.6 – 10.4</td><td>4.2 – 10.8</td><td>顶部小方块</td></tr>
+ * </table>
+ *
+ * <p>朝北时正面的格栅在 z 小的那一侧。其余三个朝向由 {@link #levels(int)} 按 {@code blockstate}
+ * 里 {@code y: 90/180/270} 的同一方向（自上而下看顺时针）推出：{@code (x, z) → (1 - z, x)}。
  */
 public final class SpeakerShape {
 
@@ -17,16 +26,25 @@ public final class SpeakerShape {
     public static final double MIN_Y = 0.0;
     public static final double MAX_Y = 1.0;
 
-    /** 朝北时的盒子：{minX, minZ, maxX, maxZ}，单位「格」。 */
-    private static final double[] NORTH = {
-        0.9 / 16.0, 1.5 / 16.0, 14.4 / 16.0, 12.9 / 16.0,
+    /** 层数。层 0 在最下，往上逐层往里收。 */
+    public static final int LEVEL_COUNT = 4;
+
+    /**
+     * 朝北时的逐层外形，单位 1/16 格。
+     * 每项 {@code {minX, minY, minZ, maxX, maxY, maxZ}}，下标就是层号。
+     */
+    private static final double[][] LEVELS_NORTH = {
+        { 0.9, 0.0, 1.5, 14.4, 9.2, 12.9 },
+        { 1.9, 9.2, 2.1, 13.4, 12.2, 12.4 },
+        { 3.0, 12.2, 2.8, 12.0, 14.4, 12.0 },
+        { 4.6, 14.4, 4.2, 10.4, 16.0, 10.8 },
     };
 
     private SpeakerShape() {
     }
 
     /**
-     * 取某个朝向的外包盒，返回 {@code {minX, minY, minZ, maxX, maxY, maxZ}}。
+     * 逐层外形：{@code result[层号]} = {@code {minX, minY, minZ, maxX, maxY, maxZ}}，单位「格」。
      *
      * <p>坐标系是**方块内的相对坐标 0..1**，与 {@code Block#getBoundingBox} 的契约一致；
      * 不要在这里做 {@code offset(pos)}，调用方会再加一次偏移。
@@ -35,13 +53,44 @@ public final class SpeakerShape {
      *                     与 {@code EnumFacing#getHorizontalIndex()} 对齐：
      *                     0 = 北、1 = 东、2 = 南、3 = 西
      */
+    public static double[][] levels(int quarterTurns) {
+        double[][] out = new double[LEVEL_COUNT][];
+        for (int i = 0; i < LEVEL_COUNT; i++) {
+            out[i] = rotate(toBlocks(LEVELS_NORTH[i]), quarterTurns);
+        }
+        return out;
+    }
+
+    /**
+     * 整块的外包盒，返回 {@code {minX, minY, minZ, maxX, maxY, maxZ}}，单位「格」。
+     *
+     * <p>射线追踪与"这一块大概占哪"用它；真正的碰撞与轮廓线用 {@link #levels(int)}。
+     * 外包盒是层 0 的 x/z 加上 0–16 的整高，所以上方那圈会盖到空气里——这正是要分层的理由。
+     */
     public static double[] bounds(int quarterTurns) {
-        double minX = NORTH[0];
-        double minZ = NORTH[1];
-        double maxX = NORTH[2];
-        double maxZ = NORTH[3];
+        return rotate(new double[] {
+            LEVELS_NORTH[0][0] / 16.0, MIN_Y, LEVELS_NORTH[0][2] / 16.0,
+            LEVELS_NORTH[0][3] / 16.0, MAX_Y, LEVELS_NORTH[0][5] / 16.0,
+        }, quarterTurns);
+    }
+
+    /** 1/16 格 → 格。 */
+    private static double[] toBlocks(double[] sixteenths) {
+        return new double[] {
+            sixteenths[0] / 16.0, sixteenths[1] / 16.0, sixteenths[2] / 16.0,
+            sixteenths[3] / 16.0, sixteenths[4] / 16.0, sixteenths[5] / 16.0,
+        };
+    }
+
+    /** 绕方块中心的 y 轴顺时针旋转（自上而下看），{@code (x, z) → (1 - z, x)}。 */
+    private static double[] rotate(double[] box, int quarterTurns) {
+        double minX = box[0];
+        double minY = box[1];
+        double minZ = box[2];
+        double maxX = box[3];
+        double maxY = box[4];
+        double maxZ = box[5];
         for (int i = 0; i < (quarterTurns & 3); i++) {
-            // 自上而下看顺时针 90°：(x, z) → (1 - z, x)
             double nextMinX = 1.0 - maxZ;
             double nextMaxX = 1.0 - minZ;
             double nextMinZ = minX;
@@ -51,6 +100,6 @@ public final class SpeakerShape {
             minZ = nextMinZ;
             maxZ = nextMaxZ;
         }
-        return new double[] { minX, MIN_Y, minZ, maxX, MAX_Y, maxZ };
+        return new double[] { minX, minY, minZ, maxX, maxY, maxZ };
     }
 }
