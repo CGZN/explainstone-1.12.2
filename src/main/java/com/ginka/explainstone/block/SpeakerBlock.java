@@ -50,13 +50,17 @@ public class SpeakerBlock extends Block {
     public static final PropertyBool PLAYING = PropertyBool.create("playing");
 
     /**
-     * 逐层外形，{@code PARTS[朝向][层号]}，下标就是 {@link EnumFacing#getHorizontalIndex()}
-     * （北 0 / 东 1 / 南 2 / 西 3）。层号 0 在最下，往上逐层往里收。
+     * 逐层外形，{@code PARTS[圈数][层号]}，圈数是 {@code blockstate} 的 {@code y / 90}
+     * （北 0 / 东 1 / 南 2 / 西 3，由 {@link #turnsOf} 从朝向换算）。层号 0 在最下，往上逐层往里收。
      *
      * <p>盒子由 {@link SpeakerShape} 从模型几何算出来，这里只做一次转换。以前不覆写
      * {@code getBoundingBox} 时，判定是整个 1×1×1；2.1.0 改成**一个整体外包**之后仍然不对——
      * 模型是台阶状往里收的（顶部小方块只有 4.6–10.4 × 4.2–10.8），一个大外包会在最上面
      * 盖出一整块方块的平面，看着像"框往后退出去一截"。所以按台阶分层，逐层贴合。
+     *
+     * <p><b>下标绝对不能用 {@code EnumFacing#getHorizontalIndex()}</b>：它的次序是
+     * 「南 0、西 1、北 2、东 3」，而模型按 blockstate 转的是「北 0、东 1、南 2、西 3」。
+     * 2.1.1 及之前拿它当了下标，四个朝向一律错位（朝北被当成 180°，框整体往后退 0.1 格）。
      */
     private static final AxisAlignedBB[][] PARTS = {
         toBoxes(0),
@@ -120,7 +124,7 @@ public class SpeakerBlock extends Block {
      */
     @Override
     public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
-        return BODY[state.getValue(FACING).getHorizontalIndex()];
+        return BODY[turnsOf(state)];
     }
 
     /**
@@ -173,9 +177,17 @@ public class SpeakerBlock extends Block {
         return nearest;
     }
 
+    /**
+     * 朝向 → 模型旋转的圈数（{@code blockstate} 的 {@code y / 90}）。四个水平朝向一一对应，
+     * 其余（理论上不会出现）回落 0。换算表在 {@link SpeakerShape#quarterTurns(String)}，带单测。
+     */
+    private static int turnsOf(IBlockState state) {
+        return SpeakerShape.quarterTurns(state.getValue(FACING).getName2());
+    }
+
     /** 某一朝向的逐层盒。渲染侧补画轮廓线时也走这里，保证两边同一份数据。 */
     public static AxisAlignedBB[] parts(IBlockState state) {
-        return PARTS[state.getValue(FACING).getHorizontalIndex()];
+        return PARTS[turnsOf(state)];
     }
 
     @Override
@@ -183,6 +195,12 @@ public class SpeakerBlock extends Block {
         return new BlockStateContainer(this, FACING, PLAYING);
     }
 
+    /**
+     * 存档 / 网络用的 metadata：{@code getHorizontalIndex()}（南 0 / 西 1 / 北 2 / 东 3）+ 播放位。
+     *
+     * <p>这里的「老次序」是**故意的**，与 {@link #getStateFromMeta} 的自洽，改了会让已放置的方块转 90°。
+     * 它只是存储编码，**不能**拿去当 {@link #PARTS} 的下标（那是 {@link #turnsOf} 的活）。
+     */
     @Override
     public int getMetaFromState(IBlockState state) {
         int meta = state.getValue(FACING).getHorizontalIndex();

@@ -185,4 +185,54 @@ public class SpeakerShapeTest {
     public void levelsReturnFreshArrays() {
         assertNotSame(SpeakerShape.levels(0)[0], SpeakerShape.levels(0)[0]);
     }
+
+    // ---- 2.1.2：朝向 → 圈数的映射（2.1.1 及之前用 getHorizontalIndex，四个朝向全错位） ----
+
+    /**
+     * 朝向名 → 圈数，次序必须与 {@code blockstate} 的 {@code y} 一致（北 0 / 东 90 / 南 180 / 西 270）。
+     *
+     * <p>这条是 2.1.2 的回归用例：2.1.1 拿 {@code EnumFacing#getHorizontalIndex()} 当下标，
+     * 而它的次序是「南 0 / 西 1 / 北 2 / 东 3」，于是朝北的方块被套上 180° 的盒子，
+     * 看上去"框整体往后退出去一截"。
+     */
+    @Test
+    public void quarterTurnsFollowBlockstateOrder() {
+        assertEquals(0, SpeakerShape.quarterTurns("north"));
+        assertEquals(1, SpeakerShape.quarterTurns("east"));
+        assertEquals(2, SpeakerShape.quarterTurns("south"));
+        assertEquals(3, SpeakerShape.quarterTurns("west"));
+    }
+
+    /** 四个水平朝向必须一一对应到四个不同的圈数，不能有俩撞一起（撞了就是某个朝向错位）。 */
+    @Test
+    public void quarterTurnsCoverAllFourDistinctly() {
+        boolean[] seen = new boolean[4];
+        for (String name : new String[] { "north", "east", "south", "west" }) {
+            int turns = SpeakerShape.quarterTurns(name);
+            assertTrue(name, turns >= 0 && turns < 4);
+            assertTrue("duplicate turns for " + name, !seen[turns]);
+            seen[turns] = true;
+        }
+    }
+
+    /** 认不出的名字回落 0（朝北），与方块的默认 state 一致，不会抛异常。 */
+    @Test
+    public void unknownFacingFallsBackToNorth() {
+        assertEquals(0, SpeakerShape.quarterTurns("up"));
+        assertEquals(0, SpeakerShape.quarterTurns("down"));
+        assertEquals(0, SpeakerShape.quarterTurns(""));
+        assertEquals(0, SpeakerShape.quarterTurns(null));
+    }
+
+    /** 朝北拿到的那份盒子必须就是模型的原始几何，不能是别的朝向转过来的。 */
+    @Test
+    public void northUsesTheUnrotatedGeometry() {
+        int turns = SpeakerShape.quarterTurns("north");
+        double[][] levels = SpeakerShape.levels(turns);
+        for (int i = 0; i < 4; i++) {
+            for (int k = 0; k < 6; k++) {
+                assertEquals("level " + i + " coord " + k, LEVELS_NORTH[i][k] / 16.0, levels[i][k], 1e-9);
+            }
+        }
+    }
 }

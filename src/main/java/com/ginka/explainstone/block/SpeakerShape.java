@@ -19,6 +19,11 @@ package com.ginka.explainstone.block;
  *
  * <p>朝北时正面的格栅在 z 小的那一侧。其余三个朝向由 {@link #levels(int)} 按 {@code blockstate}
  * 里 {@code y: 90/180/270} 的同一方向（自上而下看顺时针）推出：{@code (x, z) → (1 - z, x)}。
+ *
+ * <p><b>朝向 → 圈数要用 {@link #quarterTurns(String)}，不能用 {@code EnumFacing#getHorizontalIndex()}</b>：
+ * 后者的次序是「南 0、西 1、北 2、东 3」（1.7 时代为了方块 metadata 留下来的老约定，见 1.12.2
+ * {@code EnumFacing} 的构造参数），而模型按 {@code blockstate} 转的是「北 0、东 1、南 2、西 3」。
+ * 2.1.1 及之前拿它当下标，四个朝向整体错位——朝北被当成 180°，框看着往后退了一截。
  */
 public final class SpeakerShape {
 
@@ -44,14 +49,36 @@ public final class SpeakerShape {
     }
 
     /**
+     * 朝向名（{@code EnumFacing#getName2()}，即 {@code "north"} 等）→ 顺时针四分之一圈数。
+     *
+     * <p>只认四个水平朝向；认不出的（含 {@code "up"} / {@code "down"}）回落 0，与
+     * {@code withProperty(FACING, NORTH)} 的默认值一致。
+     *
+     * <p><b>不要换回 {@code getHorizontalIndex()}</b>：那是「南 0、西 1、北 2、东 3」的老次序。
+     * 这里要的是 {@code blockstate} 的 {@code y: 0/90/180/270} 次序：「北 0、东 1、南 2、西 3」。
+     */
+    public static int quarterTurns(String facingName) {
+        if ("east".equals(facingName)) {
+            return 1;
+        }
+        if ("south".equals(facingName)) {
+            return 2;
+        }
+        if ("west".equals(facingName)) {
+            return 3;
+        }
+        return 0;
+    }
+
+    /**
      * 逐层外形：{@code result[层号]} = {@code {minX, minY, minZ, maxX, maxY, maxZ}}，单位「格」。
      *
      * <p>坐标系是**方块内的相对坐标 0..1**，与 {@code Block#getBoundingBox} 的契约一致；
      * 不要在这里做 {@code offset(pos)}，调用方会再加一次偏移。
      *
      * @param quarterTurns 顺时针 90° 的次数，按 4 取模。
-     *                     与 {@code EnumFacing#getHorizontalIndex()} 对齐：
-     *                     0 = 北、1 = 东、2 = 南、3 = 西
+     *                     与 {@code blockstate} 的 {@code y} 对齐：0 = 北、1 = 东、2 = 南、3 = 西。
+     *                     由朝向换算请走 {@link #quarterTurns(String)}。
      */
     public static double[][] levels(int quarterTurns) {
         double[][] out = new double[LEVEL_COUNT][];
