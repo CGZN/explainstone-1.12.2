@@ -361,7 +361,7 @@ public final class CatalogStore {
     }
 
     /**
-     * 处理队列里的一个文件：算 sha1 → 复制进 `audio/`（已存在就跳过）→ 登记进索引。
+     * 处理队列里的一个文件：算 sha1 → 复制进 `store/`（已存在就跳过）→ 登记进索引。
      *
      * <p>任何一步失败都只记一行日志并跳过这个名字——**不能让一个坏文件挡住后面几十首**。
      */
@@ -398,7 +398,7 @@ public final class CatalogStore {
             try {
                 copy(source, target);
             } catch (IOException e) {
-                System.err.println("[Explainstone] copy to audio failed name=" + name
+                System.err.println("[Explainstone] copy to store failed name=" + name
                     + " err=" + e.getMessage());
                 return;
             }
@@ -420,11 +420,11 @@ public final class CatalogStore {
             CATALOG.remove(previous);
             IDS.remove(name);
             // 一个 id 只对应一个名字，所以"名字被顶掉"之后这个 id 就成了孤儿。
-            // 不删的话，每次"修好文件再传一遍"都会在 audio/ 里留一份几十兆的垃圾。
+            // 不删的话，每次"修好文件再传一遍"都会在 store/ 里留一份几十兆的垃圾。
             if (CATALOG.entry(previous) == null) {
                 File orphan = new File(audioDir(), previous.hex() + ".ogg");
                 if (orphan.isFile() && !orphan.delete()) {
-                    System.err.println("[Explainstone] orphan audio kept (locked): " + orphan.getName());
+                    System.err.println("[Explainstone] orphan entity kept (locked): " + orphan.getName());
                 }
                 // 条目已经没了，来源记录也一起清：留着只会在配额统计里凭空多出一份用量
                 OWNERS.remove(previous);
@@ -642,7 +642,7 @@ public final class CatalogStore {
      * 保证 `store/<id>.ogg` 存在；投放口里还有原件就重新复制一份。
      *
      * <p>为什么需要：`store/` 是服务端实体，但它是普通目录，人可能删掉/搬走里面的文件
-     * （实测有人把 `audio/*.ogg` 当垃圾清了）。实体没了只靠"回落投放口原件"能播，
+     * （实测有人把 `store/*.ogg` 当垃圾清了）。实体没了只靠"回落投放口原件"能播，
      * 可一旦管理员再删掉投放口原件，这首就彻底没了。这里在发文件前顺手补回来。
      *
      * @return 实体是否可用

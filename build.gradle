@@ -13,7 +13,7 @@ apply plugin: 'net.minecraftforge.gradle'
 apply plugin: 'eclipse'
 apply plugin: 'maven-publish'
 
-version = '1.1.4'
+version = '1.1.5'
 group = 'com.ginka.explainstone'
 archivesBaseName = 'explainstone'
 
@@ -95,7 +95,7 @@ dependencies {
 
 }
 
-// Example for how to get properties into the manifest for reading by the runtime..
+// jar 的 manifest 字段：运行时可读回来，也让别的工具（启动器、崩档分析）看得到本品信息
 jar {
     manifest {
         attributes([

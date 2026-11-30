@@ -12,6 +12,12 @@
 | ✅ | 已发布：该版本有对应的 GitHub Release（`github.com/CGZN/explainstone-1.12.2/releases`） |
 | ✖ | 未发布：没有对应的 Release，只是本地的一次迭代；它的代码会随后续版本一并进入仓库历史 |
 
+## 1.1.5 · jar 的 manifest 字段与目录名注释
+
+| 版本 | 日期 | 发布 | 变更 |
+| --- | --- | --- | --- |
+| **1.1.5** | 2026-11-30 | ✖ | **只改 jar 元信息与注释，玩法零变化。** ①`build.gradle` 的 jar manifest 里还留着 Forge MDK 模板残留：`Specification-Title` 是 `examplemod`、两个 Vendor 是 `examplemodsareus`、`Specification-Version` 写死 `"1"`。改成 `explainstone` / `Explainstone 1.12.2 port`，版本字段与 `Implementation-Version` 一样取 `${version}`。这个字段会写进 jar 的 `META-INF/MANIFEST.MF`，所以**下次构建出的 jar 与前几个版本不同**，单独升一个号。②实体目录在 0.9.6 就从 `audio/` 改名成 `store/`，但五处注释与两行日志还写着 `audio/`（其中一处是测试的类注释）：全部改成 `store/`；日志两行由 `copy to audio failed` / `orphan audio kept` 改为 `copy to store failed` / `orphan entity kept`。③仍在描述改名的两处（"为什么叫 `store/` 而不叫 `audio/`""不认旧目录 `audio/`"）保留——那是事实陈述，不是遗留。 |
+
 ## 1.1.4 · 删掉最后一批 0.x 兼容残留
 
 | 版本 | 日期 | 发布 | 变更 |

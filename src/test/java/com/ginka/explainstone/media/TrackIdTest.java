@@ -12,7 +12,7 @@ import org.junit.Test;
 /**
  * {@link TrackId} 的形状校验。
  *
- * <p>为什么值得这么多用例：id 会进磁盘路径（{@code audio/<sha1>.ogg}）与网络包。放进来一个
+ * <p>为什么值得这么多用例：id 会进磁盘路径（{@code store/<sha1>.ogg}）与网络包。放进来一个
  * 非十六进制串，轻则建出奇怪文件名，重则路径穿越。所以"合法"的边界要钉死。
  */
 public class TrackIdTest {

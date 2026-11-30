@@ -46,7 +46,7 @@ public final class AudioStore {
     }
 
     /**
-     * id → 服务端实体文件（{@code audio/<sha1>.ogg}）；不在索引里或文件不可发返回 null。
+     * id → 服务端实体文件（{@code store/<sha1>.ogg}）；不在索引里或文件不可发返回 null。
      *
      * <p>不直接信任 id 拼路径：先查索引。索引里有的 id 才可能是"管理员放进来过"的东西，
      * 否则就等于开放了"按 40 位十六进制枚举磁盘"。
@@ -82,7 +82,7 @@ public final class AudioStore {
             return null;
         }
         // **内容寻址的实体优先**（b1，决策 AF）：同一份内容只存一份，名字只是别名。
-        // 投放口里的原件被删掉也不影响已登记的曲目——服务端只从 audio/ 发数据。
+        // 投放口里的原件被删掉也不影响已登记的曲目——服务端只从 `store/` 发数据。
         TrackId id = CatalogStore.idOf(safe);
         if (id != null) {
             File canonical = new File(CatalogStore.audioDir(), id.hex() + ".ogg");
