@@ -65,7 +65,7 @@ public class SpeakerBlock extends Block {
         toBoxes(3),
     };
 
-    /** 整块外包，只给射线追踪与"大概占哪"用；碰撞与轮廓线都走 {@link #PARTS}。 */
+    /** 整块外包，只给第三方模组与"这一块大概占哪"用；碰撞、准星、轮廓线都走 {@link #PARTS}。 */
     private static final AxisAlignedBB[] BODY = {
         toBox(SpeakerShape.bounds(0)),
         toBox(SpeakerShape.bounds(1)),
@@ -115,7 +115,8 @@ public class SpeakerBlock extends Block {
 
     /**
      * 整体外包。**不要拿它当碰撞箱或轮廓线**——它会把顶部那圈台阶也包进来，
-     * 那正是"框太靠后"的来源；它只用于射线追踪的兜底与"这一块大概占哪"。
+     * 那正是"框太靠后"的来源。本模组内部都走 {@link #parts}；这个方法留给
+     * Forge 与第三方模组读（它们只接受一个盒子），也当 `getCollisionBoundingBox` 的兜底。
      */
     @Override
     public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
