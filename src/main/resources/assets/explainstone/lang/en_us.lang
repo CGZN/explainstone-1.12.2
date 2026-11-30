@@ -1,5 +1,10 @@
 itemGroup.explainstone=Explainstone
 tile.explainstone.speaker_block.name=Explainstone
+tile.explainstone.stone_speaker_block.name=Stone Explainstone
+tile.explainstone.cobblestone_speaker_block.name=Cobblestone Explainstone
+tile.explainstone.granite_speaker_block.name=Granite Explainstone
+tile.explainstone.diorite_speaker_block.name=Diorite Explainstone
+tile.explainstone.andesite_speaker_block.name=Andesite Explainstone
 tile.explainstone.songmelyn_block.name=Songmelyn
 
 # ---- GUI (read when the server opens the screen; there is no screen yet, keys are kept) ----

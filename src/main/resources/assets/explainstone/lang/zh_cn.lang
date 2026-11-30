@@ -1,5 +1,10 @@
 itemGroup.explainstone=讲解石
 tile.explainstone.speaker_block.name=讲解石
+tile.explainstone.stone_speaker_block.name=石头讲解石
+tile.explainstone.cobblestone_speaker_block.name=圆石讲解石
+tile.explainstone.granite_speaker_block.name=花岗岩讲解石
+tile.explainstone.diorite_speaker_block.name=闪长岩讲解石
+tile.explainstone.andesite_speaker_block.name=安山岩讲解石
 tile.explainstone.songmelyn_block.name=颂美铃
 
 # ---- 界面（服务端让开界面时客户端读这些；当前没有界面，键先留着） ----

@@ -24,18 +24,21 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * `acceptableRemoteVersions` 是 §4.9 第 1 条（同大版本双向互通）在 Forge 侧的唯一落点：
  * 不写它时 FML 的默认校验要求客户端与服务端的**版本号逐字相同**，握手直接拒收
  * （聊天栏 "Server Mod rejections: Requires version 1.1.4 but client has 1.1.2."，连接断开）。
- * 写上版本范围之后，服务端只要求对端落在 [1.0.0, 2.0.0) 内；协议号本来就在大版本内不变，
+ * 写上版本范围之后，服务端只要求对端落在 [1.0.0, 3.0.0) 内；协议号本来就在大版本内不变，
  * 真正的差异由 PacketClientHello 报给玩家（"可能缺歌、进度对不上"，不断线）。
- * 注意：这个范围由**服务端**那侧的 jar 提供——服务端还停在旧版本时，旧 jar 仍按逐字相等拒收。
+ * 2.0.0 只加方块与配方、协议一个字节没动，所以 1.x ↔ 2.x 仍然互连；上限给到 3.0.0 是为了
+ * 让 2.0.0 自己落在区间内（区间是左闭右开的，写 [1.0.0,2.0.0) 时 2.0.0 服务端会把自己拒掉）。
+ * 注意：这个范围由**服务端**那侧的 jar 提供——服务端还停在旧版本时，旧 jar 仍按它自己的区间判定
+ * （1.1.x 的 jar 写的是 [1.0.0,2.0.0)，所以 2.0.0 客户端连 1.1.x 服务端会被旧服务端拒掉）。
  */
 @Mod(modid = Explainstone.MODID, name = Explainstone.NAME, version = Explainstone.VERSION,
-     acceptableRemoteVersions = "[1.0.0,2.0.0)",
+     acceptableRemoteVersions = "[1.0.0,3.0.0)",
      acceptedMinecraftVersions = "[1.12,1.13)")
 public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "1.1.9";
+    public static final String VERSION = "2.0.0";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";
