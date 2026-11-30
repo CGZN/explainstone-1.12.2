@@ -35,8 +35,9 @@ import net.minecraft.tileentity.TileEntity;
  * **暂停保留进度**（决策 Q）。是否"正在发声"仍写在 blockstate 的 {@code playing} 里——
  * 它是给渲染与红石看的，状态机才是真相；两者由 {@code setPlaying} 一起写。
  *
- * <p><b>旧存档兼容</b>（PLAN 1.5 约束 2）：缺键一律取默认值；旧版本写的单个
- * {@code Track} 字符串会在读档时自动升级成只有一首的列表。
+ * <p><b>缺键取默认值</b>（PLAN 1.5 约束 2）：这是健壮性，不是兼容——任何键读不到就用默认值、
+ * 不抛异常。**不认 0.x 的存档布局**：没有 {@code Tracks} 就是空列表，不从早期版本的单曲目
+ * 字段升级，也不猜任何旧键（§4.9）。
  */
 public class SpeakerTileEntity extends TileEntity {
 
@@ -490,7 +491,6 @@ public class SpeakerTileEntity extends TileEntity {
         // 旧存档没有这个键 → 空串（不知道谁动的），不是要迁移的东西
         lastOperator = compound.getString("LastOperator");
 
-        // 三态：新键优先；没有就按 0.7.x 的 Paused + StartTick 推断（旧存档）
         // 没有 State 一律当停止：不猜 0.7.x 的 Paused/StartTick。宁可让方块显示"已停止"，
         // 也不要在两套语义之间做隐式转换（那正是 0.7.3 反复出错的地方）。
         PlaybackState state = compound.hasKey("State")

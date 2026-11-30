@@ -102,64 +102,16 @@ public final class CatalogStore {
     /**
      * 内容寻址实体：`store/<sha1>.ogg`。**服务端内部存储，不要往里放东西**。
      *
-     * <p>为什么不再叫 `audio/`：它和投放口 `music/` 并排放在 config/explainstone/ 下，
-     * 名字又比 `music/` 更像"音频文件夹"。0.9.5 实测有人把一首 `Camelia.ogg` 直接拷进
-     * `audio/`，于是"补歌不生效、版本不变、日志一个字都没有"——扫描只认 `music/`。
-     * 改名成 `store/` 是为了让这个误会不容易发生（旧目录会自动迁移，见 {@link #migrateLegacyAudio()}）。
+     * <p>为什么叫 `store/` 而不叫 `audio/`：它和投放口 `music/` 并排放在 config/explainstone/ 下，
+     * 名字比 `music/` 更像"音频文件夹"时，有人会直接把 `.ogg` 拷进来，于是"补歌不生效、
+     * 版本不变、日志一个字都没有"——扫描只认 `music/`。**不认旧目录 `audio/`，也不搬它**：
+     * 这里不考虑 0.x 的目录布局，放错地方的文件由 {@link #warnStrayFiles()} 指名报出来。
      */
     public static File audioDir() {
         return new File(new File(Explainstone.configDir, Explainstone.MODID), "store");
     }
 
-    /** 0.9.5 及以前的实体目录名；只用于一次性迁移与"你放错地方了"的提示。 */
-    public static File legacyAudioDir() {
-        return new File(new File(Explainstone.configDir, Explainstone.MODID), "audio");
-    }
-
     // ------------------------------------------------------------------ 加载 / 扫描
-
-    /**
-     * 把 0.9.5 及以前的 `audio/<sha1>.ogg` 搬到 `store/`。
-     *
-     * <p>只搬"名字正好是 40 位十六进制 + .ogg"的：那是本模组自己写的实体。别的文件（例如
-     * 有人手放的 `Camelia.ogg`）**原地不动**，由 {@link #warnStrayFiles()} 指名报出来——
-     * 悄悄搬走或删掉别人的文件，比放错目录更难查。
-     */
-    private static void migrateLegacyAudio() {
-        File legacy = legacyAudioDir();
-        if (!legacy.isDirectory()) {
-            return;
-        }
-        File[] files = legacy.listFiles();
-        if (files == null) {
-            return;
-        }
-        File target = audioDir();
-        int moved = 0;
-        int failed = 0;
-        for (File file : files) {
-            if (file == null || !file.isFile() || !isEntityName(file.getName())) {
-                continue;
-            }
-            if (!target.isDirectory() && !target.mkdirs()) {
-                break;
-            }
-            File destination = new File(target, file.getName());
-            if (destination.isFile()) {
-                // 两边都有：store/ 里那份才是当前的，旧的直接留着不动（不当垃圾删）
-                continue;
-            }
-            if (file.renameTo(destination)) {
-                moved++;
-            } else {
-                failed++;
-            }
-        }
-        if (moved > 0 || failed > 0) {
-            System.err.println("[Explainstone] catalog migrate moved=" + moved + " failed=" + failed
-                + " from=" + legacy.getAbsolutePath() + " to=" + target.getAbsolutePath());
-        }
-    }
 
     /**
      * 启动时把"索引里有、store/ 里没有"的实体补回来（原件还在投放口就能补）。
@@ -259,7 +211,7 @@ public final class CatalogStore {
     }
 
     /**
-     * 指出"放错地方"的文件：`store/`（或旧的 `audio/`）里出现了不是本模组命名的 `.ogg`。
+     * 指出"放错地方"的文件：`store/` 里出现了不是本模组命名的 `.ogg`。
      *
      * <p>这类文件永远不会被扫描，症状与"根本没扫到"一模一样，所以必须留一行指名道姓的日志。
      * 只在集合变化时打，避免每 2 秒刷。
@@ -267,11 +219,8 @@ public final class CatalogStore {
     private static void warnStrayFiles() {
         StringBuilder found = new StringBuilder();
         int count = 0;
-        for (File dir : new File[] {audioDir(), legacyAudioDir()}) {
-            File[] files = dir.isDirectory() ? dir.listFiles() : null;
-            if (files == null) {
-                continue;
-            }
+        File[] files = audioDir().isDirectory() ? audioDir().listFiles() : null;
+        if (files != null) {
             for (File file : files) {
                 if (file == null || !file.isFile()
                     || !file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".ogg")
@@ -319,7 +268,6 @@ public final class CatalogStore {
                 OWNERS.put(id, owner.getValue());
             }
         }
-        migrateLegacyAudio();
         // 上传不支持续传：上一个进程被打断时留下的 `<id>.ogg.part` 谁也接不上，启动就删
         UploadStore.discardPartials();
         healMissingEntities();
