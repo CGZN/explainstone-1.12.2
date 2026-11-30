@@ -21,6 +21,7 @@ import com.ginka.explainstone.net.PacketUploadChunk;
 import com.ginka.explainstone.net.PacketUploadDone;
 import com.ginka.explainstone.net.PacketUploadQuery;
 import com.ginka.explainstone.net.PacketUploadReply;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.entity.player.EntityPlayerMP;
 
@@ -109,7 +110,7 @@ public final class UploadStore {
             }
         }
         if (removed > 0) {
-            System.err.println("[Explainstone] upload discard part-files=" + removed + " dir="
+            Log.info("upload discard part-files=" + removed + " dir="
                 + dir.getAbsolutePath());
         }
         return removed;
@@ -126,7 +127,7 @@ public final class UploadStore {
             }
             it.remove();
             job.session.abort();
-            System.err.println("[Explainstone] upload timeout name=" + job.session.name()
+            Log.warn("upload timeout name=" + job.session.name()
                 + " id=" + job.session.expected().shortHex() + " received="
                 + job.session.received() + "/" + job.session.totalBytes() + " by=" + job.playerName);
             replyRaw(job.uuid, PacketUploadReply.NO_SESSION);
@@ -150,12 +151,41 @@ public final class UploadStore {
             // 日志按**实际结果**写：abort 里的 delete 可能失败（句柄没关、盘只读），
             // 无条件写 "part=deleted" 会让人在排查残片时先怀疑自己看错了文件
             boolean gone = !job.session.part().exists();
-            System.err.println("[Explainstone] upload canceled on logout name=" + job.session.name()
+            Log.info("upload canceled on logout name=" + job.session.name()
                 + " id=" + job.session.expected().shortHex() + " received="
                 + job.session.received() + "/" + job.session.totalBytes()
                 + " part=" + (gone ? "deleted" : "left!") + " by=" + job.playerName);
         }
         NO_SESSION_WARNED.remove(uuid);
+    }
+
+    // ------------------------------------------------------------------ 生命周期
+
+    /**
+     * 服务端关停：**所有进行中的上传一律作废**，半截 `.part` 立刻删。
+     *
+     * <p>与 {@link #cancel} 同一个道理（客户端已经发不出来了），区别只是"所有人"而不是"某个人"。
+     * 不做这一步的后果不是丢数据——上传本来就不支持续传——而是**盘上留一堆残片**，而且
+     * {@code JOBS} 里的 {@link Job} 还握着打开的文件句柄：进程不退出（单人存档退出后回到主菜单）
+     * 时这些句柄不释放，Windows 上会阻止同名 `.part` 被删除/覆盖，下一次进存档就会看到
+     * "上传一开始就 IO_ERROR"。
+     *
+     * <p>剩下的残片 {@link #discardPartials()} 会在下一次加载目录时兜掉，所以这里删失败也不致命。
+     *
+     * @return 作废的会话数（只为日志/测试）
+     */
+    public static synchronized int reset() {
+        int count = JOBS.size();
+        for (Job job : JOBS.values()) {
+            job.session.abort();
+        }
+        JOBS.clear();
+        NO_SESSION_WARNED.clear();
+        tick = 0L;
+        if (count > 0) {
+            Log.info("upload reset sessions=" + count + " (server stopping)");
+        }
+        return count;
     }
 
     // ------------------------------------------------------------------ 三个入口
@@ -194,7 +224,7 @@ public final class UploadStore {
             send(player, existing.name().equals(name)
                 ? new PacketUploadReply(PacketUploadReply.DUPLICATE, existing.name())
                 : new PacketUploadReply(PacketUploadReply.DUPLICATE_OTHER_NAME, existing.name()));
-            System.err.println("[Explainstone] upload dup name=" + name + " id=" + id.shortHex()
+            Log.debug("upload dup name=" + name + " id=" + id.shortHex()
                 + " existing=" + existing.name() + " by=" + playerName);
             return;
         }
@@ -225,13 +255,13 @@ public final class UploadStore {
         UploadSession session = new UploadSession(id, name, total, partFile(id));
         if (!session.begin()) {
             send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR));
-            System.err.println("[Explainstone] upload begin failed id=" + id.shortHex()
+            Log.error("upload begin failed id=" + id.shortHex()
                 + " part=" + partFile(id).getAbsolutePath());
             return;
         }
         JOBS.put(uuid, new Job(session, uuid, playerName, tick));
         send(player, new PacketUploadReply(PacketUploadReply.ACCEPT));
-        System.err.println("[Explainstone] upload accept name=" + name + " id=" + id.shortHex()
+        Log.info("upload accept name=" + name + " id=" + id.shortHex()
             + " bytes=" + total + " chunks=" + session.chunkCount() + " by=" + playerName);
     }
 
@@ -267,14 +297,14 @@ public final class UploadStore {
         UploadSession.Result result = job.session.finish();
         if (result == UploadSession.Result.SHORT) {
             // finish() 已经删了残片；这里只需要说清"差多少"
-            System.err.println("[Explainstone] upload short id=" + id.shortHex()
+            Log.warn("upload short id=" + id.shortHex()
                 + " by=" + job.playerName);
             send(player, new PacketUploadReply(PacketUploadReply.SHORT, job.session.received(),
                 job.session.totalBytes()));
             return;
         }
         if (result == UploadSession.Result.HASH_MISMATCH) {
-            System.err.println("[Explainstone] upload hash mismatch id=" + id.shortHex()
+            Log.warn("upload hash mismatch id=" + id.shortHex()
                 + " by=" + job.playerName);
             send(player, new PacketUploadReply(PacketUploadReply.HASH_MISMATCH));
             return;
@@ -287,7 +317,7 @@ public final class UploadStore {
         // 客户端上传前已经用同一个判断提醒过一次（OggProbe），这里仍然要查：**客户端的话不能信**。
         if (!OggProbe.looksLikeOgg(job.session.part())) {
             job.session.part().delete();
-            System.err.println("[Explainstone] upload not-ogg id=" + id.shortHex()
+            Log.warn("upload not-ogg id=" + id.shortHex()
                 + " name=" + job.session.name() + " by=" + job.playerName);
             send(player, new PacketUploadReply(PacketUploadReply.NOT_OGG, job.session.name()));
             return;
@@ -308,8 +338,7 @@ public final class UploadStore {
             }
         } catch (IOException e) {
             job.session.part().delete();
-            System.err.println("[Explainstone] upload move failed id=" + id.shortHex()
-                + " err=" + e.getMessage());
+            Log.error("upload move failed id=" + id.shortHex(), e);
             send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR));
             return;
         }
@@ -330,7 +359,7 @@ public final class UploadStore {
     private static void abort(EntityPlayerMP player, Job job, String reason) {
         JOBS.remove(job.uuid);
         job.session.abort();
-        System.err.println("[Explainstone] upload aborted id=" + job.session.expected().shortHex()
+        Log.warn("upload aborted id=" + job.session.expected().shortHex()
             + " name=" + job.session.name() + " reason=" + reason + " by=" + job.playerName);
         send(player, new PacketUploadReply(PacketUploadReply.ABORTED, reason));
     }
@@ -354,6 +383,6 @@ public final class UploadStore {
     /** 超时清理时玩家可能已经下线，只按 UUID 发（发不出去就算了）。 */
     private static void replyRaw(UUID uuid, byte code) {
         // 服务端不持有 player 引用；超时场景由客户端自己的等待超时兜底，这里只记日志
-        System.err.println("[Explainstone] upload session expired code=" + code + " uuid=" + uuid);
+        Log.debug("upload session expired code=" + code + " uuid=" + uuid);
     }
 }

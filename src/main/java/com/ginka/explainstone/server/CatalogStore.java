@@ -20,6 +20,7 @@ import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.media.TrackOwner;
 import com.ginka.explainstone.playback.PlaybackTimeline;
+import com.ginka.explainstone.util.Log;
 
 /**
  * 服务端音频文件列表：内存索引 + 内容寻址实体 + 单调版本号（含 sha1 内容寻址）。
@@ -159,11 +160,11 @@ public final class CatalogStore {
             // **记一笔"这首被删过"**（0.10.10）：客户端提交时才知道该不该问一句。
             // 记的是内容哈希 + 删掉时的名字——同名换内容的重新上传不该被当成"还是那一首"。
             deleted.record(entry.id(), entry.name());
-            System.err.println("[Explainstone] catalog drop id=" + entry.id().shortHex()
+            Log.warn("catalog drop id=" + entry.id().shortHex()
                 + " name=" + entry.name() + " reason=no-entity-no-source");
         }
         if (restored > 0 || dropped > 0) {
-            System.err.println("[Explainstone] catalog heal restored=" + restored
+            Log.info("catalog heal restored=" + restored
                 + " dropped=" + dropped + " version=" + version);
         }
         if (dropped > 0) {
@@ -183,7 +184,7 @@ public final class CatalogStore {
     private static void forgetDeleted(TrackId id, String name) {
         if (deleted.forget(id)) {
             DeletedIndex.save(deleted);
-            System.err.println("[Explainstone] deleted forget id=" + id.shortHex() + " name=" + name);
+            Log.debug("deleted forget id=" + id.shortHex() + " name=" + name);
         }
     }
 
@@ -243,7 +244,7 @@ public final class CatalogStore {
         if (count == 0) {
             return;
         }
-        System.err.println("[Explainstone] catalog warn stray-ogg count=" + count + " files=" + found
+        Log.warn("catalog warn stray-ogg count=" + count + " files=" + found
             + " hint=move them into " + musicDir().getAbsolutePath()
             + " (store/ is internal storage, it is NOT scanned)");
     }
@@ -274,13 +275,13 @@ public final class CatalogStore {
         warnStrayFiles();
         if (!musicDir().isDirectory()) {
             // 目录整个不在（盘没挂、被改名、被删）：条目一律保留，但要让人知道"现在补不回来"
-            System.err.println("[Explainstone] catalog warn music-dir-missing dir="
+            Log.warn("catalog warn music-dir-missing dir="
                 + musicDir().getAbsolutePath() + " (entries kept, nothing can be restored)");
         }
         // **无论空不空都打一行，而且带目录**：0.9.5 用户报"补歌不生效"，最后发现是放错了目录
         // （多人的客户端 music/ 与被扫的服务端 music/ 是两个目录）。字段名一律 ASCII，
         // 因为客户端/服务端的控制台编码不同，中文 grep 不到（附录 C.34）。
-        System.err.println("[Explainstone] catalog dir=" + musicDir().getAbsolutePath()
+        Log.info("catalog dir=" + musicDir().getAbsolutePath()
             + " loaded version=" + version + " tracks=" + CATALOG.size());
     }
 
@@ -321,7 +322,7 @@ public final class CatalogStore {
             queued = true;
         }
         if (queued) {
-            System.err.println("[Explainstone] catalog scan files=" + snapshot.entries().size()
+            Log.debug("catalog scan files=" + snapshot.entries().size()
                 + " queued=" + PENDING.size() + " dir=" + musicDir().getAbsolutePath());
         }
         return queued;
@@ -343,10 +344,10 @@ public final class CatalogStore {
         lastSkippedLog = text;
         if (skipped.isEmpty()) {
             // 之前有、现在没有：说明用户把文件改好/挪走了，也值得留一行
-            System.err.println("[Explainstone] catalog skip count=0 (ok)");
+            Log.debug("catalog skip count=0 (ok)");
             return;
         }
-        System.err.println("[Explainstone] catalog skip count=" + skipped.size()
+        Log.warn("catalog skip count=" + skipped.size()
             + " names=" + joined + " dir=" + musicDir().getAbsolutePath());
     }
 
@@ -382,7 +383,7 @@ public final class CatalogStore {
             // 记下这次看到的时间：文件没再被改动就不再反复重试（否则每 2 秒刷一行日志）。
             // 正在被拷贝的文件大小/mtime 还在变，下一轮自然会重试。
             MTIME.put(name, Long.valueOf(source.lastModified()));
-            System.err.println("[Explainstone] hash failed name=" + name + " err=" + e.getMessage());
+            Log.error("hash failed name=" + name, e);
             return;
         }
         register(name, source, id);
@@ -392,14 +393,13 @@ public final class CatalogStore {
         File target = new File(audioDir(), id.hex() + ".ogg");
         if (!target.isFile()) {
             if (!audioDir().isDirectory() && !audioDir().mkdirs()) {
-                System.err.println("[Explainstone] cannot create audio dir: " + audioDir());
+                Log.error("cannot create audio dir: " + audioDir());
                 return;
             }
             try {
                 copy(source, target);
             } catch (IOException e) {
-                System.err.println("[Explainstone] copy to store failed name=" + name
-                    + " err=" + e.getMessage());
+                Log.error("copy to store failed name=" + name, e);
                 return;
             }
         }
@@ -410,7 +410,7 @@ public final class CatalogStore {
         if (sameContent != null && !sameContent.name().equals(name)) {
             IDS.put(name, id);
             MTIME.put(name, Long.valueOf(source.lastModified()));
-            System.err.println("[Explainstone] catalog dup name=" + name + " id=" + id.shortHex()
+            Log.debug("catalog dup name=" + name + " id=" + id.shortHex()
                 + " already known as " + sameContent.name() + " (ignored)");
             return;
         }
@@ -424,7 +424,7 @@ public final class CatalogStore {
             if (CATALOG.entry(previous) == null) {
                 File orphan = new File(audioDir(), previous.hex() + ".ogg");
                 if (orphan.isFile() && !orphan.delete()) {
-                    System.err.println("[Explainstone] orphan entity kept (locked): " + orphan.getName());
+                    Log.warn("orphan entity kept (locked): " + orphan.getName());
                 }
                 // 条目已经没了，来源记录也一起清：留着只会在配额统计里凭空多出一份用量
                 OWNERS.remove(previous);
@@ -441,7 +441,7 @@ public final class CatalogStore {
                 dirty = true;
                 MTIME.put(name, Long.valueOf(source.lastModified()));
                 CatalogIndex.save(CATALOG, version, MTIME, OWNERS);
-                System.err.println("[Explainstone] catalog add name=" + name
+                Log.info("catalog add name=" + name
                     + " id=" + id.shortHex() + " version=" + version + " tracks=" + CATALOG.size());
                 break;
             case ALREADY_PRESENT:
@@ -458,7 +458,7 @@ public final class CatalogStore {
                 break;
             case NAME_TAKEN:
                 // 两个不同内容抢同一个名字：保留先来的，拒后来的（决策 O：名字全局唯一）
-                System.err.println("[Explainstone] catalog reject name=" + name
+                Log.warn("catalog reject name=" + name
                     + " id=" + id.shortHex() + " (name taken)");
                 break;
             default:
@@ -494,13 +494,13 @@ public final class CatalogStore {
         }
         TrackEntry existing = CATALOG.entry(id);
         if (existing != null) {
-            System.err.println("[Explainstone] catalog upload dup id=" + id.shortHex()
+            Log.debug("catalog upload dup id=" + id.shortHex()
                 + " name=" + name + " already known as " + existing.name());
             return TrackCatalog.AddResult.ALREADY_PRESENT;
         }
         TrackId nameOwner = CATALOG.resolveName(name);
         if (nameOwner != null && !nameOwner.equals(id)) {
-            System.err.println("[Explainstone] catalog upload reject name=" + name
+            Log.warn("catalog upload reject name=" + name
                 + " id=" + id.shortHex() + " (name taken)");
             return TrackCatalog.AddResult.NAME_TAKEN;
         }
@@ -513,7 +513,7 @@ public final class CatalogStore {
             dirty = true;
             CatalogIndex.save(CATALOG, version, MTIME, OWNERS);
             // 字段名一律 ASCII：控制台是平台编码（中文 Windows = GBK），中文 grep 不到（附录 C.34）
-            System.err.println("[Explainstone] catalog upload name=" + name + " id=" + id.shortHex()
+            Log.info("catalog upload name=" + name + " id=" + id.shortHex()
                 + " by=" + ownerName + " bytes=" + sizeBytes + " version=" + version
                 + " tracks=" + CATALOG.size());
         }
@@ -602,7 +602,7 @@ public final class CatalogStore {
         version++;
         dirty = true;
         CatalogIndex.save(CATALOG, version, MTIME, OWNERS);
-        System.err.println("[Explainstone] catalog duration name=" + name + " id=" + id.shortHex()
+        Log.info("catalog duration name=" + name + " id=" + id.shortHex()
             + " ms=" + clamped + (old > 0L ? " (revised from " + old + "ms)" : "") + " version=" + version);
         return true;
     }
@@ -666,12 +666,11 @@ public final class CatalogStore {
         }
         try {
             copy(source, target);
-            System.err.println("[Explainstone] catalog entity restored id=" + id.shortHex()
+            Log.debug("catalog entity restored id=" + id.shortHex()
                 + " name=" + name);
             return true;
         } catch (IOException e) {
-            System.err.println("[Explainstone] entity restore failed id=" + id.shortHex()
-                + " err=" + e.getMessage());
+            Log.warn("entity restore failed id=" + id.shortHex(), e);
             return false;
         }
     }
@@ -730,6 +729,43 @@ public final class CatalogStore {
         boolean was = dirty;
         dirty = false;
         return was;
+    }
+
+    // ------------------------------------------------------------------ 生命周期
+
+    /**
+     * 服务端关停：把整份内存索引丢掉。**只清内存，不碰磁盘**。
+     *
+     * <p>为什么要有这一步：这些字段全是 {@code static}，而 mod 类只加载一次——单人游戏退出存档、
+     * 再进另一个存档（或换一个专用服配置重启）时，进程不换、类不换，`loaded` 还是 true，
+     * 于是**新世界直接沿用上一个世界的列表**：版本号从上一个世界接着涨、`music/` 与 `store/`
+     * 指向上一个存档的目录、投放在旧目录里的文件被当成"这个世界也有"。症状是"进存档后列表里
+     * 有一堆听不了的歌"，而日志里连一行 `catalog dir=` 都没有（因为它没重新加载）。
+     *
+     * <p>落盘不用在这里补：登记/改名/时长每改一次都已经 `CatalogIndex.save`，`dirty` 只是
+     * "要不要广播"的标记，关停时没有客户端可广播。
+     *
+     * <p>`loaded=false` 是这里唯一真正重要的一行：下一次 `ensureLoaded` 会重新读 index.json、
+     * 重扫投放口、重算待哈希队列。
+     */
+    public static synchronized void reset() {
+        boolean was = loaded;
+        CATALOG.clear();
+        IDS.clear();
+        MTIME.clear();
+        OWNERS.clear();
+        PENDING.clear();
+        deleted = new DeletedTracks();
+        version = 0;
+        lastFingerprint = Long.MIN_VALUE;
+        loaded = false;
+        dirty = false;
+        scanCount = 0;
+        lastSkippedLog = null;
+        lastStrayLog = null;
+        if (was) {
+            Log.info("catalog reset (server stopping)");
+        }
     }
 
     // ------------------------------------------------------------------ 工具

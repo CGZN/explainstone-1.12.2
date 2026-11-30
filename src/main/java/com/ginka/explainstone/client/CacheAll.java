@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.ginka.explainstone.media.TrackId;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayer;
@@ -145,7 +146,7 @@ public final class CacheAll {
         if (verifying) {
             if (now - stageStart > VERIFY_TIMEOUT_TICKS) {
                 // 排不上队（同一份正在被别处算）或读盘卡住：不阻塞整队，记一次失败
-                System.err.println("[Explainstone] 全部缓存：校验超时 name=" + current);
+                Log.warn("全部缓存：校验超时 name=" + current);
                 failed++;
                 current = null;
                 verifying = false;
@@ -168,7 +169,7 @@ public final class CacheAll {
             return;
         }
         if (now - stageStart > DOWNLOAD_STALL_TICKS) {
-            System.err.println("[Explainstone] 全部缓存：下载卡住 name=" + current);
+            Log.warn("全部缓存：下载卡住 name=" + current);
             String name = current;
             current = null;
             retryOrFail(name);
@@ -182,7 +183,7 @@ public final class CacheAll {
         FileFetcher.request(name);
         if (!FileFetcher.isActive(name)) {
             // 服务端没有 / 名字解析不出 id / 还在"服务端没有"的冷却里：这一首这一轮就算了
-            System.err.println("[Explainstone] 全部缓存：要不到 name=" + name);
+            Log.debug("全部缓存：要不到 name=" + name);
             retryOrFail(name);
             return;
         }
@@ -242,7 +243,7 @@ public final class CacheAll {
         ATTEMPTS.put(name, Integer.valueOf(used));
         if (used >= MAX_ATTEMPTS) {
             failed++;
-            System.err.println("[Explainstone] 全部缓存：放弃 name=" + name + "（已试 " + used + " 次）");
+            Log.warn("全部缓存：放弃 name=" + name + "（已试 " + used + " 次）");
             return;
         }
         TO_DOWNLOAD.add(name);

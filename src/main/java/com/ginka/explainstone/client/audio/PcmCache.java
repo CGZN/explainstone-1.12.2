@@ -9,6 +9,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 import com.ginka.explainstone.client.CacheVerifier;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 
@@ -96,7 +97,7 @@ public final class PcmCache {
                     }
                     LOADING.remove(key);
                     FAILED.add(key);
-                    System.err.println("[Explainstone] 解码失败 " + file.getAbsolutePath() + ": " + e);
+                    Log.warn("解码失败 " + file.getAbsolutePath() + ": " + e);
                     // 缓存里的文件解不开，多半是内容已经不是它该有的那份（决策 AQ）：
                     // 让校验器在后台算一遍 sha1，不符就删掉重下。
                     // **必须回主线程**：suspect() 读 ClientCatalog 的 name→id 表、写 VERIFIED/RUNNING，

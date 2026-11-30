@@ -38,6 +38,17 @@ public final class CatalogTicker {
     private CatalogTicker() {
     }
 
+    /**
+     * 服务端关停：把重扫节拍归零。
+     *
+     * <p>不归零的后果很轻（下一个世界最多晚 2 秒扫第一次），但保留它会让"世界一加载就扫"
+     * 这件事变得看运气——计数器停在 39 时下一个世界第一个 tick 就扫，停在 1 时要等 39 tick。
+     * 归零后行为固定，排查时不用猜。
+     */
+    public static void reset() {
+        tickCounter = 0;
+    }
+
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {

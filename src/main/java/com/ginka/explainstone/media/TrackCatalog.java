@@ -207,6 +207,20 @@ public final class TrackCatalog {
         return byId.isEmpty();
     }
 
+    /**
+     * 清空索引（只给服务端关停用，见 {@code CatalogStore.reset}）。
+     *
+     * <p>**只清内存、不涨版本**：关停之后不存在"谁还拿着旧版本号"这件事——真要有人拿，
+     * 那是下一个进程，它读的是 `index.json`。涨版本反而会让日志里的版本号在两次启动之间跳。
+     *
+     * <p>单测里也用它做用例隔离，别在业务流程里调。
+     */
+    public void clear() {
+        byId.clear();
+        byName.clear();
+        version = 0;
+    }
+
     /** 快照，按加入顺序。调用方随便改，不影响索引。 */
     public List<TrackEntry> entries() {
         return Collections.unmodifiableList(new ArrayList<TrackEntry>(byId.values()));

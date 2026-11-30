@@ -2,6 +2,7 @@ package com.ginka.explainstone.client;
 
 import com.ginka.explainstone.net.PacketServerHello;
 import com.ginka.explainstone.net.Protocol;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -33,7 +34,7 @@ public final class ClientSession {
         opLevel = message.getOpLevel();
         sessionId = message.getSessionId();
         known = true;
-        System.err.println("[Explainstone] 服务端握手 protocol=" + protocolVersion
+        Log.info("服务端握手 protocol=" + protocolVersion
             + " op=" + opLevel + " session="
             + (Protocol.isSessionGlobal(sessionId) ? "GLOBAL" : String.valueOf(sessionId)));
     }

@@ -2,6 +2,7 @@ package com.ginka.explainstone.net;
 
 import io.netty.buffer.ByteBuf;
 
+import com.ginka.explainstone.util.Log;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
@@ -71,7 +72,7 @@ public class PacketClientHello implements IMessage {
                 return;
             }
             // 版本不一致：只说明，不拦截。玩家通常只更新了一侧，断开他会以为是网络问题
-            System.err.println("[Explainstone] 协议版本不一致 player=" + player.getName()
+            Log.warn("协议版本不一致 player=" + player.getName()
                 + " client=" + message.getProtocolVersion() + " server=" + Protocol.PROTOCOL_VERSION
                 + " clientMod=" + message.getModVersion());
             player.sendMessage(new TextComponentTranslation("msg.explainstone.version_mismatch",

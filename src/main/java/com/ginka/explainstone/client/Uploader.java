@@ -18,6 +18,7 @@ import com.ginka.explainstone.net.PacketUploadChunk;
 import com.ginka.explainstone.net.PacketUploadDone;
 import com.ginka.explainstone.net.PacketUploadQuery;
 import com.ginka.explainstone.net.PacketUploadReply;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
@@ -171,7 +172,7 @@ public final class Uploader {
         if (!OggProbe.looksLikeOgg(file)) {
             reply(I18n.format("msg.explainstone.upload.not_ogg_hint", name));
             // 日志字段名一律 ASCII：客户端 latest.log 是平台编码（中文 Windows = GBK），中文 grep 不到
-            System.err.println("[Explainstone] upload warn not-ogg name=" + name + " size=" + size
+            Log.warn("upload warn not-ogg name=" + name + " size=" + size
                 + " (upload continues, the server will reject it)");
         }
         final Job fresh = new Job(file, name, size);
@@ -184,7 +185,7 @@ public final class Uploader {
             fresh.phase = PHASE_WAIT_ACCEPT;
             fresh.lastTick = tick;
             ModNetwork.sendToServer(new PacketUploadQuery(knownId, fresh.name, fresh.size));
-            System.err.println("[Explainstone] upload query name=" + fresh.name
+            Log.debug("upload query name=" + fresh.name
                 + " id=" + knownId.shortHex() + " bytes=" + fresh.size + " via=auto");
             return;
         }
@@ -220,7 +221,7 @@ public final class Uploader {
                         fresh.phase = PHASE_WAIT_ACCEPT;
                         fresh.lastTick = tick;
                         ModNetwork.sendToServer(new PacketUploadQuery(id, fresh.name, fresh.size));
-                        System.err.println("[Explainstone] upload query name=" + fresh.name
+                        Log.debug("upload query name=" + fresh.name
                             + " id=" + id.shortHex() + " bytes=" + fresh.size);
                     }
                 });
@@ -355,7 +356,7 @@ public final class Uploader {
         }
         if (canceled != null) {
             // 日志字段名一律 ASCII（附录 C.34）；有这一行，E.5 的 H9 才能在客户端日志里对上
-            System.err.println("[Explainstone] upload canceled on disconnect names=" + canceled);
+            Log.info("upload canceled on disconnect names=" + canceled);
         }
     }
 
@@ -390,7 +391,7 @@ public final class Uploader {
         // 单片的歌三条消息连着出只是噪音（附录 F 的「聊天栏 vs 日志」）
         if (!current.announcedUploading && current.nextChunk > 0 && current.chunkCount > 1) {
             current.announcedUploading = true;
-            System.err.println("[Explainstone] upload chunking name=" + current.name
+            Log.debug("upload chunking name=" + current.name
                 + " chunks=" + current.chunkCount + " bytes=" + current.size);
         }
         return true;
@@ -412,7 +413,7 @@ public final class Uploader {
         // 服务端已经登记并涨了版本：立刻要一份新列表，不然这条要等下一次广播
         ClientCatalog.requestRefresh();
         PlaybackEngine.requestScan();
-        System.err.println("[Explainstone] upload done name=" + current.name + " id="
+        Log.info("upload done name=" + current.name + " id="
             + (current.id == null ? "-" : current.id.shortHex()));
     }
 
@@ -422,7 +423,7 @@ public final class Uploader {
         }
         closeQuietly(current);
         reply(reason);
-        System.err.println("[Explainstone] upload failed name=" + current.name + " reason=" + reason);
+        Log.warn("upload failed name=" + current.name + " reason=" + reason);
     }
 
     private static void closeQuietly(Job current) {

@@ -27,6 +27,7 @@ import com.ginka.explainstone.playback.SeekPlan;
 import com.ginka.explainstone.playback.SkipBudget;
 import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
@@ -502,7 +503,7 @@ public final class PlaybackEngine {
         if (playingSeen > 0 && GROUPS.isEmpty() && skippedStarting == 0
             && now - lastEmptyDiagTick >= DIAG_INTERVAL) {
             lastEmptyDiagTick = now;
-            System.err.println("[Explainstone] 有 " + playingSeen + " 块在播但没有建声源："
+            Log.warn("有 " + playingSeen + " 块在播但没有建声源："
                 + "无曲目名 " + skippedNoTrack + " 块、振幅为 0 " + skippedSilent + " 块、Esc 挂起/等快照 "
                 + skippedSuspended + " 块；"
                 + "扫描到方块 " + SPEAKERS.size() + " 块");
@@ -570,7 +571,7 @@ public final class PlaybackEngine {
             group.elapsedMs = target;
             return;
         }
-        System.err.println("[Explainstone] 对账 曲目「" + group.track + "」本机 " + enginePos
+        Log.debug("对账 曲目「" + group.track + "」本机 " + enginePos
             + "ms 服务端 " + target + "ms 差 " + (target - enginePos) + "ms → " + plan.action());
         if (plan.action() == SeekPlan.Action.SKIP_FORWARD) {
             group.pendingSkipMs += plan.skipMs();
@@ -648,7 +649,7 @@ public final class PlaybackEngine {
                 // 否则这里会静音到玩家去列表里点一下（0.8.0 实测到的那条 X1 症状）
                 group.restartedOnce = true;
                 group.finishedTicks = 0;
-                System.err.println("[Explainstone] 曲目「" + group.track
+                Log.warn("曲目「" + group.track
                     + "」本设备已放完但服务端仍在播，从头重来一次");
                 group.restart();
                 return;
@@ -667,14 +668,14 @@ public final class PlaybackEngine {
             long durationMs = durationMsOf(group);
             long startMs = SeekPlan.restartTarget(group.elapsedMs, durationMs);
             if (startMs != group.elapsedMs) {
-                System.err.println("[Explainstone] 曲目「" + group.track + "」起播点 "
+                Log.debug("曲目「" + group.track + "」起播点 "
                     + group.elapsedMs + "ms 落在曲末（时长 " + durationMs + "ms），改从头播");
             }
             group.startOffsetMs = startMs;
             group.stream = new OggStream(group.file, startMs);
             group.source = new AlStreamSource(group.stream.channels(), group.stream.sampleRate());
             fill(group.source, group.stream);
-            System.err.println("[Explainstone] 建源 曲目「" + group.track + "」from=" + startMs
+            Log.debug("建源 曲目「" + group.track + "」from=" + startMs
                 + "ms 成员=" + group.members.size());
             return true;
         } catch (IOException e) {
@@ -718,7 +719,7 @@ public final class PlaybackEngine {
             return;
         }
         group.blockedReason = reason;
-        System.err.println("[Explainstone] 曲目「" + group.track + "」本设备不出声：" + reason
+        Log.warn("曲目「" + group.track + "」本设备不出声：" + reason
             + "（gain=" + group.gain + " elapsed=" + group.elapsedMs
             + " 成员=" + group.members.size() + "）");
     }

@@ -5,6 +5,7 @@ import java.util.Locale;
 import com.ginka.explainstone.net.PacketOpenSpeaker;
 import com.ginka.explainstone.net.Protocol;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.SoundType;
@@ -146,7 +147,7 @@ public class SpeakerBlock extends Block {
             if (!(world.getTileEntity(pos) instanceof SpeakerTileEntity)) {
                 // 方块在、实体不在（区块刚加载/被别的模组动过）：明说，别让玩家对着空气右键
                 serverPlayer.sendMessage(new TextComponentTranslation("gui.explainstone.block_missing"));
-                System.err.println("[Explainstone] open rejected tile-missing player=" + serverPlayer.getName()
+                Log.warn("open rejected tile-missing player=" + serverPlayer.getName()
                     + " pos=" + pos);
                 return true;
             }
@@ -156,7 +157,7 @@ public class SpeakerBlock extends Block {
                     String.format(Locale.ROOT, "%.1f",
                         Double.valueOf(Math.sqrt(serverPlayer.getDistanceSq(pos)))),
                     "8"));
-                System.err.println("[Explainstone] open rejected too-far player=" + serverPlayer.getName()
+                Log.warn("open rejected too-far player=" + serverPlayer.getName()
                     + " pos=" + pos + " dist=" + String.format(Locale.ROOT, "%.1f",
                         Double.valueOf(Math.sqrt(serverPlayer.getDistanceSq(pos)))));
                 return true;

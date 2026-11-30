@@ -9,6 +9,7 @@ import java.util.List;
 
 import com.ginka.explainstone.client.ClientSpeakerCache;
 import com.ginka.explainstone.playback.PlaybackState;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayer;
@@ -257,7 +258,7 @@ public class PacketSpeakerState implements IMessage {
                         // **整份丢掉**，不写半个快照：列表空、其余字段仍然有值的那种快照会被
                         // 当成"服务端说没有曲目"用下去，比没有快照难查得多。
                         // 丢弃的代价只是继续等下一份——引擎本来就有"没快照先不出声"的等待期。
-                        System.err.println("[Explainstone] [WARN] 丢弃一份畸形的方块状态快照："
+                        Log.warn("丢弃一份畸形的方块状态快照："
                             + message.malformed());
                         EntityPlayer player = Minecraft.getMinecraft().player;
                         if (player != null) {

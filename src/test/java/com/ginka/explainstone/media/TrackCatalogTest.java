@@ -248,6 +248,29 @@ public class TrackCatalogTest {
         assertEquals(180000L, original.durationMs());
     }
 
+    /** clear 后索引必须**彻底**空：id 表、名字别名、版本号三样都不能留（服务端关停走这条路）。 */
+    @Test
+    public void clearDropsIdsAliasesAndVersion() {
+        TrackCatalog catalog = new TrackCatalog();
+        catalog.add(entry('a', "a.ogg", 100L));
+        catalog.add(entry('b', "b.ogg", 200L));
+        assertEquals(2, catalog.version());
+
+        catalog.clear();
+
+        assertEquals(0, catalog.size());
+        assertEquals(0, catalog.version());
+        assertTrue(catalog.isEmpty());
+        assertNull(catalog.entry(id('a')));
+        assertNull(catalog.resolveName("a.ogg"));
+        assertNull(catalog.nameOf(id('b')));
+
+        // 清完还能当新表用：同名重新登记不该被"上一个世界的别名"挡住
+        assertEquals(TrackCatalog.AddResult.ADDED, catalog.add(entry('c', "a.ogg", 300L)));
+        assertEquals(1, catalog.version());
+        assertEquals(id('c'), catalog.resolveName("a.ogg"));
+    }
+
     @Test
     public void entriesPreserveInsertionOrder() {
         TrackCatalog catalog = new TrackCatalog();

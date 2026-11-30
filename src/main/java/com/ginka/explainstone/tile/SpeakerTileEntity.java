@@ -14,6 +14,7 @@ import com.ginka.explainstone.net.PacketSpeakerState;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.playback.PlaybackTimeline;
 import com.ginka.explainstone.speaker.PlayMode;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.nbt.NBTTagCompound;
@@ -381,7 +382,7 @@ public class SpeakerTileEntity extends TileEntity {
         boolean revised = current > 0L;
         timeline.setDurationMs(incoming);
         if (revised) {
-            System.err.println("[Explainstone] duration revised on tile pos=" + pos + " name="
+            Log.debug("duration revised on tile pos=" + pos + " name="
                 + currentTrack() + " " + current + "ms -> " + incoming + "ms");
         }
         sync();

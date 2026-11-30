@@ -13,6 +13,7 @@ import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketCatalogDigest;
 import com.ginka.explainstone.net.PacketCatalogRequest;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 
@@ -156,7 +157,7 @@ public final class ClientCatalog {
             return;
         }
         // 字段名用 ASCII：latest.log 是平台默认编码（中文 Windows = GBK），中文 grep 不到（见附录 C）
-        System.err.println("[Explainstone] catalog version=" + version + " tracks=" + entries.size()
+        Log.info("catalog version=" + version + " tracks=" + entries.size()
             + " (client)");
         // 列表变了可能带来新的可播文件，也可能让某些名字消失：让引擎立刻重扫一次
         PlaybackEngine.requestScan();

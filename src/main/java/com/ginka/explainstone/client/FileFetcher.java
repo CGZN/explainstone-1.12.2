@@ -22,6 +22,7 @@ import com.ginka.explainstone.net.ChunkPlan;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketFileChunk;
 import com.ginka.explainstone.net.PacketFileRequest;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 
@@ -195,7 +196,7 @@ public final class FileFetcher {
             return;
         }
         if (ANNOUNCED.add(track)) {
-            System.err.println("[Explainstone] 本设备没有曲目「" + track + "」id=" + id.shortHex()
+            Log.debug("本设备没有曲目「" + track + "」id=" + id.shortHex()
                 + "，向服务端请求");
         }
         Job job = new Job(track, id);
@@ -348,7 +349,7 @@ public final class FileFetcher {
         }
         job.waiting = true;
         job.retryAt = tick + RETRY_COOLDOWN_TICKS;
-        System.err.println("[Explainstone] 下载挂起「" + job.track + "」：已收 " + received + "/" + total
+        Log.warn("下载挂起「" + job.track + "」：已收 " + received + "/" + total
             + " 字节，第 " + job.timeouts + " 次超时，" + (RETRY_COOLDOWN_TICKS / 20) + " 秒后从第 "
             + (job.download == null ? 0 : job.download.expectedChunkIndex()) + " 片续要");
     }
@@ -373,14 +374,14 @@ public final class FileFetcher {
         RETRY_AT.remove(track);
         ABSENT_UNTIL.remove(track);
         ANNOUNCED.remove(track);
-        System.err.println("[Explainstone] 缓存已作废，重新取回曲目「" + track + "」");
+        Log.info("缓存已作废，重新取回曲目「" + track + "」");
         request(track);
     }
 
     private static boolean openPart(Job job) {
         File target = TrackLibrary.cachedFileOf(job.id);
         if (target == null || target.getParentFile() == null) {
-            System.err.println("[Explainstone] 下载缓存目录未初始化，无法落地 id=" + job.id.shortHex());
+            Log.warn("下载缓存目录未初始化，无法落地 id=" + job.id.shortHex());
             return false;
         }
         if (!target.getParentFile().isDirectory() && !target.getParentFile().mkdirs()) {
@@ -392,7 +393,7 @@ public final class FileFetcher {
             job.out = new RandomAccessFile(job.part, "rw");
             return true;
         } catch (IOException e) {
-            System.err.println("[Explainstone] 无法创建临时文件 " + job.part + ": " + e);
+            Log.error("无法创建临时文件 " + job.part, e);
             return false;
         }
     }
@@ -430,7 +431,7 @@ public final class FileFetcher {
         // 不再 `TrackLibrary.rescan()`：缓存目录不参与"本地曲源"的扫描，引擎按 id 直接找得到它
         PlaybackEngine.requestScan();
         // 成功也只在日志里留一行：取回一首歌是后台常态，而玩家已经能听见声音了
-        System.err.println("[Explainstone] 曲目已从服务端取回：id=" + job.id.shortHex()
+        Log.info("曲目已从服务端取回：id=" + job.id.shortHex()
             + " name=" + job.track
             + " bytes=" + target.length());
     }
@@ -460,11 +461,11 @@ public final class FileFetcher {
         // 而取回是引擎每 tick 都会再问的，所以必须靠这里把节奏拉开（见 RetryBackoff）
         int delay = RetryBackoff.delayTicks(fails <= 0 ? 1 : fails);
         RETRY_AT.put(track, Long.valueOf(tick + delay));
-        System.err.println("[Explainstone] 下载曲目失败「" + track + "」：" + reason
+        Log.warn("下载曲目失败「" + track + "」：" + reason
             + " fails=" + fails + " retry_in=" + (delay / 20) + "s");
         if (countFailure && RetryBackoff.exhausted(fails)) {
             // 到上限就停手：之后再失败也不会自动重试，必须 /es reload 或换一首
-            System.err.println("[Explainstone] 下载已停止自动重试「" + track + "」：连续失败 " + fails
+            Log.warn("下载已停止自动重试「" + track + "」：连续失败 " + fails
                 + " 次；排除原因（服务端 store/ 里的文件、网络丢片）后 /es reload");
         }
     }

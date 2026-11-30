@@ -2,12 +2,14 @@ package com.ginka.explainstone;
 
 import com.ginka.explainstone.client.ClientSetup;
 import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.server.ServerState;
 
 import java.io.File;
 
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
@@ -33,7 +35,7 @@ public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "1.1.7";
+    public static final String VERSION = "1.1.8";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";
@@ -56,6 +58,17 @@ public class Explainstone {
         if (event.getSide().isClient()) {
             clientInit();
         }
+    }
+
+    /**
+     * 服务端关停：清掉所有 {@code static} 运行时状态（见 {@link ServerState}）。
+     *
+     * <p>单人游戏退出存档时 IntegratedServer 也会走这个事件，所以"换存档后列表全是上一个存档的歌"
+     * 这类问题在这里收口。**只清内存，不动磁盘**——`index.json` / `store/` / `music/` 是持久数据。
+     */
+    @Mod.EventHandler
+    public void serverStopping(FMLServerStoppingEvent event) {
+        ServerState.reset();
     }
 
     /** 单独抽出来标 SideOnly，服务端调用时方法体已被剥离，不会加载客户端类。 */

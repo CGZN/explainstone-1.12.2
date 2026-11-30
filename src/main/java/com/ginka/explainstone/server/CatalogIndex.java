@@ -13,6 +13,7 @@ import com.ginka.explainstone.media.TrackCatalog;
 import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.media.TrackOwner;
+import com.ginka.explainstone.util.Log;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
@@ -80,11 +81,11 @@ public final class CatalogIndex {
             String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             model = GSON.fromJson(text, Model.class);
         } catch (IOException e) {
-            System.err.println("[Explainstone] index read failed: " + e.getMessage());
+            Log.error("index read failed", e);
             return new LoadResult(0, 0, false, new java.util.HashMap<String, Long>(),
                 new java.util.HashMap<String, TrackOwner>());
         } catch (RuntimeException e) {
-            System.err.println("[Explainstone] index corrupt, starting empty: " + e.getMessage());
+            Log.error("index corrupt, starting empty", e);
             return new LoadResult(0, 0, false, new java.util.HashMap<String, Long>(),
                 new java.util.HashMap<String, TrackOwner>());
         }
@@ -101,14 +102,14 @@ public final class CatalogIndex {
             }
             TrackId id = TrackId.parseOrNull(row.id);
             if (id == null || row.name == null || row.name.isEmpty()) {
-                System.err.println("[Explainstone] index row skipped (bad id/name)");
+                Log.warn("index row skipped (bad id/name)");
                 continue;
             }
             TrackCatalog.AddResult result = catalog.add(
                 new TrackEntry(id, row.name, Math.max(0L, row.size), row.durationMs));
             if (result == TrackCatalog.AddResult.NAME_TAKEN) {
                 // 两份 index 抢同一个名字（手改过）：留先来的，后面的丢弃并记账
-                System.err.println("[Explainstone] index row rejected (name taken): " + row.name);
+                Log.warn("index row rejected (name taken): " + row.name);
                 continue;
             }
             loaded++;
@@ -146,7 +147,7 @@ public final class CatalogIndex {
         File target = file();
         File parent = target.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            System.err.println("[Explainstone] index dir create failed: " + parent);
+            Log.error("index dir create failed: " + parent);
             return;
         }
         File tmp = new File(target.getPath() + ".tmp");
@@ -160,7 +161,7 @@ public final class CatalogIndex {
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            System.err.println("[Explainstone] index write failed: " + e.getMessage());
+            Log.error("index write failed", e);
             tmp.delete();
         }
     }

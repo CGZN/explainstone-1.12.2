@@ -8,6 +8,7 @@ import com.ginka.explainstone.block.SpeakerBlock;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.tileentity.TileEntity;
@@ -40,6 +41,16 @@ public final class TimelineTicker {
     private static boolean inconsistentNoticePending = true;
 
     private TimelineTicker() {
+    }
+
+    /**
+     * 服务端关停：把"这条提示已经打过了"的标记放回去。
+     *
+     * <p>一个 `static` 小标记，但跨世界不带状态是规矩：上一个世界打过一次，换存档后
+     * 真出现同样的不一致就再也看不到提示了——恰恰是新世界最需要看见它的时候。
+     */
+    public static void reset() {
+        inconsistentNoticePending = true;
     }
 
     @SubscribeEvent
@@ -84,7 +95,7 @@ public final class TimelineTicker {
                 tile.broadcastState();
                 if (inconsistentNoticePending) {
                     inconsistentNoticePending = false;
-                    System.err.println("[Explainstone] 方块 " + tile.getPos()
+                    Log.warn("方块 " + tile.getPos()
                         + " 的 playing 与状态机不一致（state=" + tile.state()
                         + "），已把 playing 清成 false；重新点一次播放即可");
                 }
@@ -126,11 +137,11 @@ public final class TimelineTicker {
             long playedMs = tile.elapsedMs(now);
             long totalMs = tile.durationMs();
             if (tile.advanceAndBegin(now)) {
-                System.err.println("[Explainstone] advance pos=" + tile.getPos() + " from=" + previous
+                Log.info("advance pos=" + tile.getPos() + " from=" + previous
                     + " played=" + playedMs + "/" + totalMs + "ms to=" + tile.currentTrack());
                 continue;
             }
-            System.err.println("[Explainstone] playlist end pos=" + tile.getPos() + " last=" + previous
+            Log.info("playlist end pos=" + tile.getPos() + " last=" + previous
                 + " played=" + playedMs + "/" + totalMs + "ms");
             // 列表放完：位置归零、时间轴清掉、落下 playing（一次写完，只同步一遍）
             tile.finishPlaylist();

@@ -11,6 +11,7 @@ import com.ginka.explainstone.playback.PlaybackTimeline;
 import com.ginka.explainstone.server.CatalogStore;
 import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
+import com.ginka.explainstone.util.Log;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.block.state.IBlockState;
@@ -279,7 +280,7 @@ public class PacketSpeakerAction implements IMessage {
                 String.format(Locale.ROOT, "%.1f", Double.valueOf(Math.sqrt(player.getDistanceSq(pos)))),
                 String.valueOf((int) Math.sqrt(limitSq))));
             // 聊天栏是给玩家的（他没看到界面，得知道自己被拒了）；日志是给服主/排查的
-            System.err.println("[Explainstone] action rejected too-far player=" + player.getName()
+            Log.warn("action rejected too-far player=" + player.getName()
                 + " pos=" + pos + " dist=" + String.format(Locale.ROOT, "%.1f",
                     Double.valueOf(Math.sqrt(player.getDistanceSq(pos))))
                 + " limit=" + (int) Math.sqrt(limitSq));
@@ -325,7 +326,7 @@ public class PacketSpeakerAction implements IMessage {
             case SET_TRACKS: {
                 // 记一行：谁在什么时候把列表改成了多少首。0 首的包是"静默清空"的唯一嫌疑，
                 // 必须能在日志里认出来（0.8.6 实测：/es play 之后列表莫名变 0）
-                System.err.println("[Explainstone] SET_TRACKS pos=" + pos + " by=" + player.getName() + " 收到 " + incoming.size()
+                Log.debug("SET_TRACKS pos=" + pos + " by=" + player.getName() + " 收到 " + incoming.size()
                     + " 首" + (incoming.isEmpty() ? "（空包！会清空列表）"
                         : "，首=" + incoming.get(0)));
                 tile.setTracks(incoming);
@@ -370,7 +371,7 @@ public class PacketSpeakerAction implements IMessage {
                     // 保住的是 configured（只有 setTracksAndPlay 会刷它）；
                     // 「最后一个操作者」**会**变成这个人——归属在 switch 之前就写了（第 321 行），
                     // 只排除三个只读动作，动作 14 不在其中。与点「播放」同性质，别当副作用。
-                    System.err.println("[Explainstone] 提交并播放：勾选与列表一致，按普通播放处理 pos="
+                    Log.debug("提交并播放：勾选与列表一致，按普通播放处理 pos="
                         + pos + " by=" + player.getName() + " n=" + incoming.size());
                     startPlayback(player, world, pos, state, tile, incoming);
                     // 仍然回执：界面在等它把"提交中…"结束掉（单点 PLAY 不发回执，因为它不等）
@@ -380,13 +381,13 @@ public class PacketSpeakerAction implements IMessage {
                 long now = world.getTotalWorldTime();
                 // 覆盖前后各留一条。判据要能分开"换了列表"与"只是让它播"；
                 // 而一旦出现"列表怎么变成这样"的疑问，before 那行是唯一的现场。
-                System.err.println("[Explainstone] set_tracks_and_play before pos=" + pos
+                Log.debug("set_tracks_and_play before pos=" + pos
                     + " by=" + player.getName() + " 原 " + tile.tracks().size() + " 首"
                     + (tile.hasTracks()
                         ? "（当前「" + tile.currentTrack() + "」/" + tile.state() + "）" : "（空）"));
                 // 一次写完"换列表 + 归零 + 起播"：不留"列表已换、播放没开始"的中间态
                 tile.setTracksAndPlay(incoming, now);
-                System.err.println("[Explainstone] set_tracks_and_play after pos=" + pos
+                Log.debug("set_tracks_and_play after pos=" + pos
                     + " by=" + player.getName() + " 现 " + tile.tracks().size() + " 首，从第一首「"
                     + tile.currentTrack() + "」开头");
                 setPlaying(world, pos, state, true, player.getName());
@@ -435,7 +436,7 @@ public class PacketSpeakerAction implements IMessage {
                 // 数会被写进 index.json（重启不丢、还会广播给所有人）。先按 TE 的同一区间夹，再乘。
                 if (value < SpeakerTileEntity.DURATION_MIN_TICKS
                     || value > SpeakerTileEntity.DURATION_MAX_TICKS) {
-                    System.err.println("[Explainstone] 时长被拒 pos=" + pos + " ticks=" + value
+                    Log.warn("时长被拒 pos=" + pos + " ticks=" + value
                         + " name=" + reporting);
                     break;
                 }
@@ -487,7 +488,7 @@ public class PacketSpeakerAction implements IMessage {
         if (!tile.hasTracks()) {
             // 勾选列表为空时点播放什么都不会发生。这条日志用来区分"包没到"与"到了但没曲目"：
             // 0.7.2 之前这里是静默 return，玩家只能看到"点了没反应"。
-            System.err.println("[Explainstone] 播放被拒：方块 " + pos + " 的曲目列表为空"
+            Log.warn("播放被拒：方块 " + pos + " 的曲目列表为空"
                 + "（勾选可能没提交成功，或曲目名被校验丢弃）");
             return false;
         }
@@ -498,7 +499,7 @@ public class PacketSpeakerAction implements IMessage {
             tile.play(now);
         }
         setPlaying(world, pos, state, true, player.getName());
-        System.err.println("[Explainstone] 播放 pos=" + pos + " by=" + player.getName() + " 曲目「"
+        Log.info("播放 pos=" + pos + " by=" + player.getName() + " 曲目「"
             + tile.currentTrack() + "」列表 " + tile.tracks().size() + " 首 音量 " + tile.getVolume());
         return true;
     }
@@ -549,7 +550,7 @@ public class PacketSpeakerAction implements IMessage {
      * <p>日志是给服主/排查的，聊天是给玩家的——两处都要有，否则"为什么这次没生效"永远说不清。
      */
     private void reject(EntityPlayerMP player, byte code, String detail) {
-        System.err.println("[Explainstone] [WARN] 拒收动作包 player=" + player.getName() + " pos=" + pos
+        Log.warn("拒收动作包 player=" + player.getName() + " pos=" + pos
             + " action=" + action + " code=" + code + " detail=" + detail);
         ModNetwork.sendTo(player, new PacketRejected(code, detail));
     }
@@ -562,7 +563,7 @@ public class PacketSpeakerAction implements IMessage {
         }
         // 记一行：playing 的每次翻转都要能在日志里对上，否则"客户端没声音"永远说不清是谁没发。
         // 0.13.1 起带上操作者——S3 要验"谁按的暂停"，只记时间点没法判定归属。
-        System.err.println("[Explainstone] playing " + pos + " → " + playing + " by=" + who);
+        Log.debug("playing " + pos + " → " + playing + " by=" + who);
         world.setBlockState(pos, state.withProperty(SpeakerBlock.PLAYING, Boolean.valueOf(playing)), 3);
     }
 }

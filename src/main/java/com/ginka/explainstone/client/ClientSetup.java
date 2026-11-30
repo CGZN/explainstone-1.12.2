@@ -7,6 +7,7 @@ import com.ginka.explainstone.client.audio.PlaybackEngine;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketClientHello;
 import com.ginka.explainstone.net.Protocol;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.client.ClientCommandHandler;
@@ -50,11 +51,11 @@ public final class ClientSetup {
     public static void init(File configDir) {
         musicDir = new File(new File(configDir, "explainstone"), "music");
         if (!musicDir.exists() && !musicDir.mkdirs()) {
-            System.err.println("[Explainstone] 无法创建音频文件目录: " + musicDir.getAbsolutePath());
+            Log.error("无法创建音频文件目录: " + musicDir.getAbsolutePath());
         }
         cacheDir = new File(new File(configDir, "explainstone"), "cache");
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
-            System.err.println("[Explainstone] 无法创建下载缓存目录: " + cacheDir.getAbsolutePath());
+            Log.error("无法创建下载缓存目录: " + cacheDir.getAbsolutePath());
         }
         discardPartialDownloads();
         // 方块播放（扫描驱动）与命令行播放都要从这里找曲目
@@ -87,7 +88,7 @@ public final class ClientSetup {
             }
         }
         if (removed > 0) {
-            System.err.println("[Explainstone] 清掉 " + removed + " 个上次没下完的临时文件");
+            Log.info("清掉 " + removed + " 个上次没下完的临时文件");
         }
     }
 

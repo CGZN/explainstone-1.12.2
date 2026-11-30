@@ -12,6 +12,7 @@ import com.ginka.explainstone.client.audio.PcmCache;
 import com.ginka.explainstone.client.audio.PlaybackEngine;
 import com.ginka.explainstone.media.Hasher;
 import com.ginka.explainstone.media.TrackId;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.fml.relauncher.Side;
@@ -111,7 +112,7 @@ public final class CacheVerifier {
             // 已经在算了：这次不再排一份，等那份结果（回调只在真正算完那次触发）
             return;
         }
-        System.err.println("[Explainstone] " + why + " id=" + id.shortHex() + " name=" + track);
+        Log.debug("" + why + " id=" + id.shortHex() + " name=" + track);
         final File target = file;
         final String name = track;
         WORKER.execute(new Runnable() {
@@ -151,21 +152,21 @@ public final class CacheVerifier {
                                Result result) {
         RUNNING.remove(expected);
         if (actual == null) {
-            System.err.println("[Explainstone] 缓存校验读不了文件「" + track + "」：" + error
+            Log.warn("缓存校验读不了文件「" + track + "」：" + error
                 + "（保留原文件，下次再试）");
             done(result, false);
             return;
         }
         if (actual.equals(expected)) {
             VERIFIED.add(expected);
-            System.err.println("[Explainstone] 缓存校验通过 id=" + expected.shortHex());
+            Log.debug("缓存校验通过 id=" + expected.shortHex());
             done(result, true);
             return;
         }
-        System.err.println("[Explainstone] 缓存校验失败：期望 id=" + expected.shortHex()
+        Log.warn("缓存校验失败：期望 id=" + expected.shortHex()
             + " 实际 id=" + actual.shortHex() + "，删掉重下 name=" + track);
         if (!file.delete() && file.exists()) {
-            System.err.println("[Explainstone] 缓存文件删不掉（可能被杀软/线程占用）："
+            Log.warn("缓存文件删不掉（可能被杀软/线程占用）："
                 + file.getAbsolutePath());
             done(result, false);
             return;

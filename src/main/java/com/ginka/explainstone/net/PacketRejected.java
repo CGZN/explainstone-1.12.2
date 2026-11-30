@@ -1,6 +1,7 @@
 package com.ginka.explainstone.net;
 
 import com.ginka.explainstone.client.gui.SpeakerScreen;
+import com.ginka.explainstone.util.Log;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;
@@ -118,7 +119,7 @@ public class PacketRejected implements IMessage {
                     // 聊天栏 + 日志两条都要：玩家得知道"这次操作没生效"，排查的人得能对上服务端那一行
                     String detail = message.detail.isEmpty() ? "-" : message.detail;
                     String key = messageKey(message.code);
-                    System.err.println("[Explainstone] [WARN] 服务端拒收了这次操作：code=" + message.code
+                    Log.warn("服务端拒收了这次操作：code=" + message.code
                         + " detail=" + detail);
                     EntityPlayer player = Minecraft.getMinecraft().player;
                     if (player != null) {

@@ -11,6 +11,7 @@ import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.net.ChunkPlan;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketFileChunk;
+import com.ginka.explainstone.util.Log;
 
 import net.minecraft.entity.player.EntityPlayerMP;
 
@@ -138,7 +139,7 @@ public final class AudioStore {
             raf.seek(offset);
             raf.readFully(data);
         } catch (IOException e) {
-            System.err.println("[Explainstone] 读曲目失败 " + file.getName() + ": " + e);
+            Log.error("读曲目失败 " + file.getName(), e);
             ModNetwork.sendTo(player, PacketFileChunk.missing(id.hex()));
             return;
         } finally {
@@ -152,7 +153,7 @@ public final class AudioStore {
         }
         // 每片一行会写成百上千行（30MB ≈ 1100 片），把真正的错误埋掉；只记首片与末片
         if (index == 0 || offset + length >= total) {
-            System.err.println("[Explainstone] 下发曲目 id=" + id.shortHex()
+            Log.debug("下发曲目 id=" + id.shortHex()
                 + (index == 0 ? " 开始" : " 完成") + " 第 " + index + "/"
                 + ChunkPlan.chunkCount(total, ChunkPlan.CHUNK_BYTES) + " 片 " + length + "/" + total
                 + " 字节 → " + player.getName());

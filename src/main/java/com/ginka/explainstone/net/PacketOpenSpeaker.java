@@ -1,6 +1,7 @@
 package com.ginka.explainstone.net;
 
 import com.ginka.explainstone.client.gui.SpeakerScreen;
+import com.ginka.explainstone.util.Log;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;
@@ -63,7 +64,7 @@ public class PacketOpenSpeaker implements IMessage {
      */
     public static boolean sendEntry(EntityPlayerMP player, BlockPos pos, byte source) {
         if (!Protocol.isSourceImplemented(source)) {
-            System.err.println("[Explainstone] 入口拒收 player=" + player.getName()
+            Log.warn("入口拒收 player=" + player.getName()
                 + " pos=" + pos + " source=" + Protocol.nameOfSource(source)
                 + " reason=source-not-implemented");
             player.sendMessage(new TextComponentTranslation("msg.explainstone.entry_disabled"));

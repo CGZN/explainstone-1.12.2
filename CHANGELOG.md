@@ -4,6 +4,12 @@
 
 
 
+## 1.1.8 · 日志走 log4j2；服务端关停清掉跨世界残留
+
+| 版本 | 日期 | 变更 |
+| --- | --- | --- |
+| **1.1.8** | 2026-11-30 | **两处工程性改动，不改功能、不改协议。** ①**日志统一走 log4j2**：原来全项目 102 处 `System.err.println` 直写 stderr——没有级别、绕过日志框架、不受轮转与配置管理，排查时真正的问题会被几百行常态输出埋掉。现新增 `util/Log`（logger 名 `Explainstone`，行首仍是 `[Explainstone]`，老 grep 不用改），按语义分四级：**warn** = 拒绝了谁 / 哪条路走不通但会重试，**error** = 读写盘与解析失败（带堆栈），**info** = 状态变更（加载列表、登记曲目、上传完成、握手、开始播放），**debug** = 高频与纯诊断（对账、建源、逐包流水、扫描入队）。debug 默认**不进** `latest.log`（Forge 的 File appender 阈值是 info），但会进 `logs/debug.log`；要让 `latest.log` 也带上就加 `-Dforge.logging.file.level=debug`。②**服务端关停清理 static 状态**：1.12.2 没有 per-server 实例，目录索引、上传会话、两个 ticker 的计数全在 `static` 字段里，而 mod 类只加载一次——单人游戏退出存档再进另一个存档时进程、类、静态字段都不换，`loaded` 还是 true，于是**新世界沿用上一个世界的列表**（症状：列表里一堆当前世界没有的歌，日志里连一行 `catalog dir=` 都没有），上传会话还握着已失效的 `.part` 句柄（Windows 上会让下一次上传直接 IO_ERROR）。新增 `server/ServerState` 挂到 `FMLServerStoppingEvent`：作废上传会话 → 清目录索引（索引/别名/来源/mtime/待哈希队列/删除账本，`loaded=false`）→ 复位两个 ticker 的计数。**只清内存，`index.json` / `store/` / `music/` 一个字节不动**；顺序有意义（先断句柄再清索引，反过来会平白多一次全目录扫描）。<br>**兼容性**：协议号、存档、NBT 全部未改，仍是 1.x，`acceptableRemoteVersions` 保持 `[1.0.0,2.0.0)`，1.1.7 与 1.1.8 可互连。**验证**：单测 243 全绿（新增 1 条 `TrackCatalog.clear` 的用例）、`validate_mod` 0 错 0 警；`Log` 在服务端自带的 log4j-api/core 2.15.0 上跑过冒烟（级别、logger 名、异常堆栈、阈值过滤都对，落盘编码仍随平台 = GBK）；**游戏内与冷启动未验证**。 |
+
 ## 1.1.7 · 联机不再因小版本不同被踢；界面小到放不下时停止排版
 
 | 版本 | 日期 | 变更 |

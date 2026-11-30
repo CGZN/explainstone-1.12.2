@@ -10,6 +10,7 @@ import java.util.List;
 
 import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.logic.DeletedTracks;
+import com.ginka.explainstone.util.Log;
 
 /**
  * `deleted.json` 的读写：服务端「哪些歌被删过」的账本。
@@ -41,10 +42,10 @@ final class DeletedIndex {
             List<String> lines = Files.readAllLines(file.toPath(), StandardCharsets.UTF_8);
             return DeletedTracks.fromLines(new ArrayList<String>(lines));
         } catch (IOException e) {
-            System.err.println("[Explainstone] deleted read failed: " + e.getMessage());
+            Log.warn("deleted read failed", e);
             return new DeletedTracks();
         } catch (RuntimeException e) {
-            System.err.println("[Explainstone] deleted corrupt, starting empty: " + e.getMessage());
+            Log.warn("deleted corrupt, starting empty", e);
             return new DeletedTracks();
         }
     }
@@ -56,7 +57,7 @@ final class DeletedIndex {
         File file = file();
         File parent = file.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            System.err.println("[Explainstone] cannot create config dir: " + parent);
+            Log.error("cannot create config dir: " + parent);
             return;
         }
         File tmp = new File(file.getAbsoluteFile().getParentFile(), file.getName() + ".tmp");
@@ -70,7 +71,7 @@ final class DeletedIndex {
                 Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            System.err.println("[Explainstone] deleted write failed: " + e.getMessage());
+            Log.error("deleted write failed", e);
         }
     }
 }
