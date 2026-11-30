@@ -47,6 +47,16 @@ public class UploadScreen extends GuiScreen {
     private static final int HINT_TOP = 20;
     /** 折行后行与行的间距：与原来"hint 20 / 进度行 31"一致，所以单行时布局分毫不动。 */
     private static final int LINE_H = 11;
+    /**
+     * 低于这个尺寸就不再排版，只画一句「窗口太小」。
+     *
+     * <p>1.1.6 只解决了"一行放不下就截断"，没解决"窗口小到什么都放不下"：GUI 窄下去时
+     * 折出来的行**更多**，高度又不够，于是提示直接画到标题与按钮上（实测 227×105 整页叠字）。
+     * 这里的口径是**停止显示**，不是继续挤：宽度不足两颗按钮、或 hint + 进度 + 至少一行列表 +
+     * 状态行装不下，就只留一句提示。判定用当帧的文案（英文比中文长，可能同尺寸下中文放得下、英文放不下）。
+     */
+    private static final int MIN_W = 180;
+    private static final int MIN_H = 140;
 
     private final SpeakerScreen parent;
     private final BlockPos pos;
@@ -77,11 +87,32 @@ public class UploadScreen extends GuiScreen {
     @Override
     public void initGui() {
         buttonList.clear();
+        if (!fits()) {
+            // 太小：连按钮都不放。看不见却点得到，比"不显示"更像坏了
+            return;
+        }
         buttonList.add(new GuiButton(BTN_RESCAN, PAD, height - 26, 80, 20,
             I18n.format("gui.explainstone.ui.rescan")));
         buttonList.add(new GuiButton(BTN_BACK, width - PAD - 80, height - 26, 80, 20,
             I18n.format("gui.explainstone.ui.back")));
         reload();
+    }
+
+    /**
+     * 当前尺寸放得下吗（见 {@link #MIN_W} 的说明）。
+     *
+     * <p>用的是**折行之后**的行数，所以同一尺寸下中英文结论可能不同——这正是想要的：
+     * 英文那句 hint 更长，它放不下时不该硬画。
+     */
+    private boolean fits() {
+        if (width < MIN_W || height < MIN_H) {
+            return false;
+        }
+        int hint = Math.max(1, hintLines().size());
+        int status = Math.max(1, statusLines().size());
+        int top = HINT_TOP + hint * LINE_H + 13;
+        int bottom = height - 46 - (status - 1) * LINE_H;
+        return bottom - top >= ROW_H;
     }
 
     @Override
@@ -197,6 +228,9 @@ public class UploadScreen extends GuiScreen {
     @Override
     public void updateScreen() {
         super.updateScreen();
+        if (!fits()) {
+            return;
+        }
         // 上一次传完（不论成败）就把名字记进"失败过"，下次再传显示「重传中」
         String uploading = Uploader.currentName();
         if (wasBusy && uploading == null && lastUploading != null) {
@@ -215,7 +249,7 @@ public class UploadScreen extends GuiScreen {
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws java.io.IOException {
         super.mouseClicked(mouseX, mouseY, mouseButton);
-        if (mouseButton != 0 || mouseY < listTop() || mouseY > listBottom()) {
+        if (!fits() || mouseButton != 0 || mouseY < listTop() || mouseY > listBottom()) {
             return;
         }
         int index = scroll + (mouseY - listTop()) / ROW_H;
@@ -290,6 +324,12 @@ public class UploadScreen extends GuiScreen {
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
+        if (!fits()) {
+            // 只留一句提示：这个尺寸下再多画一行都会压到别的东西上
+            drawCenteredString(fontRenderer, I18n.format("gui.explainstone.window_too_small"),
+                width / 2, height / 2 - 4, 0xD0D0D0);
+            return;
+        }
         drawCenteredString(fontRenderer, I18n.format("gui.explainstone.upload.title"), width / 2, 8, 0xFFFFFF);
         // 提示文字按宽度折行，**不再截断**：窄窗口下以前后半句直接消失（"已上传的行不重传"那半段），
         // 玩家既看不到也没有别的途径知道。左边距与宽度都留 PAD，和状态行同一套口径

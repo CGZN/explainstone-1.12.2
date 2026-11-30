@@ -60,6 +60,15 @@ public class SpeakerScreen extends GuiScreen {
     private static final int SUBMIT_TIMEOUT_TICKS = 100;
     /** 重建列表行的间隔（tick）：20 = 1 秒。 */
     private static final int REFRESH_TICKS = 20;
+    /**
+     * 低于这个尺寸不再排版，只画一句「窗口太小」。
+     *
+     * <p>下限取 222 高度：左侧按钮列到 196，音量输入框从 {@code height-26} 起，
+     * 高度再小两者就开始叠（§2.3 记的就是这件事）。以前叠着画，现在改成**停止显示**——
+     * 与 {@code UploadScreen} 同一口径：放不下就只留提示，不往外挤。
+     */
+    private static final int MIN_W = 190;
+    private static final int MIN_H = 222;
 
     /** 当前打开着的那个界面（回执要找到它）。同一时刻最多一个。 */
     private static SpeakerScreen opened;
@@ -128,6 +137,12 @@ public class SpeakerScreen extends GuiScreen {
     public void initGui() {
         opened = this;
         buttonList.clear();
+        if (!fits()) {
+            // 太小：按钮与输入框都不建（看不见的按钮最容易被误点），字段置空让其余入口统一短路
+            volumeField = null;
+            rangeField = null;
+            return;
+        }
         int left = PAD;
         int y = 24;
         buttonList.add(new GuiButton(BTN_PLAY, left, y, LEFT_W, 20, I18n.format("gui.explainstone.play")));
@@ -173,6 +188,20 @@ public class SpeakerScreen extends GuiScreen {
         // 之后每 tick 由 updateScreen 跟着勾选刷新
         sendPlayButton.enabled = !checked.isEmpty();
         ClientCatalog.requestRefresh();
+    }
+
+    /**
+     * 当前尺寸放得下吗（见 {@link #MIN_W} / {@link #MIN_H}）。
+     *
+     * <p>除了固定下限，还要求状态行折完之后列表至少剩一行：服务端拒收的文案可以很长，
+     * 窄窗口里折成好几行会一路向上长，长到吃掉整个列表时就该停手。
+     */
+    private boolean fits() {
+        if (width < MIN_W || height < MIN_H) {
+            return false;
+        }
+        int status = Math.max(1, statusLines().size());
+        return listTop() + ROW_H <= height - 44 - (status - 1) * LINE_H;
     }
 
     /** 快照到了就把勾选填成方块的当前列表（只填一次，且只在玩家没动过时）。 */
@@ -282,6 +311,9 @@ public class SpeakerScreen extends GuiScreen {
     @Override
     public void updateScreen() {
         super.updateScreen();
+        if (volumeField == null || rangeField == null) {
+            return;
+        }
         volumeField.updateCursorCounter();
         rangeField.updateCursorCounter();
         long now = currentTick();
@@ -417,6 +449,9 @@ public class SpeakerScreen extends GuiScreen {
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws java.io.IOException {
         super.mouseClicked(mouseX, mouseY, mouseButton);
+        if (volumeField == null || rangeField == null) {
+            return;
+        }
         if (volumeField.mouseClicked(mouseX, mouseY, mouseButton)) {
             rangeField.setFocused(false);
             return;
@@ -467,6 +502,10 @@ public class SpeakerScreen extends GuiScreen {
             commitFields();
             return;
         }
+        if (volumeField == null || rangeField == null) {
+            super.keyTyped(typedChar, keyCode);
+            return;
+        }
         // 只收数字：音量 0–100、范围 1–64，多打的字符直接丢
         if (typedChar >= '0' && typedChar <= '9') {
             if (volumeField.isFocused()) {
@@ -503,6 +542,9 @@ public class SpeakerScreen extends GuiScreen {
      * 无条件发出去会把玩家在服务端设好的音量/范围改掉。
      */
     private void commitFields() {
+        if (volumeField == null || rangeField == null) {
+            return;
+        }
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
         if (volumeEdited) {
             volumeEdited = false;
@@ -576,6 +618,11 @@ public class SpeakerScreen extends GuiScreen {
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
+        if (!fits()) {
+            drawCenteredString(fontRenderer, I18n.format("gui.explainstone.window_too_small"),
+                width / 2, height / 2 - 4, 0xD0D0D0);
+            return;
+        }
         drawCenteredString(fontRenderer, blockTitle(), width / 2, 8, 0xFFFFFF);
 
         super.drawScreen(mouseX, mouseY, partialTicks);

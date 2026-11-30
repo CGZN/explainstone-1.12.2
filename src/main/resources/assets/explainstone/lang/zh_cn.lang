@@ -121,6 +121,8 @@ gui.explainstone.ui.upload=上传…
 gui.explainstone.ui.close=关闭
 gui.explainstone.ui.back=返回
 gui.explainstone.ui.rescan=重扫本地文件
+# 窗口小到放不下界面时唯一显示的一句（1.1.7 起：低于下限不再往外挤）
+gui.explainstone.window_too_small=窗口太小，请调大窗口或调小 GUI 缩放
 gui.explainstone.simple.committed=已提交：方块现在有 %1$s 首
 gui.explainstone.simple.committed_play=已提交：方块现在有 %1$s 首，已请求播放
 gui.explainstone.simple.submitting=正在提交，等服务端确认…

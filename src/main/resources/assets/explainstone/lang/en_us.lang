@@ -121,6 +121,8 @@ gui.explainstone.ui.upload=Upload...
 gui.explainstone.ui.close=Close
 gui.explainstone.ui.back=Back
 gui.explainstone.ui.rescan=Rescan local files
+# Shown instead of the layout when the window is too small (1.1.7)
+gui.explainstone.window_too_small=Window too small: enlarge it or lower the GUI scale
 gui.explainstone.simple.committed=Sent: the block now has %1$s tracks
 gui.explainstone.simple.committed_play=Sent: the block now has %1$s tracks and playback was requested
 gui.explainstone.simple.submitting=Sending, waiting for the server...
