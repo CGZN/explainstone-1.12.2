@@ -53,7 +53,6 @@ msg.explainstone.number.usage_volume=用法：/es vol <0-100>
 msg.explainstone.number.usage_range=用法：/es range <8-48>
 msg.explainstone.number.not_int=要一个整数
 msg.explainstone.mode.usage=用法：/es mode <seq|repeat>
-msg.explainstone.mode.shuffle_disabled=随机模式已关闭：当前只有顺序播放与单曲循环（/es mode seq|repeat）
 
 msg.explainstone.show.empty=列表为空。用 /es add <编号> 添加，/es all 全选
 msg.explainstone.show.header=列表 %1$s 首（当前 = 「%2$s」）：

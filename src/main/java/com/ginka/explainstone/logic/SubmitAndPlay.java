@@ -28,8 +28,14 @@ public final class SubmitAndPlay {
          *
          * <p>这一条不是省钱，是防误伤：玩家打开界面什么都没改、手滑点了「提交并播放」，
          * 若照样覆盖一遍，正在播的那一首会被打断重来（展台上就是全场断一次）。
-         * 不写列表还顺带保住了 {@code configured} 与「最后一个操作者」，
-         * 不会把一个只是手滑的人记成"改过配置"。
+         * 不写列表顺带保住了 {@code configured}：只有 {@code setTracksAndPlay} 会把它刷成 true，
+         * 手滑点一下的人不会被记成"改过配置"。
+         *
+         * <p><b>「最后一个操作者」保不住</b>：归属写入在动作分派<b>之前</b>执行
+         * （{@code PacketSpeakerAction} 第 321 行），只排除 {@code REQUEST_STATE} /
+         * {@code QUERY} / {@code REPORT_DURATION} 三个只读动作，动作 14 不在排除名单里。
+         * 所以点完之后状态行走会显示"（X 操作）"。这是**有意**的——手滑点一下也算你动过它，
+         * 与点「播放」同性质；别把它当成这个分支的副作用去"修"。
          */
         PLAY_ONLY,
         /**

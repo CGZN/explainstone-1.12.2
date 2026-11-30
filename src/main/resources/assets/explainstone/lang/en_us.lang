@@ -53,7 +53,6 @@ msg.explainstone.number.usage_volume=Usage: /es vol <0-100>
 msg.explainstone.number.usage_range=Usage: /es range <8-48>
 msg.explainstone.number.not_int=An integer is required
 msg.explainstone.mode.usage=Usage: /es mode <seq|repeat>
-msg.explainstone.mode.shuffle_disabled=Shuffle is disabled: only sequence and repeat-one are available (/es mode seq|repeat)
 
 msg.explainstone.show.empty=The list is empty. Add tracks with /es add <index>, or select all with /es all
 msg.explainstone.show.header=%1$s tracks in the list (current = "%2$s"):

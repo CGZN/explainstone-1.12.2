@@ -241,22 +241,6 @@ public class SpeakerTileEntity extends TileEntity {
         switch (mode) {
             case REPEAT_ONE:
                 return true;
-            case SHUFFLE:
-                // 0.12.10 起走不到这里（决策 BL：mode 在 setMode/byId/byOrdinal 三处已被
-                // sanitize 折回 SEQUENCE）。保留这段是为了 U16 重做真随机时有参照：
-                // 现在的实现每端各自随机，多端会各播各的，这是关闭它的原因。
-                if (tracks.size() == 1) {
-                    currentIndex = 0;
-                } else {
-                    int next = currentIndex;
-                    while (next == clampIndex(currentIndex)) {
-                        next = world == null
-                            ? (int) (Math.random() * tracks.size())
-                            : world.rand.nextInt(tracks.size());
-                    }
-                    currentIndex = next;
-                }
-                return true;
             case SEQUENCE:
             default:
                 int next = clampIndex(currentIndex) + 1;
@@ -296,8 +280,8 @@ public class SpeakerTileEntity extends TileEntity {
     }
 
     public void setMode(PlayMode mode) {
-        // 服务端是权威：不管命令还是界面发下来的，不可用的模式一律折回（决策 BL）
-        this.mode = PlayMode.sanitize(mode);
+        // 只有两个值，进来的必然是其中之一；null 兜底成顺序播放
+        this.mode = mode == null ? PlayMode.SEQUENCE : mode;
         configured = true;
         sync();
     }

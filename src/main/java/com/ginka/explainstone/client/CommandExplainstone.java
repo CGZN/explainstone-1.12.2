@@ -369,11 +369,6 @@ public class CommandExplainstone implements ICommand {
             case "one":
                 mode = PlayMode.REPEAT_ONE;
                 break;
-            case "shuffle":
-            case "random":
-                // 0.12.10 起关闭（决策 BL）：先回一句话再走，别假装设成功了
-                reply(player, "msg.explainstone.mode.shuffle_disabled");
-                return;
             default:
                 mode = PlayMode.SEQUENCE;
                 break;
