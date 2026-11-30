@@ -21,8 +21,10 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
+import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.TextComponentTranslation;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 
 /**
@@ -40,6 +42,24 @@ public class SpeakerBlock extends Block {
     public static final PropertyDirection FACING =
         PropertyDirection.create("facing", EnumFacing.Plane.HORIZONTAL);
     public static final PropertyBool PLAYING = PropertyBool.create("playing");
+
+    /**
+     * 四个朝向的外包盒，下标就是 {@link EnumFacing#getHorizontalIndex()}（北 0 / 东 1 / 南 2 / 西 3）。
+     *
+     * <p>盒子由 {@link SpeakerShape} 从模型几何算出来，这里只做一次转换。以前不覆写
+     * {@code getBoundingBox} 时，判定是整个 1×1×1：模型明明只有 x 0.9–14.4、z 1.5–12.9（1/16 格），
+     * 表现为"贴着边点不到""明明没挡住却挡视线"。
+     */
+    private static final AxisAlignedBB[] BODY = {
+        toBox(SpeakerShape.bounds(0)),
+        toBox(SpeakerShape.bounds(1)),
+        toBox(SpeakerShape.bounds(2)),
+        toBox(SpeakerShape.bounds(3)),
+    };
+
+    private static AxisAlignedBB toBox(double[] bounds) {
+        return new AxisAlignedBB(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]);
+    }
 
     public SpeakerBlock() {
         super(Material.ROCK);
@@ -66,6 +86,25 @@ public class SpeakerBlock extends Block {
     @Override
     public boolean isNormalCube(IBlockState state) {
         return false;
+    }
+
+    /**
+     * 外形 = 模型外包。同时决定**选中框与渲染轮廓**：
+     * {@code Block#getSelectedBoundingBox} 默认就是拿这个盒子再 {@code offset(pos)}。
+     */
+    @Override
+    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+        return bodyOf(state);
+    }
+
+    /** 碰撞箱与外形同一份盒子；返回值同样是相对坐标，不要自己加偏移。 */
+    @Override
+    public AxisAlignedBB getCollisionBoundingBox(IBlockState state, IBlockAccess worldIn, BlockPos pos) {
+        return bodyOf(state);
+    }
+
+    private static AxisAlignedBB bodyOf(IBlockState state) {
+        return BODY[state.getValue(FACING).getHorizontalIndex()];
     }
 
     @Override
