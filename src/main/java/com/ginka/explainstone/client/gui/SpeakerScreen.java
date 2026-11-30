@@ -52,6 +52,8 @@ public class SpeakerScreen extends GuiScreen {
     private static final int ROW_H = 12;
     private static final int PAD = 6;
     private static final int FIELD_W = 44;
+    /** 折行后行与行的间距（状态行折成多行时用；单行时布局与以前逐像素相同）。 */
+    private static final int LINE_H = 11;
     /** 模式按钮宽（右上角）。 */
     private static final int MODE_W = 78;
     /** 提交等回执的时限（tick）：5 秒。 */
@@ -87,6 +89,9 @@ public class SpeakerScreen extends GuiScreen {
     private GuiButton sendPlayButton;
     private int scroll;
     private String status;
+    /** 折行缓存（键 = 界面宽度 + 原文）：{@link #listBottom()} 每帧会被调多次，不该每帧重折。 */
+    private String statusKey;
+    private List<String> statusLines = java.util.Collections.emptyList();
     private boolean submitting;
     /**
      * 这次等待回执的是不是「提交并播放」。
@@ -260,8 +265,14 @@ public class SpeakerScreen extends GuiScreen {
         return width - listLeft() - PAD;
     }
 
+    /**
+     * 列表下沿：状态行占 {@code height-38} 起的一行、输入框在 {@code height-26}、按钮在 {@code height-10}。
+     *
+     * <p>状态行折成多行时**整体向上长**（最后一行位置不变），列表跟着让出对应的行高——
+     * 不这么做的话，长文案（"找不到相应音频文件：xxx（先 /es list 看编号）"）在窄窗口里会压到列表上。
+     */
     private int listBottom() {
-        return height - 44;
+        return height - 44 - (Math.max(1, statusLines().size()) - 1) * LINE_H;
     }
 
     private int visibleRows() {
@@ -525,6 +536,39 @@ public class SpeakerScreen extends GuiScreen {
         status = text;
     }
 
+    private TextWrap.Measure measure() {
+        return new TextWrap.Measure() {
+            @Override
+            public int of(String text) {
+                return fontRenderer == null ? text.length() * 6 : fontRenderer.getStringWidth(text);
+            }
+        };
+    }
+
+    /**
+     * 底部状态行：按宽度折行，宽度或文案变了就重算。
+     *
+     * <p>原先是 {@code trimStringToWidth} 截断——"找不到相应音频文件：999（先 /es list 看编号）"
+     * 在窄窗口里会被砍成半句，玩家看不到括号里的补救办法，也没有任何别的途径能看到。
+     */
+    private List<String> statusLines() {
+        String text = status != null ? status : currentLine();
+        String key = width + "|" + text;
+        if (!key.equals(statusKey)) {
+            statusKey = key;
+            statusLines = TextWrap.wrap(text, width - 2 * PAD, measure());
+        }
+        return statusLines;
+    }
+
+    /** 列表里的整段提示（空列表 / 还没收到目录）：按列表宽度折行，不截断。 */
+    private void drawWrapped(String text, int x, int y, int color) {
+        List<String> lines = TextWrap.wrap(text, listWidth() - 3, measure());
+        for (int i = 0; i < lines.size(); i++) {
+            fontRenderer.drawString(lines.get(i), x, y + i * LINE_H, color);
+        }
+    }
+
     private long currentTick() {
         return mc.world == null ? 0L : mc.world.getTotalWorldTime();
     }
@@ -539,7 +583,7 @@ public class SpeakerScreen extends GuiScreen {
         drawRect(listLeft() - 1, listTop() - 1,
             listLeft() + listWidth() + 1, listBottom() + 1, 0x66000000);
         if (rows.isEmpty()) {
-            fontRenderer.drawString(I18n.format(ClientCatalog.isKnown()
+            drawWrapped(I18n.format(ClientCatalog.isKnown()
                     ? "gui.explainstone.simple.empty" : "gui.explainstone.waiting_catalog"),
                 listLeft() + 3, listTop() + 3, 0xA0A0A0);
         }
@@ -560,8 +604,12 @@ public class SpeakerScreen extends GuiScreen {
             boolean cached = com.ginka.explainstone.client.TrackLibrary.hasPlayable(name);
             String state = I18n.format(cached
                 ? "gui.explainstone.status.cached" : "gui.explainstone.status.pending");
-            fontRenderer.drawString(name, listLeft() + 14, y + 2, on ? 0xFFFFFF : 0xC0C0C0);
-            fontRenderer.drawString(state, listLeft() + listWidth() - fontRenderer.getStringWidth(state) - 3,
+            int stateW = fontRenderer.getStringWidth(state);
+            // 名字放不下就省略号收尾：行高固定 12，折行会顶掉下一行；硬画则会盖住右边的状态字
+            int nameMax = listWidth() - 14 - stateW - 3;
+            String shown = nameMax > 8 ? TextWrap.ellipsize(name, nameMax, measure()) : name;
+            fontRenderer.drawString(shown, listLeft() + 14, y + 2, on ? 0xFFFFFF : 0xC0C0C0);
+            fontRenderer.drawString(state, listLeft() + listWidth() - stateW - 3,
                 y + 2, 0x808080);
         }
 
@@ -577,9 +625,11 @@ public class SpeakerScreen extends GuiScreen {
         fontRenderer.drawString(I18n.format("gui.explainstone.range"), PAD + 30 + FIELD_W + 4, fieldY + 4, 0xC0C0C0);
         rangeField.drawTextBox();
 
-        String line = status != null ? status : currentLine();
-        fontRenderer.drawString(fontRenderer.trimStringToWidth(line, width - 2 * PAD),
-            PAD, height - 38, 0xD0D0D0);
+        List<String> lines = statusLines();
+        for (int i = 0; i < lines.size(); i++) {
+            int y = height - 38 - (lines.size() - 1 - i) * LINE_H;
+            fontRenderer.drawString(lines.get(i), PAD, y, 0xD0D0D0);
+        }
     }
 
     /**

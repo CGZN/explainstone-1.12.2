@@ -43,6 +43,10 @@ public class UploadScreen extends GuiScreen {
     private static final int ROW_H = 12;
     private static final int PAD = 6;
     private static final int REFRESH_TICKS = 10;
+    /** 顶部提示文字的第一行基线（标题在 8）。 */
+    private static final int HINT_TOP = 20;
+    /** 折行后行与行的间距：与原来"hint 20 / 进度行 31"一致，所以单行时布局分毫不动。 */
+    private static final int LINE_H = 11;
 
     private final SpeakerScreen parent;
     private final BlockPos pos;
@@ -53,6 +57,17 @@ public class UploadScreen extends GuiScreen {
     private long nextRefresh;
     private String lastUploading;
     private boolean wasBusy;
+    /**
+     * 折行结果的缓存：键是"界面宽度 + 原文"。
+     *
+     * <p>为什么要缓存：{@link #listTop()} 在 mouseClicked、visibleRows 里都会被调到，每帧还会被列表循环调，
+     * 每帧重新折一遍纯属浪费；而宽度或语言一变（键变了）就必须重算——切中英文时同一条文案的宽度差很多，
+     * 拿旧行数排版会把列表上沿算错。
+     */
+    private String hintKey;
+    private List<String> hintLines = Collections.emptyList();
+    private String statusKey;
+    private List<String> statusLines = Collections.emptyList();
 
     public UploadScreen(SpeakerScreen parent, BlockPos pos) {
         this.parent = parent;
@@ -116,20 +131,63 @@ public class UploadScreen extends GuiScreen {
         }
     }
 
-    /** 列表上沿：标题(8) + hint(20) + 进度/排队行(31) 之下。 */
+    /**
+     * 列表上沿：标题(8) + 折行后的 hint + 进度/排队行，再留 13 像素。
+     *
+     * <p>**跟着 hint 的行数走**：hint 一行时是 44（与原布局逐像素相同），两行时是 55，三行 66。
+     * 以前这里是写死的 44，hint 被截断就是因为"只肯给它一行"——宽度不够时只能砍字。
+     */
     private int listTop() {
-        return 44;
+        return progressY() + 13;
+    }
+
+    /** 进度 / 排队行：紧接在 hint 最后一行下面（hint 一行时正好是 31，与旧布局一致）。 */
+    private int progressY() {
+        int lines = Math.max(1, hintLines().size());
+        return HINT_TOP + lines * LINE_H;
     }
 
     /**
      * 列表下沿：状态行在 {@code height-38}（占 9 像素）、按钮在 {@code height-26}，所以列表必须停在
-     * {@code height-46} 之前。
+     * {@code height-46} 之前；状态行折成多行时**整体向上长**，列表再让出对应的行高。
      *
      * <p>以前列表一直画到 {@code height-34}、状态行画在 {@code height-12}——正好压在底部两个按钮上，
      * 提示文字和按钮字叠在一起，谁也看不清（实测 H6 时就卡在这：点了不知道有没有生效）。
      */
     private int listBottom() {
-        return height - 46;
+        int lines = Math.max(1, statusLines().size());
+        return height - 46 - (lines - 1) * LINE_H;
+    }
+
+    private TextWrap.Measure measure() {
+        return new TextWrap.Measure() {
+            @Override
+            public int of(String text) {
+                return fontRenderer == null ? text.length() * 6 : fontRenderer.getStringWidth(text);
+            }
+        };
+    }
+
+    /** 顶部提示：按当前宽度折行，宽度或文案变了就重算。 */
+    private List<String> hintLines() {
+        String text = I18n.format("gui.explainstone.upload.hint");
+        String key = width + "|" + text;
+        if (!key.equals(hintKey)) {
+            hintKey = key;
+            hintLines = TextWrap.wrap(text, width - 2 * PAD, measure());
+        }
+        return hintLines;
+    }
+
+    /** 底部状态行：同上。状态是随时变的，所以键里既有文案也有宽度。 */
+    private List<String> statusLines() {
+        String text = status != null ? status : I18n.format("gui.explainstone.upload.idle");
+        String key = width + "|" + text;
+        if (!key.equals(statusKey)) {
+            statusKey = key;
+            statusLines = TextWrap.wrap(text, width - 2 * PAD, measure());
+        }
+        return statusLines;
     }
 
     private int visibleRows() {
@@ -233,8 +291,12 @@ public class UploadScreen extends GuiScreen {
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
         drawCenteredString(fontRenderer, I18n.format("gui.explainstone.upload.title"), width / 2, 8, 0xFFFFFF);
-        fontRenderer.drawString(fontRenderer.trimStringToWidth(
-            I18n.format("gui.explainstone.upload.hint"), width - 2 * PAD), PAD, 20, 0x909090);
+        // 提示文字按宽度折行，**不再截断**：窄窗口下以前后半句直接消失（"已上传的行不重传"那半段），
+        // 玩家既看不到也没有别的途径知道。左边距与宽度都留 PAD，和状态行同一套口径
+        List<String> hint = hintLines();
+        for (int i = 0; i < hint.size(); i++) {
+            fontRenderer.drawString(hint.get(i), PAD, HINT_TOP + i * LINE_H, 0x909090);
+        }
 
         super.drawScreen(mouseX, mouseY, partialTicks);
 
@@ -242,29 +304,43 @@ public class UploadScreen extends GuiScreen {
         // 目录没到：五行一个都判不出来（每行都只能算"不知道"），干脆一条都不画——
         // 画成「可上传」再拒绝，比不画更像坏了。等服务端答复（通常一两秒）自然就出来
         if (!ClientCatalog.isKnown()) {
-            fontRenderer.drawString(I18n.format("gui.explainstone.upload.catalog_pending"),
+            drawWrapped(I18n.format("gui.explainstone.upload.catalog_pending"),
                 PAD + 3, listTop() + 3, 0xFF5555);
         } else if (rows.isEmpty()) {
-            fontRenderer.drawString(I18n.format("gui.explainstone.upload.empty"), PAD + 3, listTop() + 3, 0xA0A0A0);
+            drawWrapped(I18n.format("gui.explainstone.upload.empty"), PAD + 3, listTop() + 3, 0xA0A0A0);
         } else {
             drawRows();
         }
 
         // 顶部进度 / 底部状态行
+        int progressY = progressY();
         if (Uploader.isBusy()) {
             int percent = Uploader.progressPercent();
             String line = percent >= 0
                 ? I18n.format("gui.explainstone.upload.progress", Uploader.currentName(), String.valueOf(percent))
                 : I18n.format("gui.explainstone.upload.progress_unknown", Uploader.currentName());
-            fontRenderer.drawString(line, PAD, 20 + 11, 0xFFFF55);
+            fontRenderer.drawString(TextWrap.ellipsize(line, width - 2 * PAD, measure()),
+                PAD, progressY, 0xFFFF55);
         } else if (Uploader.pendingName() != null) {
-            fontRenderer.drawString(I18n.format("gui.explainstone.upload.queued_line", Uploader.pendingName()),
-                PAD, 20 + 11, 0xFFAA00);
+            fontRenderer.drawString(TextWrap.ellipsize(
+                    I18n.format("gui.explainstone.upload.queued_line", Uploader.pendingName()), width - 2 * PAD, measure()),
+                PAD, progressY, 0xFFAA00);
         }
-        // 状态行单独占一行，位置在列表与底部按钮之间（不与按钮重叠）
-        String line = status != null ? status : I18n.format("gui.explainstone.upload.idle");
-        fontRenderer.drawString(fontRenderer.trimStringToWidth(line, width - 2 * PAD),
-            PAD, height - 38, 0xD0D0D0);
+        // 状态行单独占一块，位置在列表与底部按钮之间（不与按钮重叠）；折行时向上长，最后一行仍在 height-38
+        List<String> lines = statusLines();
+        int baseline = height - 38;
+        for (int i = 0; i < lines.size(); i++) {
+            int y = baseline - (lines.size() - 1 - i) * LINE_H;
+            fontRenderer.drawString(lines.get(i), PAD, y, 0xD0D0D0);
+        }
+    }
+
+    /** 列表里的整段提示（目录未到 / 空目录）：按列表宽度折行，不截断。 */
+    private void drawWrapped(String text, int x, int y, int color) {
+        List<String> lines = TextWrap.wrap(text, width - 2 * PAD - 3, measure());
+        for (int i = 0; i < lines.size(); i++) {
+            fontRenderer.drawString(lines.get(i), x, y + i * LINE_H, color);
+        }
     }
 
     /** 画列表里的行（目录已知时才调）。 */
@@ -278,10 +354,16 @@ public class UploadScreen extends GuiScreen {
             LocalTrackStatus.Row row = rows.get(index);
             int y = listTop() + i * ROW_H;
             fontRenderer.drawString(stateText(row), PAD + 2, y + 2, stateColor(row.state));
-            fontRenderer.drawString(row.name, PAD + 56, y + 2, 0xE0E0E0);
             String size = mib(row.size);
-            fontRenderer.drawString(size, width - PAD - fontRenderer.getStringWidth(size) - 3, y + 2,
-                0x808080);
+            int sizeW = fontRenderer.getStringWidth(size);
+            int sizeX = width - PAD - sizeW - 3;
+            // 名字放不下就省略号收尾（行高固定 12，折行会把下面一行顶掉），至少不让它盖住右边大小
+            int nameX = PAD + 56;
+            if (sizeX - nameX > 8) {
+                fontRenderer.drawString(TextWrap.ellipsize(row.name, sizeX - nameX - 3, measure()),
+                    nameX, y + 2, 0xE0E0E0);
+            }
+            fontRenderer.drawString(size, sizeX, y + 2, 0x808080);
         }
     }
 
