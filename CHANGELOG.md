@@ -2,7 +2,35 @@
 
 本文件记录**代码变更**（功能、修复、性能、构建）。
 
+> **记录规则（2026-12-01 起）**：CHANGELOG 随代码**即时增补**，不等发版；版本推送到本仓同样随代码进行，
+> 但**是否把 jar 挂上 Releases、是否对外宣布，由玩家（作者）决定**。所以会出现"CHANGELOG 已写到 3.0.3、
+> Releases 页面还停在旧版"的窗口期——以 Releases 页面为准（README 里"只有出现在 Releases 页面的版本号才对外提供"那段）。
 
+
+
+## 3.0.3 · 颂美铃的判定框与碰撞箱（此前一直按讲解石的四层盒判定）
+
+| 版本 | 日期 | 变更 |
+| --- | --- | --- |
+| **3.0.3** | 2026-12-01 | **修"颂美铃的判定框和碰撞箱和讲解石一样"。** ①**根因在覆写点，不在盒子的数字**：`SongmelynBlock` 从 0.x 起只覆写了 `getBoundingBox` 与 `getCollisionBoundingBox`（薄片盒本身算得没错），而 `SpeakerBlock` 在真机上走的是另外三条路——选中框 `getSelectedBoundingBox`、碰撞 `addCollisionBoxToList`、准星 `collisionRayTrace`，**三条都直接读讲解石那四层台阶盒（`PARTS`），一个都不看那两个 getter**。于是颂美铃落地以来一直按整块台阶状判定：薄片外面的空气照样挡人、选中框画的是讲解石的四层轮廓；客户端 `SpeakerOutline` 又按 `SpeakerBlock.parts` 补画上面三层，连轮廓线一起错。2.1.0 / 2.1.1 的日志里"颂美铃本来就有自己的薄片盒、没动"这句是错的，错在**以为覆写了 getter 就生效**。②**改法（收口到一个覆写点）**：`SpeakerBlock` 新增 `layers(IBlockState)`，默认返回讲解石四层；上面三条判定路径一律改读它。`SongmelynBlock` 只覆写 `layers` 返回单个薄片盒（两个 getter 保留，第三方模组与 Forge 读它们）。`SpeakerOutline` 改成按方块实例取层，颂美铃只有一层、补画循环从第 1 层起，自然一笔不画。③**顺带把薄片数值改成从模型算**：新增 `SpeakerShape.wallBounds(turns)`，朝北取 `songmelyn_block.json` 三块 elements 的并集（x 1.6–14.4、y 1.2–15.2、z 10.8–15.9），其余朝向按与讲解石同一套 `(x, z) → (1 - z, x)` 顺时针旋转。旧硬编码的 z 下界是 11.0，而正面铭牌伸到 10.8——**就算修好覆写点，正面上那 0.2/16 照样点不到**，所以两件一起改。<br>**兼容性**：协议号、存档、NBT、`index.json` 一字未改，`acceptableRemoteVersions` 仍是 `[1.0.0,4.0.0)`；判定在两端各自本地算，**3.0.2 与 3.0.3 混装不会有任何提示或行为差异**。**验证**：单测 **321** 全绿（新增 `SongmelynShapeTest` 7 条：数值对模型、四朝向互不相同、贴墙一轴跨度 ≤ 6/16、旋转互换跨度、与讲解石外包不同，外加一条反射用例锁「`SongmelynBlock` 自己声明了 `layers`」——这条就是防回归的门）；产物 `explainstone-3.0.3.jar`（md5 `2ee5dfb0…`）。**未下发任何实例、游戏内未验证**：四个朝向各放一个、贴边能否选中、薄片外能否穿过，都要进游戏目测。 |
+
+## 3.0.2 · 编码能力位与目录过滤（3.x 收口版）
+
+| 版本 | 日期 | 变更 |
+| --- | --- | --- |
+| **3.0.2** | 2026-12-01 | **让不会放 Opus 的旧客户端看不到 Opus 曲目，而不是看到点不开。** ①**能力位**：`PacketClientHello` 与 `PacketCatalogRequest` 各**追加**一个 int（`media/Capability`），**协议号不升**——读端用 `isReadable` 兜底，旧端读到 0 位，正好退化成"只会 Vorbis"。握手那一位只用来在登录时说一句"有 N 首你看不到"，真正决定过滤的是每次目录请求带的那一位（这样"版本号相等就回 UNCHANGED、升级后一直缺 Opus 曲目"那个坑自然不存在）。②**过滤在服务端发之前**：新增纯逻辑 `media/CatalogFilter`（`visible` / `hiddenCount` / `opusCount`），`PacketCatalogDigest.sendCatalog(player, knownVersion, capabilities)` 按它筛；**只藏 OPUS**，编码未知（`UNKNOWN`）的照旧显示——宁可放出去让人听个响，也不因为读不出编码就把老曲目藏掉。③**编码从哪来**：`TrackEntry` / `index.json` 加 `codec`（只在非 Vorbis 时写 `"codec":"opus"`，老索引因此天然兼容）；服务端新增 `media/OggCodec`，手写 27 字节页头 + 段表 + 标识头比对（纯函数、13 条单测），**不依赖 jorbis、仍然不解码**，只读文件前 8KB。`media/Codec` 从 `audio/openal` 搬到 `media` 并加 `UNKNOWN`，两端共用一份结论。④**老索引的 codec 缺字段时读文件头补齐、补完回写**（日志 `catalog codec backfill rows=16`）。原计划"读不到就当 vorbis"，落码时发现前提错了：3.0.1 已能上传 Opus，本机索引里正躺着 2 首，按 vorbis 兜底等于把它们放给 2.x 玩家，正是本版要堵的洞。⑤**可见处**：上传页行尾标 `· Opus`（列表刷新时读一次页头，不每帧读盘）、`/es status` 在目录有 Opus 时多一行；中英文案各 +2。<br>**兼容性**：协议号仍是 1，存档 / NBT 未改，`acceptableRemoteVersions` 仍是 `[1.0.0,4.0.0)`。**3.0 客户端连 2.x 服务端会被旧 jar 拒**（2.1.x 的 `acceptableRemoteVersions` 上限是 3.0.0，左闭右开），装的时候两端一起换。**验证**：单测 **314** 全绿（新增 `OggCodecTest` 13、`CatalogFilterTest` 11）；专用服冒烟 `Done (1.446s)`、`codec backfill rows=16`、2 首 Opus 入索引、无异常。（"2.x 客户端看不到 Opus"那条混装实测 V15 待跑。） |
+
+## 3.0.1 · Opus 端到端可播（纯 Java，不引 JNI）
+
+| 版本 | 日期 | 变更 |
+| --- | --- | --- |
+| **3.0.1** | 2026-11-30 | **让 Opus 真正出声。** ①**解码**：新增 `audio/openal/OpusPcmSource`，用 **Concentus 1.0.2**（纯 Java 实现、无 JNI）解包，丢 `pre_skip`、按末页 `granulepos` 裁尾、输出恒定 **48k 交错 s16**——Opus 只收 8/12/16/24/48k，44.1k 要在进解码器前重采样（147:160），这一条没做，所以对 44.1k 源照旧走 Vorbis。②**容器这一侧**：`OpusHead` 解析 version / channels / pre_skip / channel mapping family（family≠0 或 version>15 报 `UNSUPPORTED`，不删文件）；`OggPages` 走字节扫页链取末页 granulepos，**被截断的末页不采信**；`OggFile` 从"见到 Opus 就报不支持"改成按 `Codec` 分派。③**打包**：Concentus 的类**摊进主 jar**（`embed` + `zipTree`，排除 MANIFEST 与 `META-INF/maven`），jar 根附 `LICENSE-concentus.txt`（BSD-3），体积 428KB → **858KB**。<br>**兼容性**：协议、存档、`index.json` 一字未改，`acceptableRemoteVersions` 仍是 `[1.0.0,4.0.0)`。**验证**：单测 **290** 全绿（新增 `OpusHeadTest` 8 / `OggPagesTest` 6 / `OpusDecodeTest` 5；两条真实音频用例要设 `EXPLAINSTONE_TEST_OGG` / `EXPLAINSTONE_TEST_OPUS` 才跑，**换环境变量后必须 `cleanTest test`**，否则 Gradle 判 UP-TO-DATE 假绿）；实测解码 **239 倍实时**，3 分钟大跨度 seek 约 0.75s 静音（页索引留待评估，常规跳转 <10ms）。**游戏内已通过（V14）**。 |
+
+## 3.0.0 · 把"播放"和"音频"彻底分开（纯重构，听感零变化）
+
+| 版本 | 日期 | 变更 |
+| --- | --- | --- |
+| **3.0.0** | 2026-11-30 | **重写音频播放层，为 Opus 与真 3D 腾地方。** ①**新增 `audio/`（零 Minecraft、零 LWJGL）**：`AudioBackend`、`AudioTrack`（`pump` / `play` / `pause` / `setGain` / `setPosition` / `positionMs` / `isFinished` / `skipForward` / `close` 九个方法——播放需要的全部语义就这些）、`PcmSource`、`TrackAnalyzer` + `DecodeAnalyzer`（注入 `Executor` 与失败回调）、`TrackAnalysis`、`PeakScanner`、`AudioException`（`CORRUPT` / `UNSUPPORTED` / `UNAVAILABLE` / `IO`）。②**新增 `audio/openal/`（客户端专用）**：`OpenAlBackend`、`OpenAlTrack`（4 个 buffer 轮转、位置取自采样偏移、跳过的帧也计入位置）、`ChunkProducer`（解码线程 + 容量 4 的队列，**可以脱离 AL 单测**）、`OggFile`、`VorbisPcmSource`。③**删旧**：`client/audio` 整包删除；播放调度改成 `client/SpeakerPlayback`（只认接口、不碰 AL）；`PcmCache` 改成 `client/TrackAnalysisCache`。④**顺手修一个位置 bug**：解码丢弃的帧以前不计入 `positionMs()`，每跳一次就少报一段，对账会反复跳——这也是"大跨度 seek 后进度回跳"的根源之一。<br>**兼容性**：协议、存档一字未改；`acceptableRemoteVersions` 抬到 **`[1.0.0,4.0.0)`**（左闭右开，不抬就把 3.0.0 自己拒掉）——**代价是 3.0 客户端连 2.x 服务端会被旧 jar 拒，必须两端一起换**。**验证**：单测 **271** 全绿（默认 4 条真实音频用例跳过）；专用服冷启动 `Done (1.694s)`，`catalog ... tracks=4`，关停段两条 reset 都在。**游戏内已通过（V13）**：听感与 2.1.2 无差异，单声道源的真方位感在这一版已经成立。 |
 
 ## 2.1.2 · 修判定框的朝向映射（四个朝向整体错位）
 
