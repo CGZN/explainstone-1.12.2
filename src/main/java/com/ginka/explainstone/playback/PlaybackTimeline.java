@@ -230,7 +230,13 @@ public final class PlaybackTimeline {
     }
 
     /**
-     * 曲末推进（服务端每 10 tick 调一次）。
+     * 曲末推进。
+     *
+     * <p><b>生产路径不用这个方法</b>：服务端的推进在 {@code tile/SpeakerTileEntity#advanceInternal}
+     * （它还要顺带改方块实体里的列表下标、写 NBT、发快照），客户端的对账在
+     * {@code client/SpeakerPlayback}。这一份是**规格与回归基准**——{@code PlaybackTimelineTest}
+     * 拿它断言"曲末怎么走、循环怎么定位"，改动上面两处时应当同步这里，否则测试就不再代表行为。
+     * 别把它当成"改这里就改了线上行为"（3.0.4 之前确实容易这么以为）。
      *
      * @param trackCount 当前列表长度；<=0 视为结束
      * @param repeatOne  单曲循环：留在本首从头再来
@@ -259,7 +265,7 @@ public final class PlaybackTimeline {
     }
 
     /**
-     * 跟随服务端状态（客户端 5 秒对账用）。
+     * 跟随服务端状态（规格副本，同 {@link #advance}：生产路径在客户端 {@code SpeakerPlayback}）。
      *
      * @return true 表示状态真的变了，客户端需要停/建声源；false 表示状态一致（进度纠偏另算）
      */

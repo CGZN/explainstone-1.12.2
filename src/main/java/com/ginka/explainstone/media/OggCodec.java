@@ -68,6 +68,11 @@ public final class OggCodec {
         if (pageStart < 0) {
             return Codec.UNKNOWN;
         }
+        // 页头 27 字节必须整段落在缓冲区内：indexOfMagic 只保证魔数那 4 字节在，
+        // 文件开头带垃圾、把页头推到缓冲区末尾时，下面按页头取字节就会越界。
+        if (pageStart + 27 > length) {
+            return Codec.UNKNOWN;
+        }
         // 页头 27 字节 + 段表。version 必须是 0（RFC 3533），别的值说明这不是我们认识的 Ogg
         if (data[pageStart + 4] != 0) {
             return Codec.UNKNOWN;

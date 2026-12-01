@@ -96,7 +96,10 @@ public final class TrackListPayload {
                 text.length() + "/" + MAX_TEXT_LENGTH);
         }
         List<String> names = new ArrayList<String>();
-        for (String line : text.split("\n")) {
+        // 只用 \n 切分会把 Windows 名单（CRLF）的每一行都带上 \r，而 \r 是控制字符，
+        // sanitize 一律判非法——整份名单随即被当成 BAD_NAME 退回。我们自己的客户端只拼 \n，
+        // 但这份文本是线上来的，也可能是玩家从编辑器里粘出来的，先归一化再切。
+        for (String line : text.replace("\r\n", "\n").replace('\r', '\n').split("\n")) {
             if (line.isEmpty()) {
                 continue;
             }

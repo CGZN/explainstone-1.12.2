@@ -28,8 +28,8 @@ public final class ModBlocks {
     private static final List<Block> BLOCKS = new ArrayList<>();
 
     public static Block songmelynBlock;
-    /** 广播发信器（U14）落地时在这里补一个字段。 */
-    public static Block broadcastTransmitterBlock;
+    // U14「广播发信器」还没排期，这里不留空字段：一个恒为 null 的 public 静态字段迟早被谁引用上，
+    // 上线时才发现是空指针。真做的时候连同注册、模型、贴图一起加。
 
     private ModBlocks() {
     }

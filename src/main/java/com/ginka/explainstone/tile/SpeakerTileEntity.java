@@ -50,8 +50,15 @@ public class SpeakerTileEntity extends TileEntity {
     public static final int RANGE_DEFAULT = 32;
     /** 勾选曲目数上限，同时兜住 NBT / 网络包的大小。 */
     public static final int MAX_TRACKS = 256;
-    /** 上报时长的合法区间：1 tick 会让方块空转，上限按 30 分钟兜底。 */
-    public static final int DURATION_MIN_TICKS = 20;
+    /**
+     * 上报时长的合法区间。
+     *
+     * <p>下限是 **1 tick**，不是 20：客户端按 {@code Math.round(秒 × 20)} 上报，一首 0.9 秒的
+     * 试听片段算出来是 18 tick，按旧下限会被直接丢掉，于是这首歌的 {@code durationMs} 永远是 0，
+     * 服务端时间轴（{@code durationMs <= 0} 就 continue）永远不会切歌，方块定格在 PLAYING。
+     * 空转不会发生——服务端每 tick 都按真实时长算曲末，1 tick 的曲子下一秒就换。
+     */
+    public static final int DURATION_MIN_TICKS = 1;
     public static final int DURATION_MAX_TICKS = 20 * 60 * 30;
 
     private final List<String> tracks = new ArrayList<String>();
@@ -535,6 +542,9 @@ public class SpeakerTileEntity extends TileEntity {
         mode = other.mode;
         currentIndex = other.currentIndex;
         configured = other.configured;
+        // 换实体（blockstate 写入导致 setBlockState 重建 TE）时，"由 X 暂停"这一行也要跟着走，
+        // 否则状态行会突然变成没有操作者。
+        lastOperator = other.lastOperator;
         timeline = PlaybackTimeline.restore(other.timeline.state(), other.currentIndex,
             other.timeline.baseElapsedMs(), other.timeline.anchorTick(), other.timeline.durationMs());
         sync();

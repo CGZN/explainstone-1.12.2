@@ -35,8 +35,8 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * **老客户端读不懂新目录包**：3.0.2 在每条曲目末尾追加了 `codec` 字节，2.1.x 与 3.0.0/3.0.1 的
  * `PacketCatalogDigest.fromBytes` 不知道要多吃这一字节，下一条的 id 就从前一条的编码字节开始读，
  * 整批被判畸形——表现正是「服务端有 Opus 曲目时，老客户端列表整个空掉」，比"看到点不开"更难查。
- * 而 3.0.2 给老客户端准备的那句 `msg.explainstone.version.no_opus` 又只存在于新 jar 的 lang 里，
- * 老客户端只能把键名原样打出来（"提示为本地化字符串"）。
+ * 3.0.2 曾想用一句聊天提示解释这件事，但那个 lang 键只存在于新 jar 里，老客户端只能把键名
+ * 原样打出来（"提示为本地化字符串"），所以 3.0.4 起连键一起删了，改为登录阶段直接拒。
  *
  * <p>既然 3.x 本来就不承诺与 2.x 互连（§4.9 第 1 条已改），把下限抬到 **3.0.2**——线格式的起点
  * （能力位与 `codec` 字节都在 3.0.2 落地）——比"发一句对方读不懂的提示"诚实：FML 直接给出
@@ -54,7 +54,7 @@ public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "3.0.4";
+    public static final String VERSION = "3.0.5";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";

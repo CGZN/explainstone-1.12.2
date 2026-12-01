@@ -18,8 +18,10 @@ import java.util.List;
  * <p>曾经考虑过的"随机"不再保留：它的旧实现是每端各自 {@code Math.random()} 取下一首，
  * 多端必然各播各的，与"服务端权威、所有人听同一首"直接冲突。
  *
- * <p>存档与网络都用 {@link #getId()} 的字符串，不用 ordinal：枚举顺序以后可能调整，
- * 而旧存档是按名字读的（见 PLAN 3.4 字段表与决策 I）。
+ * <p><b>存档用名字、网络用 ordinal，两套口径别再混为一谈</b>：NBT 里写 {@link #getId()} 的字符串
+ * （旧存档按名字读，改名不会读错），但 {@code PacketSpeakerAction} / {@code PacketSpeakerState}
+ * 传的是 {@code ordinal()} 的 byte。两端是同一个 jar、枚举顺序一致，所以可以这么传——
+ * 代价是**调整枚举顺序等于改协议**，新增值只能往后追加（见 PLAN 3.4 字段表与决策 I）。
  */
 public enum PlayMode {
 

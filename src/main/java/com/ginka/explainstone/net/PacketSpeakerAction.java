@@ -369,7 +369,7 @@ public class PacketSpeakerAction implements IMessage {
                     // 勾的就是列表里已有的、顺序也一样：**不写列表**，退化成一次普通播放。
                     // 防的是"什么都没改、手滑点了一下，正在播的那首被打断重来"。
                     // 保住的是 configured（只有 setTracksAndPlay 会刷它）；
-                    // 「最后一个操作者」**会**变成这个人——归属在 switch 之前就写了（第 321 行），
+                    // 「最后一个操作者」**会**变成这个人——归属在 switch 之前就写了（本方法上半段），
                     // 只排除三个只读动作，动作 14 不在其中。与点「播放」同性质，别当副作用。
                     Log.debug("提交并播放：勾选与列表一致，按普通播放处理 pos="
                         + pos + " by=" + player.getName() + " n=" + incoming.size());

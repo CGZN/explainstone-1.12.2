@@ -138,6 +138,24 @@ public class OggCodecTest {
         assertEquals(Codec.OPUS, OggCodec.detect(file));
     }
 
+    /**
+     * 魔数在缓冲区里、但页头被推到末尾（前面有垃圾）：必须判认不出，而不是抛越界。
+     *
+     * <p>真实入口是玩家上传的文件——上传时只验前 4 字节 {@code OggS}，中间夹一段垃圾完全发得上来。
+     */
+    @Test
+    public void truncatedHeaderIsUnknownNotCrash() {
+        byte[] data = new byte[29];
+        data[0] = 'x';
+        data[1] = 'x';
+        data[2] = 'x';
+        data[3] = 'O';
+        data[4] = 'g';
+        data[5] = 'g';
+        data[6] = 'S';
+        assertEquals(Codec.UNKNOWN, OggCodec.detect(data, data.length));
+    }
+
     /** 写一个临时文件再读回来：走的是 {@code detect(File)} 的真实路径（含 8KB 上限）。 */
     @Test
     public void detectsFromRealFile() throws IOException {

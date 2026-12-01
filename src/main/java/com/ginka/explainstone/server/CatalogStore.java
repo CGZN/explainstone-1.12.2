@@ -6,6 +6,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -797,21 +800,42 @@ public final class CatalogStore {
 
     // ------------------------------------------------------------------ 工具
 
+    /**
+     * 复制一份实体到 {@code store/}。
+     *
+     * <p><b>先写 `.copy` 再原子改名</b>：这个文件是"下载这份音频的唯一来源"，一旦半截留在
+     * {@code store/<id>.ogg}，下一次扫描看到"目标已存在且长度 > 0"就不会再复制，坏文件从此
+     * 变成登记在 `index.json` 里的正式曲目——所有客户端算出来的 SHA-1 永远对不上，只能人工删。
+     *
+     * <p>{@code ATOMIC_MOVE} 在同卷上是改名，不会出现"目标存在但内容不全"的窗口；文件系统不支持
+     * （跨卷、部分网络盘）时退回 {@code REPLACE_EXISTING}。临时文件在异常路径上删掉。
+     */
     private static void copy(File source, File target) throws IOException {
-        InputStream in = new FileInputStream(source);
+        File tmp = new File(target.getParentFile(), target.getName() + ".copy");
         try {
-            OutputStream out = new FileOutputStream(target);
+            InputStream in = new FileInputStream(source);
             try {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, read);
+                OutputStream out = new FileOutputStream(tmp);
+                try {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) {
+                        out.write(buffer, 0, read);
+                    }
+                } finally {
+                    out.close();
                 }
             } finally {
-                out.close();
+                in.close();
             }
-        } finally {
-            in.close();
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            tmp.delete();
+            throw e;
         }
     }
 }

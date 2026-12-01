@@ -13,7 +13,7 @@ apply plugin: 'net.minecraftforge.gradle'
 apply plugin: 'eclipse'
 apply plugin: 'maven-publish'
 
-version = '3.0.4'
+version = '3.0.5'
 group = 'com.ginka.explainstone'
 archivesBaseName = 'explainstone'
 
@@ -30,6 +30,12 @@ compileJava.doFirst {
     def src = file('src/main/java/com/ginka/explainstone/Explainstone.java').text
     if (!src.contains('public static final String VERSION = "' + project.version + '"')) {
         throw new GradleException("Explainstone.VERSION 与 build.gradle 的 version (${project.version}) 不一致")
+    }
+    // mcmod.info 也有一份版本号（mod 列表里显示的那份）。3.0.2–3.0.4 一直没人改它，
+    // 结果 jar 自报 3.0.4、mcmod.info 还写 3.0.2；一并纳入检查。
+    def meta = file('src/main/resources/mcmod.info').text
+    if (!meta.contains('"version": "' + project.version + '"')) {
+        throw new GradleException("mcmod.info 的 version 与 build.gradle 的 version (${project.version}) 不一致")
     }
 }
 

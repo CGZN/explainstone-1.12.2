@@ -106,7 +106,7 @@ public final class DownloadJob {
         return state == State.FAILED;
     }
 
-    /** 界面 Retry 按钮是否可点：失败、或排队中的重试等待。 */
+    /** 界面 Retry 按钮是否可点：只有 {@link State#FAILED} 可点（排队/下载中的重试由上层自己排）。 */
     public boolean canRetry() {
         return state == State.FAILED;
     }

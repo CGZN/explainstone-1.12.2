@@ -150,7 +150,12 @@ public class SpeakerBlock extends Block {
         return layers(state)[0].offset(pos);
     }
 
-    /** 碰撞箱：与外形同一套逐层盒；返回值同样是相对坐标，不要自己加偏移。 */
+    /**
+     * 整块外包盒（{@code BODY}），相对坐标、不要自己加偏移。
+     *
+     * <p>注意它**不是**逐层盒：1.12.2 的碰撞实际走 {@link #addCollisionBoxToList}，那边才用
+     * {@code layers(state)}。这个方法只为少数直接读 getter 的第三方代码留着。
+     */
     @Override
     @Nullable
     public AxisAlignedBB getCollisionBoundingBox(IBlockState state, IBlockAccess worldIn, BlockPos pos) {

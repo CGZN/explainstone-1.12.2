@@ -2,8 +2,8 @@
 {
   "modid": "explainstone",
   "name": "Explainstone and Songmelyn",
-  "description": "Stone speakers that play imported Ogg music (Vorbis, or Opus on 3.0.1+). 1.12.2 Forge port.",
-  "version": "3.0.2",
+  "description": "Stone speakers that play imported Ogg music (Vorbis or Opus, decoded in pure Java). 1.12.2 Forge port.",
+  "version": "3.0.5",
   "mcversion": "1.12.2",
   "url": "",
   "updateUrl": "",

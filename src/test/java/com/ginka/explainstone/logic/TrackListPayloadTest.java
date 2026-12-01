@@ -80,6 +80,16 @@ public class TrackListPayloadTest {
     }
 
     @Test
+    public void crlfListIsAccepted() {
+        // 从编辑器/Windows 工具粘出来的名单是 CRLF：不归一化就会把每行的 \r 当成控制字符，
+        // 整份名单被判 BAD_NAME（线上表现为"提交失败、说名字非法"）。
+        TrackListPayload.Result result = TrackListPayload.parse("a.ogg\r\nb.ogg\r\n", MAX);
+        assertTrue(result.ok());
+        assertEquals(2, result.names().size());
+        assertEquals("b.ogg", result.names().get(1));
+    }
+
+    @Test
     public void nonOggIsABadName() {
         assertEquals(TrackListPayload.Problem.BAD_NAME,
             TrackListPayload.parse("song.mp3", MAX).problem());

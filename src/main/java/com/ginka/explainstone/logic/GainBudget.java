@@ -15,8 +15,9 @@ package com.ginka.explainstone.logic;
  * 不会削顶；母带级音乐（峰值 0.98）只要超过 1.02 就开始失真。所以归一化看的是
  * {@code raw · peak} 而不是 {@code raw}。
  *
- * <p><b>为什么单独成类</b>：这段公式以前埋在 {@code AudioManager.tickGroups} 里，与扫描、
- * 分组、引擎驱动混在同一个 538 行的类里，改一个系数没有任何回归网。抽出来之后是纯算术，
+ * <p><b>为什么单独成类</b>：这段公式以前埋在客户端那个"扫描 + 分组 + 引擎驱动"的大类里
+ * （3.0.0 拆分前的 {@code AudioManager}，现已不存在；现在的调用方是
+ * {@code client/SpeakerPlayback#tickGroups}），改一个系数没有任何回归网。抽出来之后是纯算术，
  * 边界（空集合、category=0、安静素材不归一）都能直接断言。
  */
 public final class GainBudget {

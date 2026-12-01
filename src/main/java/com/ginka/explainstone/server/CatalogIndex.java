@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.ginka.explainstone.Explainstone;
+import com.ginka.explainstone.logic.TrackNames;
 import com.ginka.explainstone.media.Codec;
 import com.ginka.explainstone.media.OggCodec;
 import com.ginka.explainstone.media.TrackCatalog;
@@ -113,6 +114,14 @@ public final class CatalogIndex {
             TrackId id = TrackId.parseOrNull(row.id);
             if (id == null || row.name == null || row.name.isEmpty()) {
                 Log.warn("index row skipped (bad id/name)");
+                continue;
+            }
+            // 这个名字之后要拼成 `music/<name>`（CatalogStore.ensureEntity）与 `store/<sha1>.ogg`，
+            // 上传路径早就 sanitize 过，读盘这条却一直没校验：手改或损坏的 index.json 写个
+            // `../x.ogg`，服务端就会把目录外的文件复制进 store/ 并对外提供。
+            String safeName = TrackNames.sanitize(row.name);
+            if (safeName == null || !safeName.equals(row.name)) {
+                Log.warn("index row skipped (unsafe name) id=" + row.id);
                 continue;
             }
             Codec codec;

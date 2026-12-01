@@ -71,14 +71,18 @@ final class VorbisPcmSource implements PcmSource {
                     streamInited = true;
                 }
                 streamState.pagein(page);
-                while (streamState.packetout(packet) != 0) {
-                    if (headerPackets < 3) {
-                        if (info.synthesis_headerin(comment, packet) < 0) {
-                            throw new AudioException(AudioException.Kind.CORRUPT,
-                                "Vorbis 头部包不成立");
-                        }
-                        headerPackets++;
+                // 内层只取到"三个头都拿到"为止：第 3 个头很可能与首个音频包同页，
+                // 继续 packetout 会把那个音频包读出来又丢掉（开头少一个 block，约 46ms）。
+                // 剩下的包留给 decodeMore 的 packetout 取。
+                while (headerPackets < 3) {
+                    if (streamState.packetout(packet) == 0) {
+                        break;
                     }
+                    if (info.synthesis_headerin(comment, packet) < 0) {
+                        throw new AudioException(AudioException.Kind.CORRUPT,
+                            "Vorbis 头部包不成立");
+                    }
+                    headerPackets++;
                 }
             } else if (!readMoreInput()) {
                 throw new AudioException(AudioException.Kind.CORRUPT,

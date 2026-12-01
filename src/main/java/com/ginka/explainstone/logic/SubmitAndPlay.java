@@ -32,7 +32,7 @@ public final class SubmitAndPlay {
          * 手滑点一下的人不会被记成"改过配置"。
          *
          * <p><b>「最后一个操作者」保不住</b>：归属写入在动作分派<b>之前</b>执行
-         * （{@code PacketSpeakerAction} 第 321 行），只排除 {@code REQUEST_STATE} /
+         * （{@code PacketSpeakerAction} 的 {@code handle} 里，switch 之前那几行），只排除 {@code REQUEST_STATE} /
          * {@code QUERY} / {@code REPORT_DURATION} 三个只读动作，动作 14 不在排除名单里。
          * 所以点完之后状态行走会显示"（X 操作）"。这是**有意**的——手滑点一下也算你动过它，
          * 与点「播放」同性质；别把它当成这个分支的副作用去"修"。

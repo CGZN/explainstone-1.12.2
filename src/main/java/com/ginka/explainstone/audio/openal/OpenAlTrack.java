@@ -71,10 +71,11 @@ public final class OpenAlTrack implements AudioTrack {
         this.bytesPerFrame = channels * 2;
         this.format = channels == 1 ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16;
 
-        int sourceId;
+        int sourceId = 0;
+        IntBuffer ids = null;
         try {
             sourceId = AL10.alGenSources();
-            IntBuffer ids = BufferUtils.createIntBuffer(BUFFER_COUNT);
+            ids = BufferUtils.createIntBuffer(BUFFER_COUNT);
             AL10.alGenBuffers(ids);
             for (int i = 0; i < BUFFER_COUNT; i++) {
                 bufferIds[i] = ids.get(i);
@@ -84,6 +85,9 @@ public final class OpenAlTrack implements AudioTrack {
             AL10.alSourcef(sourceId, AL10.AL_ROLLOFF_FACTOR, 0.0F);
             AL10.alSourcef(sourceId, AL10.AL_GAIN, 0.0F);
         } catch (RuntimeException e) {
+            // 生成到一半失败：source 与已生成的 buffer 都要还回去。AL 对象不归 GC 管，
+            // 每失败一次泄漏一份，攒够就是"打着打着没声音"。
+            releaseQuietly(sourceId, ids);
             pcm.close();
             throw new AudioException(AudioException.Kind.UNAVAILABLE, "创建 OpenAL 声源失败：" + e, e);
         }
@@ -98,7 +102,11 @@ public final class OpenAlTrack implements AudioTrack {
         if (disposed) {
             return;
         }
-        recycle();
+        // recycle 会读 AL 状态：context 被销毁时（退出游戏、换音频设备）这里同样会抛，
+        // 而调用方是客户端 tick，没有任何一层接得住——必须在入口处挡掉。
+        if (!recycle()) {
+            return;
+        }
         while (true) {
             int slot = freeSlot();
             if (slot < 0) {
@@ -246,15 +254,29 @@ public final class OpenAlTrack implements AudioTrack {
             inUse[slot] = true;
             return true;
         } catch (RuntimeException e) {
-            // context 没了（退出游戏/换设备）：静默停下，下一 tick 由上层决定要不要重建
+            // context 没了（退出游戏/换设备）：静默停下，下一 tick 由上层决定要不要重建。
+            // 解码线程必须一起收掉：队列容量只有 4，`pump()` 之后不再 poll，它会永远卡在 put 上，
+            // 连带那首文件的字节（最大 32 MiB）一起挂着。
+            disposeProducer();
             disposed = true;
             return false;
         }
     }
 
-    /** 回收已播完的 buffer，并把它们的帧数记账。 */
-    private void recycle() {
-        int processed = AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED);
+    /**
+     * 回收已播完的 buffer，并把它们的帧数记账。
+     *
+     * @return false 表示 AL 已经不可用（context 没了），调用方应当停下
+     */
+    private boolean recycle() {
+        int processed;
+        try {
+            processed = AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED);
+        } catch (RuntimeException e) {
+            disposeProducer();
+            disposed = true;
+            return false;
+        }
         while (processed-- > 0) {
             scratchId.clear();
             AL10.alSourceUnqueueBuffers(source, scratchId);
@@ -269,6 +291,35 @@ public final class OpenAlTrack implements AudioTrack {
             if (frames != null) {
                 playedFrames += frames.intValue();
             }
+        }
+        return true;
+    }
+
+    /** 收掉解码线程；重复调用无害。 */
+    private void disposeProducer() {
+        try {
+            producer.close();
+        } catch (RuntimeException e) {
+            // 解码线程自己已经退出或正在退出，没什么可做的
+        }
+    }
+
+    /** 构造失败时把已生成的 AL 对象还回去（context 没了就删不掉，忽略）。 */
+    private static void releaseQuietly(int sourceId, IntBuffer ids) {
+        try {
+            if (ids != null) {
+                ids.rewind();
+                AL10.alDeleteBuffers(ids);
+            }
+        } catch (RuntimeException ignored) {
+            // context 已销毁
+        }
+        try {
+            if (sourceId != 0) {
+                AL10.alDeleteSources(sourceId);
+            }
+        } catch (RuntimeException ignored) {
+            // 同上
         }
     }
 

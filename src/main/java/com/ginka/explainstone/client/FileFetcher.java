@@ -374,6 +374,10 @@ public final class FileFetcher {
         RETRY_AT.remove(track);
         ABSENT_UNTIL.remove(track);
         ANNOUNCED.remove(track);
+        // 失败计数也要清：文件是这份代码自己删的（CacheVerifier 判坏），不是传输失败。
+        // 不清就留着，`request()` 在 RetryBackoff.exhausted 处直接 return——删掉的文件再也下不回来，
+        // 只有 /es reload 能救。
+        FAILURES.remove(track);
         Log.info("缓存已作废，重新取回曲目「" + track + "」");
         request(track);
     }

@@ -21,6 +21,10 @@ import com.ginka.explainstone.net.PacketUploadChunk;
 import com.ginka.explainstone.net.PacketUploadDone;
 import com.ginka.explainstone.net.PacketUploadQuery;
 import com.ginka.explainstone.net.PacketUploadReply;
+
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.server.MinecraftServer;
+import net.minecraftforge.fml.common.FMLCommonHandler;
 import com.ginka.explainstone.util.Log;
 
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -81,9 +85,16 @@ public final class UploadStore {
     private UploadStore() {
     }
 
-    /** 临时文件：`store/<id>.ogg.part`。不以 `.ogg` 结尾，所以扫描/告警都看不见它。 */
-    public static File partFile(TrackId id) {
-        return new File(CatalogStore.audioDir(), id.hex() + ".ogg.part");
+    /**
+     * 临时文件：`store/<id>.<owner8>.ogg.part`。不以 `.ogg` 结尾，所以扫描/告警都看不见它。
+     *
+     * <p><b>为什么带上传者</b>：只按内容哈希命名时，两个玩家同时传同一首歌会落到同一个 `.part`
+     * 上——一个 `begin()` 会先 `delete()` 对方的文件再 `setLength(0)`，先完成的那次还会把
+     * 对方正在写的文件 `move` 走，两边都拿到 IO_ERROR 或摘要不符。每人一份就不可能撞。
+     */
+    public static File partFile(TrackId id, UUID owner) {
+        String who = owner == null ? "unknown0" : owner.toString().replace("-", "").substring(0, 8);
+        return new File(CatalogStore.audioDir(), id.hex() + "." + who + ".ogg.part");
     }
 
     /**
@@ -252,11 +263,11 @@ public final class UploadStore {
         if (previous != null) {
             previous.session.abort();
         }
-        UploadSession session = new UploadSession(id, name, total, partFile(id));
+        UploadSession session = new UploadSession(id, name, total, partFile(id, uuid));
         if (!session.begin()) {
             send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR));
             Log.error("upload begin failed id=" + id.shortHex()
-                + " part=" + partFile(id).getAbsolutePath());
+                + " part=" + partFile(id, uuid).getAbsolutePath());
             return;
         }
         JOBS.put(uuid, new Job(session, uuid, playerName, tick));
@@ -346,7 +357,12 @@ public final class UploadStore {
             job.session.totalBytes(), job.playerName, job.uuid.toString(),
             System.currentTimeMillis());
         if (added == TrackCatalog.AddResult.NAME_TAKEN) {
-            // 只在竞态下发生（Query 与 Done 之间有人用同一个名字传了别的文件）
+            // 只在竞态下发生（Query 与 Done 之间有人用同一个名字传了别的文件）。
+            // 这一份内容没登记上：文件留着就是永远不会被引用的孤儿（最大 32 MiB）；
+            // 但若同一份内容已被别人登记，`store/<id>.ogg` 正是他在用的实体，不能删。
+            if (!CatalogStore.containsId(id)) {
+                target.delete();
+            }
             send(player, new PacketUploadReply(PacketUploadReply.NAME_TAKEN, job.session.name()));
             return;
         }
@@ -380,9 +396,20 @@ public final class UploadStore {
         }
     }
 
-    /** 超时清理时玩家可能已经下线，只按 UUID 发（发不出去就算了）。 */
+    /**
+     * 超时/被顶掉时按 UUID 找玩家回一句。
+     *
+     * <p>以前这里只打一行日志、参数 {@code code} 根本没用，名字却叫 {@code replyRaw}——会话被
+     * 超时清掉后客户端收不到 {@code NO_SESSION}，只能干等自己的界面超时。现在真的查一次在线
+     * 玩家；已经下线（或服务端正在关停）时找不到人，落回日志。
+     */
     private static void replyRaw(UUID uuid, byte code) {
-        // 服务端不持有 player 引用；超时场景由客户端自己的等待超时兜底，这里只记日志
-        Log.debug("upload session expired code=" + code + " uuid=" + uuid);
+        MinecraftServer server = FMLCommonHandler.instance().getMinecraftServerInstance();
+        EntityPlayerMP player = server == null ? null : server.getPlayerList().getPlayerByUUID(uuid);
+        if (player != null) {
+            send(player, new PacketUploadReply(code));
+            return;
+        }
+        Log.debug("upload session expired code=" + code + " uuid=" + uuid + " (player offline)");
     }
 }

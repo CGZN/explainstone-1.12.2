@@ -409,9 +409,15 @@ public class CommandExplainstone implements ICommand {
             I18n.format("msg.explainstone.near.header", String.valueOf(list.size())));
         for (TileEntity raw : list) {
             SpeakerTileEntity tile = (SpeakerTileEntity) raw;
+            // 客户端方块实体的时间轴在 readFromNBT 里被强制成 STOPPED（它只认服务端快照），
+            // 直接读 tile.state() 会让这一列永远显示"已停止"。快照没到时才回落到 TE。
+            ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(tile.getPos());
+            PlaybackState state = snapshot == null ? tile.state() : snapshot.state;
+            String track = snapshot == null ? tile.currentTrack() : snapshot.currentTrack();
             builder.append('\n').append(I18n.format("msg.explainstone.near.line", fmt(tile.getPos()),
-                tile.state(), tile.currentTrack() == null ? "-" : tile.currentTrack(),
-                String.valueOf(tile.getVolume()), audibleName(player, tile)));
+                state, track == null ? "-" : track,
+                String.valueOf(snapshot == null ? tile.getVolume() : snapshot.volume),
+                audibleName(player, tile)));
         }
         replyRaw(player, builder.toString());
     }

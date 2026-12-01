@@ -127,7 +127,13 @@ public final class ClientSpeakerCache {
     private ClientSpeakerCache() {
     }
 
-    /** 由网络线程调用：只往 map 里放，不碰世界（线程安全，读取方在主线程）。 */
+    /**
+     * 由**客户端主线程**调用（各 {@code Packet*Handler} 都先 {@code addScheduledTask}）。
+     *
+     * <p>这里读 {@code world.getTotalWorldTime()} 就是因为已经在主线程——早前注释写"网络线程调用、
+     * 不碰世界"，与 {@code PacketSpeakerState.Handler} 的实现正好相反。map 用
+     * {@code ConcurrentHashMap} 不是为跨线程写，而是为：主线程每帧读、tick 里淘汰，不想到处加锁。
+     */
     public static void accept(PacketSpeakerState message) {
         BlockPos pos = message.getPos();
         long now = Minecraft.getMinecraft().world == null
