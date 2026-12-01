@@ -188,6 +188,17 @@ public final class OpenAlTrack implements AudioTrack {
         if (disposed) {
             return 0L;
         }
+        // 先把已经播完的记账（它们确实走过），再把**已入队但还没播**的整批撤掉。
+        //
+        // 为什么必须撤：不撤的话，这最多 4 块（≈4×85 ms）会在跳完之后陆续播出来，
+        // 位置继续往前涨——对账看到"又超前了"，下一轮再往前跳，越跳越偏。
+        // 撤掉的块**不计入位置**：它们没播出，位置不该因为它们前进。
+        if (!recycle()) {
+            return 0L;
+        }
+        if (!drainQueued()) {
+            return 0L;
+        }
         long remaining = Math.max(0L, millis);
         while (remaining > 0L) {
             byte[] chunk = producer.poll();
@@ -295,9 +306,40 @@ public final class OpenAlTrack implements AudioTrack {
         return true;
     }
 
-    /** 收掉解码线程；重复调用无害。 */
-    private void disposeProducer() {
+    /**
+     * 停掉声源并撤掉所有已入队、还没播完的 buffer（{@link #skipForward} 用）。
+     *
+     * <p>撤下的块**不记账**：它们没有播出，位置不该因为被撤而前进。调用方随后要丢的那段
+     * 才计入 {@code playedFrames}——这样"跳"完之后位置是准的，不会再多漂一个队列的长度。
+     *
+     * @return false 表示 AL 已经不可用（context 没了），调用方应当停下
+     */
+    private boolean drainQueued() {
         try {
+            AL10.alSourceStop(source);
+            int queued = AL10.alGetSourcei(source, AL10.AL_BUFFERS_QUEUED);
+            while (queued-- > 0) {
+                scratchId.clear();
+                AL10.alSourceUnqueueBuffers(source, scratchId);
+                int id = scratchId.get(0);
+                for (int i = 0; i < BUFFER_COUNT; i++) {
+                    if (bufferIds[i] == id) {
+                        inUse[i] = false;
+                        break;
+                    }
+                }
+                queuedFrames.poll();
+            }
+            return true;
+        } catch (RuntimeException e) {
+            disposeProducer();
+            disposed = true;
+            return false;
+        }
+    }
+
+    /** 收掉解码线程；重复调用无害。 */
+    private void disposeProducer() {        try {
             producer.close();
         } catch (RuntimeException e) {
             // 解码线程自己已经退出或正在退出，没什么可做的

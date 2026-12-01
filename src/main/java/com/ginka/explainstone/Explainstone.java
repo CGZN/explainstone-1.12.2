@@ -38,23 +38,23 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * 3.0.2 曾想用一句聊天提示解释这件事，但那个 lang 键只存在于新 jar 里，老客户端只能把键名
  * 原样打出来（"提示为本地化字符串"），所以 3.0.4 起连键一起删了，改为登录阶段直接拒。
  *
- * <p>既然 3.x 本来就不承诺与 2.x 互连（§4.9 第 1 条已改），把下限抬到 **3.0.2**——线格式的起点
- * （能力位与 `codec` 字节都在 3.0.2 落地）——比"发一句对方读不懂的提示"诚实：FML 直接给出
- * 可读的 `Server Mod rejections` 与两边版本号，玩家知道该升哪一侧。3.0.0/3.0.1 一并拒掉，
- * 它们与 3.0.2+ 的目录包同样不同构。
+ * <p>**3.0.6 进一步收紧到 `[3.0.6,4.0.0)`**：这一版把曲目名单从状态快照里拆出去
+ * （新包 {@code PacketSpeakerList}，id 24），快照少了列表字段、动作包的名单改成 int 长度前缀。
+ * 3.0.5 及更早的客户端读新快照会从 `listVersion` 开始当条数读，整份包作废；因此**不承诺与
+ * 3.0.2–3.0.5 互连**，下限直接抬到自己这一版（§4.9 第 1 条：3.x 内不承诺前后兼容）。
  *
- * <p>区间左闭右开，**上限必须比自己的版本高一档**（写 `[3.0.2,3.0.4)` 会把自己拒掉），
+ * <p>区间左闭右开，**上限必须比自己的版本高一档**（写 `[3.0.6,3.0.7)` 会把自己拒掉），
  * 4.0.0 起按决策 BT 另开 `[4.0.0,5.0.0)`。
- * 注意：这个范围由**客户端与服务端两侧各自的 jar** 提供，判定时两边都会检查——两端都得是 3.0.2+。
+ * 注意：这个范围由**客户端与服务端两侧各自的 jar** 提供，判定时两边都会检查。
  */
 @Mod(modid = Explainstone.MODID, name = Explainstone.NAME, version = Explainstone.VERSION,
-     acceptableRemoteVersions = "[3.0.2,4.0.0)",
+     acceptableRemoteVersions = "[3.0.6,4.0.0)",
      acceptedMinecraftVersions = "[1.12,1.13)")
 public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "3.0.5";
+    public static final String VERSION = "3.0.6";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";

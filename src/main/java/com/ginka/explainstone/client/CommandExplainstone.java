@@ -471,6 +471,15 @@ public class CommandExplainstone implements ICommand {
         }
         // 列表与当前曲目都以服务端快照为准（多人下 TE 副本可能滞后）
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
+        if (snapshot == null || snapshot.tracks.isEmpty()) {
+            // 3.0.6：名单不再随快照走，单独拉。这一轮先要一次，别直接报"列表为空"
+            ModNetwork.sendToServer(snapshot == null
+                ? PacketSpeakerAction.requestState(pos) : PacketSpeakerAction.requestList(pos));
+            if (snapshot != null && snapshot.tracks.isEmpty()) {
+                reply(player, "msg.explainstone.waiting_catalog");
+                return;
+            }
+        }
         List<String> tracks = snapshot != null && !snapshot.tracks.isEmpty()
             ? snapshot.tracks : tile.tracks();
         if (tracks.isEmpty()) {

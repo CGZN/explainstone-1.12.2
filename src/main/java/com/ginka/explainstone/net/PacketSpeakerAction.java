@@ -20,7 +20,6 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.world.World;
-import net.minecraftforge.fml.common.network.ByteBufUtils;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
@@ -102,9 +101,25 @@ public class PacketSpeakerAction implements IMessage {
      * （它们更晚做，但动作号是身份不是顺序，先占住）。
      */
     public static final byte SET_TRACKS_AND_PLAY = 14;
+    /**
+     * 客户端手里没有这个方块的曲目名单（或版本对不上）时，要一次 {@link PacketSpeakerList}。
+     *
+     * <p>3.0.6 起名单不再跟着 {@link PacketSpeakerState} 走：快照只带版本号，客户端发现
+     * 版本比自己手上的新，就发这一条。只读动作——不改状态、不刷"最后一个操作者"。
+     */
+    public static final byte REQUEST_LIST = 15;
 
     /** 8 格，与容器交互的常规距离一致。 */
     private static final double MAX_DISTANCE_SQ = 64.0D;
+    /**
+     * 名单文本的字节上限（UTF-8）。
+     *
+     * <p>满编 256 首 × 128 个中文字符 ≈ 98 KB，这里留到 128 KB。以前用
+     * {@code ByteBufUtils.writeUTF8String}（**short** 长度前缀），超过 32767 字节直接把长度写坏：
+     * 客户端读到的条数是截断后的垃圾，表现是"勾了一堆、服务端说名单非法"甚至整包读失败。
+     * 现在两侧都用 int 前缀，并在这里做一次显式边界校验。
+     */
+    private static final int MAX_TEXT_BYTES = 128 * 1024;
     /**
      * 上报时长单独放宽到 48 格（= 客户端扫描半径）。
      *
@@ -206,6 +221,10 @@ public class PacketSpeakerAction implements IMessage {
         return new PacketSpeakerAction(pos, REQUEST_STATE, 0, "");
     }
 
+    public static PacketSpeakerAction requestList(BlockPos pos) {
+        return new PacketSpeakerAction(pos, REQUEST_LIST, 0, "");
+    }
+
     public static PacketSpeakerAction duration(BlockPos pos, int ticks) {
         return new PacketSpeakerAction(pos, REPORT_DURATION, ticks, "");
     }
@@ -224,13 +243,22 @@ public class PacketSpeakerAction implements IMessage {
         pos = BlockPos.fromLong(buffer.readLong());
         action = buffer.readByte();
         value = buffer.readInt();
-        try {
-            text = ByteBufUtils.readUTF8String(buffer);
-        } catch (RuntimeException e) {
-            // 字符串长度前缀是线上给的，越界时 readUTF8String 会抛；同样记成畸形而不是崩线程
-            malformed = "名单字段读不出（" + e.getClass().getSimpleName() + "）";
+        // 名单用 **int** 长度前缀（3.0.6）：写端原本是 writeUTF8String 的 short 前缀，
+        // 满编中文名单能到 98 KB，short 一截断，长度就成了负数或别的东西
+        if (!buffer.isReadable(4)) {
+            malformed = "名单没有长度前缀";
             text = "";
+            return;
         }
+        int length = buffer.readInt();
+        if (length < 0 || length > MAX_TEXT_BYTES || !buffer.isReadable(length)) {
+            malformed = "名单长度 " + length;
+            text = "";
+            return;
+        }
+        byte[] bytes = new byte[length];
+        buffer.readBytes(bytes);
+        text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     @Override
@@ -238,7 +266,9 @@ public class PacketSpeakerAction implements IMessage {
         buffer.writeLong(pos.toLong());
         buffer.writeByte(action);
         buffer.writeInt(value);
-        ByteBufUtils.writeUTF8String(buffer, text == null ? "" : text);
+        byte[] bytes = (text == null ? "" : text).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        buffer.writeInt(bytes.length);
+        buffer.writeBytes(bytes);
     }
 
     // ------------------------------------------------------------------ 处理
@@ -270,7 +300,7 @@ public class PacketSpeakerAction implements IMessage {
         }
         // 操作类动作要求 8 格内；**取数据**（上报时长、要快照）按可听范围算——
         // 站在 10 格外听得见却拿不到快照，就会出现"进了范围但进度不对/干脆没声"（多人实测）。
-        double limitSq = (action == REPORT_DURATION || action == REQUEST_STATE)
+        double limitSq = (action == REPORT_DURATION || action == REQUEST_STATE || action == REQUEST_LIST)
             ? MAX_DATA_DISTANCE_SQ : MAX_DISTANCE_SQ;
         if (player.getDistanceSq(pos) > limitSq) {
             // **不许静默丢弃**（0.7.x 的老毛病）：命令/界面在远处操作时，玩家只会看到"点了没反应"。
@@ -318,7 +348,8 @@ public class PacketSpeakerAction implements IMessage {
 
         // 归属：只有"动过它"才算——要快照、查状态、报时长都不算，
         // 否则站在旁边听歌的人每 5 秒一次对账，会把「谁暂停的」刷成他自己
-        if (action != REQUEST_STATE && action != QUERY && action != REPORT_DURATION) {
+        if (action != REQUEST_STATE && action != QUERY && action != REPORT_DURATION
+            && action != REQUEST_LIST) {
             tile.setLastOperator(player.getName());
         }
 
@@ -408,8 +439,16 @@ public class PacketSpeakerAction implements IMessage {
                 setPlaying(world, pos, state, false, player.getName());
                 break;
             case REQUEST_STATE:
-                // 只发给请求者：他自己看不到的方块没必要推送
+                // 只发给请求者：他自己看不到的方块没必要推送。
+                // 附带一次名单（3.0.6）：请求状态的都是"刚打开界面 / 刚进服 / 刚发现自己没快照"，
+                // 这时客户端手上大概率也没有名单；一次给齐，省掉"先拿状态、再发现版本不对、再要列表"。
+                // 先名单后状态：客户端处理状态时版本已经对得上，不会再多发一次"要名单"
+                PacketSpeakerList.sendTo(player, tile);
                 ModNetwork.sendTo(player, tile.statePacket());
+                return;
+            case REQUEST_LIST:
+                // 名单按需拉：只发给他，同样按 24 KB 分批（见 PacketSpeakerList）
+                PacketSpeakerList.sendTo(player, tile);
                 return;
             case QUERY: {
                 long queryNow = world.getTotalWorldTime();
@@ -507,7 +546,7 @@ public class PacketSpeakerAction implements IMessage {
     /**
      * 动作号是不是我们认识的。
      *
-     * <p>0/1/2/3/5/6/7/8/9/10/14 有效；4（`CYCLE_MODE`）已退役，11/12/13 留给 U18/U19。
+     * <p>0/1/2/3/5/6/7/8/9/10/14/15 有效；4（`CYCLE_MODE`）已退役，11/12/13 留给 U18/U19。
      * 发来不认识的号说明对面不是这个版本的客户端，或者是伪造包——**明确拒收**比静默忽略好：
      * 旧客户端至少知道自己没生效。
      */
@@ -523,6 +562,7 @@ public class PacketSpeakerAction implements IMessage {
             case REPORT_DURATION:
             case QUERY:
             case REQUEST_STATE:
+            case REQUEST_LIST:
             case SET_TRACKS_AND_PLAY:
                 return true;
             default:

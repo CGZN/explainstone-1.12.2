@@ -2,7 +2,11 @@ package com.ginka.explainstone.client;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,6 +54,13 @@ public final class CacheVerifier {
     private static final Set<TrackId> VERIFIED = new HashSet<TrackId>();
     /** 正在算的 id：同一份文件同时只算一次。 */
     private static final Set<TrackId> RUNNING = new HashSet<TrackId>();
+    /**
+     * 同一份文件已经被别处算着时，把后来的回调排在这里，算完一起通知。
+     *
+     * <p>以前这里是直接 {@code return}——调用方（{@code CacheAll}）永远等不到回调，只能靠
+     * 10 秒超时把这一首判失败。回调堆在队列里就不会有人白等，也不会重复算一遍文件。
+     */
+    private static final Map<TrackId, List<Result>> WAITERS = new HashMap<TrackId, List<Result>>();
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
@@ -109,7 +120,15 @@ public final class CacheVerifier {
             return;
         }
         if (!RUNNING.add(id)) {
-            // 已经在算了：这次不再排一份，等那份结果（回调只在真正算完那次触发）
+            // 已经在算了：把回调排进等待队列，那份算完会一起通知（不重复排一次计算）
+            if (result != null) {
+                List<Result> waiting = WAITERS.get(id);
+                if (waiting == null) {
+                    waiting = new ArrayList<Result>();
+                    WAITERS.put(id, waiting);
+                }
+                waiting.add(result);
+            }
             return;
         }
         Log.debug("" + why + " id=" + id.shortHex() + " name=" + track);
@@ -154,13 +173,13 @@ public final class CacheVerifier {
         if (actual == null) {
             Log.warn("缓存校验读不了文件「" + track + "」：" + error
                 + "（保留原文件，下次再试）");
-            done(result, false);
+            complete(expected, result, false);
             return;
         }
         if (actual.equals(expected)) {
             VERIFIED.add(expected);
             Log.debug("缓存校验通过 id=" + expected.shortHex());
-            done(result, true);
+            complete(expected, result, true);
             return;
         }
         Log.warn("缓存校验失败：期望 id=" + expected.shortHex()
@@ -168,13 +187,29 @@ public final class CacheVerifier {
         if (!file.delete() && file.exists()) {
             Log.warn("缓存文件删不掉（可能被杀软/线程占用）："
                 + file.getAbsolutePath());
-            done(result, false);
+            complete(expected, result, false);
             return;
         }
         // 解码失败标记与已算出的峰值/时长都基于旧内容，必须整表作废
         TrackAnalysisCache.clear();
         SpeakerPlayback.requestScan();
         FileFetcher.refetch(track);
-        done(result, false);
+        complete(expected, result, false);
+    }
+
+    /**
+     * 把结果发给这次调用的发起人，以及所有"同一份正在算、排了队"的后来者。
+     *
+     * <p>顺序无所谓（全是主线程），但**每人都要收到**：{@code CacheAll} 靠这个回调清
+     * {@code current}，漏一个就会卡在那一首上等超时。
+     */
+    private static void complete(TrackId id, Result first, boolean ok) {
+        done(first, ok);
+        List<Result> waiting = WAITERS.remove(id);
+        if (waiting != null) {
+            for (Result result : waiting) {
+                done(result, ok);
+            }
+        }
     }
 }

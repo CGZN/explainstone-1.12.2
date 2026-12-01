@@ -2,11 +2,6 @@ package com.ginka.explainstone.net;
 
 import io.netty.buffer.ByteBuf;
 
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-
 import com.ginka.explainstone.client.ClientSpeakerCache;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.util.Log;
@@ -32,9 +27,14 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  * <p>所以状态改由我们自己推：每次 {@code SpeakerTileEntity.sync()} 都顺手发一份紧凑快照。
  * 这份数据走我们的通道，不经过区块/方块实体的序列化，**不受那边任何重置影响**。
  *
- * <p>内容刻意做小：状态、已播、时长、**当前曲目序号**、音量、可听范围、播放模式、列表（名字）。
- * 音量/范围/模式也放进来，是因为方块实体的 NBT 同步本身不可靠（见下）——多人下每个客户端都读
- * 自己那份 TE 副本时，音量可能各端不同。
+ * <p>内容刻意做小：状态、已播、时长、**当前曲目序号**、音量、可听范围、播放模式，
+ * 以及列表的**版本号与条数**。音量/范围/模式也放进来，是因为方块实体的 NBT 同步本身不可靠
+ * （见下）——多人下每个客户端都读自己那份 TE 副本时，音量可能各端不同。
+ *
+ * <p><b>3.0.6 起列表不再随快照走</b>（{@link PacketSpeakerList}）：快照每次状态变化都广播，
+ * 而列表几乎不变；满编 256 首 × 128 字符能到 ~100 KB，跟着每一份快照重发既没有预算
+ * （超过 32767 的包在 1.12.2 上就是"客户端列表缺一截"），也没必要。现在只带
+ * {@code listVersion} + {@code trackCount}，客户端发现版本不同再单独拉。
  *
  * <p>0.8.18 补了 {@code current}：以前客户端只拿得到整份列表，只能假设"播的是第一首"，
  * 于是第 2 首以后 `/es status` 显示的曲名、以及 Esc 恢复时选的曲目都会错（决策 AC 要求
@@ -65,11 +65,15 @@ public class PacketSpeakerState implements IMessage {
     private long anchorTick;
     /** 最后一个操作者（玩家名）。空串 = 不知道。**只用于显示**，不参与权限判定。 */
     private String operator = "";
-    private List<String> tracks = Collections.emptyList();
-    /** 解析时接受的列表条数上限。方块实体自身的上限是 256（{@code MAX_TRACKS}），这里留一倍余量。 */
+    /**
+     * 列表版本（3.0.6）：列表每变一次由方块实体递增。客户端手上版本不同就去要
+     * {@link PacketSpeakerList}，不再让快照兜着一整份名单。
+     */
+    private int listVersion;
+    /** 列表条数。只用来把 {@code current} 夹到有效范围、以及让界面在列表到达前显示正确的首数。 */
+    private int trackCount;
+    /** 列表条数上限：方块实体自身 256，这里留一倍余量（防伪造包把 count 写成天文数字）。 */
     private static final int MAX_TRACKS_READ = 512;
-    /** 单条曲目名的字节上限，与 {@code PacketPlaylistCommitted} 同一口径。 */
-    private static final int MAX_NAME_BYTES = 64 * 1024;
     /**
      * 这份包在解析阶段就判定为畸形（原因串，null = 正常）。
      *
@@ -83,7 +87,8 @@ public class PacketSpeakerState implements IMessage {
 
     public PacketSpeakerState(BlockPos pos, PlaybackState state, boolean playing,
                               long elapsedMs, long durationMs, int current,
-                              int volume, int audibleRange, byte mode, List<String> tracks,
+                              int volume, int audibleRange, byte mode,
+                              int listVersion, int trackCount,
                               long serverTick, long anchorTick, String operator) {
         this.pos = pos.toLong();
         this.state = (byte) state.ordinal();
@@ -94,10 +99,11 @@ public class PacketSpeakerState implements IMessage {
         this.volume = volume;
         this.audibleRange = audibleRange;
         this.mode = mode;
+        this.listVersion = Math.max(0, listVersion);
+        this.trackCount = Math.max(0, Math.min(MAX_TRACKS_READ, trackCount));
         this.serverTick = Math.max(0L, serverTick);
         this.anchorTick = Math.max(0L, anchorTick);
         this.operator = operator == null ? "" : operator;
-        this.tracks = tracks == null ? Collections.<String>emptyList() : new ArrayList<String>(tracks);
     }
 
     public BlockPos getPos() {
@@ -120,13 +126,19 @@ public class PacketSpeakerState implements IMessage {
         return durationMs;
     }
 
-    /** 当前曲目序号（已按列表长度夹过，可以直接当下标用）。 */
+    /** 当前曲目序号（已按列表条数夹过，可以直接当下标用）。 */
     public int getCurrent() {
-        return tracks.isEmpty() ? 0 : Math.max(0, Math.min(current, tracks.size() - 1));
+        return trackCount <= 0 ? 0 : Math.max(0, Math.min(current, trackCount - 1));
     }
 
-    public List<String> tracks() {
-        return tracks;
+    /** 列表版本（见 {@link PacketSpeakerList}）；0 = 服务端还没给过版本。 */
+    public int getListVersion() {
+        return listVersion;
+    }
+
+    /** 列表条数。曲目名本身不在这份包里，由客户端按版本去要。 */
+    public int getTrackCount() {
+        return trackCount;
     }
 
     public int getVolume() {
@@ -160,8 +172,9 @@ public class PacketSpeakerState implements IMessage {
     @Override
     public void fromBytes(ByteBuf buffer) {
         // pos(8) + state(1) + playing(1) + elapsed(8) + duration(8) + current/volume/range(12)
-        // + mode(1) + count(4) = 43。读不满就别往下读，否则抛在 Netty 线程上等于让玩家断线
-        if (buffer.readableBytes() < 43) {
+        // + mode(1) + listVersion(4) + trackCount(4) = 47。读不满就别往下读，
+        // 否则抛在 Netty 线程上等于让玩家断线
+        if (buffer.readableBytes() < 47) {
             malformed = "字段不足（" + buffer.readableBytes() + " 字节）";
             return;
         }
@@ -174,35 +187,15 @@ public class PacketSpeakerState implements IMessage {
         volume = buffer.readInt();
         audibleRange = buffer.readInt();
         mode = buffer.readByte();
-        // 列表长度：负值或超过上限的包整份作废。以前只把 ArrayList 的**容量**夹住了，
-        // 循环仍按线上的 count 走——一个畸形包就能让客户端在这一行分配可疑大小的数组、
-        // 或直接读越界（PacketPlaylistCommitted 一直是两边都夹的，这里补齐成同一口径）
-        int count = buffer.readInt();
-        if (count < 0 || count > MAX_TRACKS_READ) {
-            malformed = "条数 " + count;
-            tracks = Collections.emptyList();
+        listVersion = Math.max(0, buffer.readInt());
+        trackCount = buffer.readInt();
+        // 条数只用于夹 current，不分配数组：但越界仍然整份作废，
+        // 因为"服务端说 999999 首"说明这份包已经不可信了
+        if (trackCount < 0 || trackCount > MAX_TRACKS_READ) {
+            malformed = "列表条数 " + trackCount;
+            trackCount = 0;
             return;
         }
-        List<String> names = new ArrayList<String>(count);
-        for (int i = 0; i < count; i++) {
-            if (!buffer.isReadable(4)) {
-                malformed = "第 " + i + " 条没有长度前缀";
-                tracks = Collections.emptyList();
-                return;
-            }
-            int length = buffer.readInt();
-            // 单条名字上限 64KB（与 PacketPlaylistCommitted 同值）：负长度会抛
-            // NegativeArraySizeException，超长则是一次白给的大分配，两者都当畸形包
-            if (length < 0 || length > MAX_NAME_BYTES || !buffer.isReadable(length)) {
-                malformed = "第 " + i + " 条名字长度 " + length;
-                tracks = Collections.emptyList();
-                return;
-            }
-            byte[] bytes = new byte[length];
-            buffer.readBytes(bytes);
-            names.add(new String(bytes, StandardCharsets.UTF_8));
-        }
-        tracks = names;
         serverTick = buffer.isReadable(8) ? buffer.readLong() : 0L;
         anchorTick = buffer.isReadable(8) ? buffer.readLong() : 0L;
         // 追加在最后：老包读到这儿没有字节，就当"不知道谁动的"
@@ -234,12 +227,8 @@ public class PacketSpeakerState implements IMessage {
         buffer.writeInt(volume);
         buffer.writeInt(audibleRange);
         buffer.writeByte(mode);
-        buffer.writeInt(tracks.size());
-        for (String name : tracks) {
-            byte[] bytes = name.getBytes(StandardCharsets.UTF_8);
-            buffer.writeInt(bytes.length);
-            buffer.writeBytes(bytes);
-        }
+        buffer.writeInt(listVersion);
+        buffer.writeInt(trackCount);
         buffer.writeLong(serverTick);
         buffer.writeLong(anchorTick);
         ByteBufUtils.writeUTF8String(buffer, getOperator());

@@ -62,6 +62,21 @@ public class SpeakerTileEntity extends TileEntity {
     public static final int DURATION_MAX_TICKS = 20 * 60 * 30;
 
     private final List<String> tracks = new ArrayList<String>();
+    /**
+     * 列表版本（3.0.6）：内容真的变了才 +1。客户端拿快照里的版本与自己那份比，
+     * 不同就按 {@code PacketSpeakerList} 拉一次名单——不再让每份快照都拖着一整份名字。
+     *
+     * <p>存进 NBT：服务端重启后接着往上递增，不会出现"重启后版本回到 1、客户端同版本不重拉"
+     * 而显示旧名单的情况。
+     */
+    private int listVersion = 1;
+    /**
+     * 名单自上次同步后变过：{@link #sync()} 除了推状态，还要把名单主动推一遍。
+     *
+     * <p>只在内容变化时置位（见 {@link #applyTracks}）——名单不是每 tick 都变的，
+     * 而"改了列表的人在旁边"是最常见的路径，主动推一次省掉一个"客户端发现版本不对再来要"的来回。
+     */
+    private transient boolean listDirty;
     private int volume = VOLUME_DEFAULT;
     private int audibleRange = RANGE_DEFAULT;
     private PlayMode mode = PlayMode.SEQUENCE;
@@ -172,6 +187,7 @@ public class SpeakerTileEntity extends TileEntity {
      */
     private void applyTracks(Collection<String> names) {
         String previous = currentTrack();
+        List<String> before = new ArrayList<String>(tracks);
         tracks.clear();
         if (names != null) {
             // LinkedHashSet 去重且保序：顺序就是播放顺序
@@ -199,6 +215,17 @@ public class SpeakerTileEntity extends TileEntity {
                 resetProgress();
             }
         }
+        // 内容真变了才换版本：PLAY 每次都自带列表、SET_TRACKS 也可能提交同一份，
+        // 无条件递增会让客户端白拉一遍几百首的名字。
+        if (!tracks.equals(before)) {
+            listVersion++;
+            listDirty = true;
+        }
+    }
+
+    /** 当前列表版本；{@link #applyTracks} 只在内容变化时递增。0 不会被用（初始为 1）。 */
+    public int listVersion() {
+        return listVersion;
     }
 
     /** 进度作废：停止 + 清时长。换曲目（推进）与列表变更都走这里，语义只有一条"从头"。 */
@@ -411,6 +438,12 @@ public class SpeakerTileEntity extends TileEntity {
         if (world != null && !world.isRemote) {
             IBlockState state = world.getBlockState(pos);
             world.notifyBlockUpdate(pos, state, state, 3);
+            // 名单变了就先主动推一遍（按 24 KB 分批，见 PacketSpeakerList）：
+            // 客户端收到随后的状态快照时版本已经对得上，不必再发一次请求
+            if (listDirty) {
+                listDirty = false;
+                ModNetwork.broadcastSpeakerList(world, pos, this);
+            }
             // 方块实体的 NBT 同步在这台机器上出现过"整份状态被重置"（0.8.7 实测，见 D.21），
             // 所以状态另走一条自己的通道推给客户端：播不播、播哪首、播到哪，都以它为准。
             broadcastState();
@@ -427,7 +460,9 @@ public class SpeakerTileEntity extends TileEntity {
             && state.getValue(SpeakerBlock.PLAYING).booleanValue();
         return new PacketSpeakerState(pos, timeline.state(), playing,
             timeline.elapsedAt(now), timeline.durationMs(), currentIndex,
-            volume, audibleRange, (byte) mode.ordinal(), tracks,
+            volume, audibleRange, (byte) mode.ordinal(),
+            // 3.0.6：名单不跟着快照走，只带版本与条数（见 PacketSpeakerList）
+            listVersion, tracks.size(),
             // 发包瞬间的服务端世界时间：客户端据它估"包在路上多久"，把起播点往前补
             world == null ? 0L : now,
             // 时间轴锚点：客户端据此算"还有多久才该出声"（决策 BI ②，起播留 1 秒准备）
@@ -452,6 +487,7 @@ public class SpeakerTileEntity extends TileEntity {
             list.appendTag(new NBTTagString(track));
         }
         compound.setTag("Tracks", list);
+        compound.setInteger("ListVersion", listVersion);
         compound.setInteger("Volume", volume);
         compound.setInteger("AudibleRange", audibleRange);
         compound.setString("Mode", mode.getId());
@@ -495,6 +531,8 @@ public class SpeakerTileEntity extends TileEntity {
         mode = PlayMode.byId(compound.getString("Mode"));
         currentIndex = compound.hasKey("Current") ? compound.getInteger("Current") : 0;
         currentIndex = tracks.isEmpty() ? 0 : Math.max(0, Math.min(tracks.size() - 1, currentIndex));
+        // 旧存档没有这个键 → 1（第一次变化后就会递增到 2）
+        listVersion = Math.max(1, compound.getInteger("ListVersion"));
         configured = compound.getBoolean("Configured");
         // 旧存档没有这个键 → 空串（不知道谁动的），不是要迁移的东西
         lastOperator = compound.getString("LastOperator");
@@ -519,10 +557,18 @@ public class SpeakerTileEntity extends TileEntity {
         }
     }
 
-    /** 整份状态同步给客户端（数据很小，不必做增量）。 */
+    /**
+     * 同步给客户端的 NBT。
+     *
+     * <p><b>不含 {@code Tracks}</b>（3.0.6）：名单走 {@code PacketSpeakerList}，按版本拉一次；
+     * 而这条包每次 {@code sync()}（状态变化）都会发，带着满编 256 首 × 128 字符就是上百 KB。
+     * 客户端不需要这份副本 —— 播放、界面、命令都读 {@code ClientSpeakerCache} 的快照。
+     */
     @Override
     public NBTTagCompound getUpdateTag() {
-        return writeToNBT(new NBTTagCompound());
+        NBTTagCompound tag = writeToNBT(new NBTTagCompound());
+        tag.removeTag("Tracks");
+        return tag;
     }
 
     @Override
@@ -537,6 +583,9 @@ public class SpeakerTileEntity extends TileEntity {
         }
         tracks.clear();
         tracks.addAll(other.tracks);
+        listVersion = Math.max(listVersion, other.listVersion);
+        // 换了实例：把名单也主动推一遍（客户端那份不一定对得上新实例的内部状态）
+        listDirty = true;
         volume = other.volume;
         audibleRange = other.audibleRange;
         mode = other.mode;

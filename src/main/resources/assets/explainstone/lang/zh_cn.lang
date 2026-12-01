@@ -29,6 +29,7 @@ gui.explainstone.send.nochange=无需提交：草稿与方块当前的列表一�
 gui.explainstone.simple.need_one=先勾至少一首：空列表点「提交并播放」等于清空并播放
 gui.explainstone.status.cached=已缓存
 gui.explainstone.status.pending=未下载
+gui.explainstone.status.gone=已不在目录
 gui.explainstone.waiting_catalog=正在等待服务器下发音频文件列表…
 
 # ---- 聊天与提示（/es、方块右键、服务端回话；文案由客户端按自己的语言渲染） ----

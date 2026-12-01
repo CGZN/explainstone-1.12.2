@@ -46,13 +46,33 @@ public class PacketPlaylistCommitted implements IMessage {
         return tracks;
     }
 
+    private static final int MAX_TRACKS = 512;
+    private static final int MAX_NAME_BYTES = 64 * 1024;
+
     @Override
     public void fromBytes(ByteBuf buffer) {
+        // 回执是 S→C，客户端造不出来；但线上一份截断的包不该让读端越界（Netty 线程抛异常 = 断线）
+        if (buffer.readableBytes() < 12) {
+            tracks = Collections.emptyList();
+            return;
+        }
         pos = buffer.readLong();
-        int count = Math.max(0, Math.min(buffer.readInt(), 512));
+        int count = buffer.readInt();
+        if (count < 0 || count > MAX_TRACKS) {
+            tracks = Collections.emptyList();
+            return;
+        }
         List<String> names = new ArrayList<String>(count);
         for (int i = 0; i < count; i++) {
-            int length = Math.max(0, Math.min(buffer.readInt(), 64 * 1024));
+            if (!buffer.isReadable(4)) {
+                tracks = Collections.emptyList();
+                return;
+            }
+            int length = buffer.readInt();
+            if (length < 0 || length > MAX_NAME_BYTES || !buffer.isReadable(length)) {
+                tracks = Collections.emptyList();
+                return;
+            }
             byte[] bytes = new byte[length];
             buffer.readBytes(bytes);
             names.add(new String(bytes, StandardCharsets.UTF_8));

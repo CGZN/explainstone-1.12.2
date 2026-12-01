@@ -1,6 +1,7 @@
 package com.ginka.explainstone.client.gui;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -73,6 +74,8 @@ public class SpeakerScreen extends GuiScreen {
     private static final int SUBMIT_TIMEOUT_TICKS = 100;
     /** 重建列表行的间隔（tick）：20 = 1 秒。 */
     private static final int REFRESH_TICKS = 20;
+    /** 行尾"可播"状态的重算间隔（tick）：也是一秒。 */
+    private static final int PLAYABLE_CACHE_TICKS = 20;
     /**
      * 低于这个尺寸不再排版，只画一句「窗口太小」。
      *
@@ -91,6 +94,14 @@ public class SpeakerScreen extends GuiScreen {
     private final List<String> rows = new ArrayList<String>();
     /** 勾选：就是草稿，保序。 */
     private final Set<String> checked = new LinkedHashSet<String>();
+    /**
+     * "勾着、但服务端目录里已经没有"的名字（3.0.6）。
+     *
+     * <p>{@link #rows} 里会给它们留一行并标出来：**不静默丢掉**——那样一次刷新就把玩家的勾选
+     * 悄悄改了，和服务端 {@code /es add} 保留缺失项的口径正好相反。玩家看得见、点一下就能取消；
+     * 提交时仍原样带上（服务端只校验名字合不合法，不要求目录里有）。
+     */
+    private final Set<String> missing = new LinkedHashSet<String>();
     /**
      * 勾选是否已经用方块快照上的列表填过。
      *
@@ -127,6 +138,9 @@ public class SpeakerScreen extends GuiScreen {
     private long submitDeadline;
     private long nextRefresh;
     private List<String> lastServerNames = new ArrayList<String>();
+    /** 每行"可播"状态的短命缓存（见 {@link #playable}）。 */
+    private final java.util.Map<String, Boolean> playableCache = new java.util.HashMap<String, Boolean>();
+    private long playableExpireTick;
 
     private GuiTextField volumeField;
     private GuiTextField rangeField;
@@ -234,6 +248,8 @@ public class SpeakerScreen extends GuiScreen {
         }
         checked.addAll(snapshot.tracks);
         seeded = true;
+        // 勾选刚有内容：缺失项要立刻补进列表，否则玩家看不到"这一首已经不在目录里"
+        refreshRows(true);
     }
 
     @Override
@@ -277,6 +293,8 @@ public class SpeakerScreen extends GuiScreen {
         checked.addAll(tracks);
         seeded = true;
         submitting = false;
+        // 回执可能带回目录里没有的名字（服务端保留的缺失项）：重排一次，免得它们看不见
+        refreshRows(true);
         // 两种动作的回执是同一个包，文案按本地记住的不是哪一个动作来选
         // （服务端"勾选与列表一致→按普通播放处理"时也回这份回执，所以文案只说"已请求播放"）
         setStatus(I18n.format(submitPlays
@@ -293,16 +311,48 @@ public class SpeakerScreen extends GuiScreen {
         lastServerNames = new ArrayList<String>(names);
         rows.clear();
         rows.addAll(names);
-        // 勾选里"服务端已经没有"的名字：直接丢掉（这一页只认服务端目录）
-        checked.retainAll(rows);
+        // 3.0.6：勾选里"服务端目录已没有"的**不删**（以前用 checked.retainAll(rows) 静默丢），
+        // 而是补在末尾、标成"已不在目录"——玩家看得见、点一下能取消，提交时仍原样带上。
+        // 与 /es add 保留缺失项同一口径。
+        missing.clear();
+        Set<String> known = new HashSet<String>(names);
+        for (String name : checked) {
+            if (!known.contains(name)) {
+                rows.add(name);
+                missing.add(name);
+            }
+        }
         int maxScroll = Math.max(0, rows.size() - visibleRows());
         if (scroll > maxScroll) {
             scroll = maxScroll;
         }
+        // 目录变了，行尾状态跟着作废（新曲目可能刚下好/刚被删）
+        playableCache.clear();
     }
 
     private int listTop() {
         return 24;
+    }
+
+    /**
+     * 行右端那个"已缓存 / 未下载"（每帧每行一次）。
+     *
+     * <p>{@code TrackLibrary.hasPlayable} 会做两次 {@code isFile()/length()}（缓存与本地各一次），
+     * 一帧十几行就是几十次 stat；这里按秒缓存，播放中文件刚下完最多晚一秒变字。
+     * 目录刷新时清表（见 {@link #refreshRows}）。
+     */
+    private boolean playable(String name) {
+        long tick = currentTick();
+        if (tick >= playableExpireTick) {
+            playableCache.clear();
+            playableExpireTick = tick + PLAYABLE_CACHE_TICKS;
+        }
+        Boolean cached = playableCache.get(name);
+        if (cached == null) {
+            cached = Boolean.valueOf(TrackLibrary.hasPlayable(name));
+            playableCache.put(name, cached);
+        }
+        return cached.booleanValue();
     }
 
     private int listLeft() {
@@ -515,6 +565,10 @@ public class SpeakerScreen extends GuiScreen {
         String name = rows.get(index);
         if (!checked.remove(name)) {
             checked.add(name);
+        } else if (missing.contains(name)) {
+            // 取消勾选了一个"已不在目录"的条目：它现在既不在目录也不在勾选里，
+            // 没有理由继续占一行（重建一次就会消失）
+            refreshRows(true);
         }
     }
 
@@ -702,16 +756,20 @@ public class SpeakerScreen extends GuiScreen {
             if (on) {
                 drawRect(listLeft() + 2, y + 2, listLeft() + 8, y + 8, 0xFF7BE07B);
             }
-            boolean cached = com.ginka.explainstone.client.TrackLibrary.hasPlayable(name);
-            String state = I18n.format(cached
-                ? "gui.explainstone.status.cached" : "gui.explainstone.status.pending");
+            boolean gone = missing.contains(name);
+            boolean cached = !gone && playable(name);
+            String state = I18n.format(gone
+                ? "gui.explainstone.status.gone"
+                : cached ? "gui.explainstone.status.cached" : "gui.explainstone.status.pending");
             int stateW = fontRenderer.getStringWidth(state);
             // 名字放不下就省略号收尾：行高固定 12，折行会顶掉下一行；硬画则会盖住右边的状态字
-            int nameMax = listWidth() - 14 - stateW - 3;
-            String shown = nameMax > 8 ? TextWrap.ellipsize(name, nameMax, measure()) : name;
-            fontRenderer.drawString(shown, listLeft() + 14, y + 2, on ? 0xFFFFFF : 0xC0C0C0);
+            int nameMaxW = listWidth() - 14 - stateW - 3;
+            String shown = nameMaxW > 8 ? TextWrap.ellipsize(name, nameMaxW, measure()) : name;
+            // 缺失项用暗红：与"未下载"区分开，一眼能看出这一首不是本机没下、而是服务端目录里没了
+            fontRenderer.drawString(shown, listLeft() + 14, y + 2,
+                gone ? 0xB07A7A : (on ? 0xFFFFFF : 0xC0C0C0));
             fontRenderer.drawString(state, listLeft() + listWidth() - stateW - 3,
-                y + 2, 0x808080);
+                y + 2, gone ? 0xB07A7A : 0x808080);
         }
 
         // 底部：音量 / 范围（输入框）＋ 状态行

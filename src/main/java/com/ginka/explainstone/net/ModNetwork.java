@@ -79,6 +79,14 @@ public final class ModNetwork {
      * 这条包的意思是"服务端一个字段都没改"，客户端据此弹一条聊天提示并记一行 WARN。
      */
     private static final int ID_REJECTED = 23;
+    /**
+     * 24：服务端 → 客户端的**方块曲目名单**（{@link PacketSpeakerList}，3.0.6）。
+     *
+     * <p>为什么单独开一条：名单以前跟着状态快照走，而快照每次状态变化都广播，
+     * 满编能到 ~100 KB。现在快照只带版本号，名单按版本拉一次、按 24 KB 分批。
+     * 22 仍留给 §4.4「规划中」的 {@code NearbySnapshot}。
+     */
+    private static final int ID_SPEAKER_LIST = 24;
     /** 服务端 → 客户端：请打开讲解石界面。 */
     /**
      * id 1 曾是 {@code PacketOpenSpeaker}（旧界面）。**已退役，不要复用**——
@@ -96,6 +104,9 @@ public final class ModNetwork {
             ID_SPEAKER_ACTION, Side.SERVER);
         net.registerMessage(PacketSpeakerState.Handler.class, PacketSpeakerState.class,
             ID_SPEAKER_STATE, Side.CLIENT);
+        // 24：方块曲目名单（3.0.6）。与状态快照分开，按版本拉、按 24 KB 分批
+        net.registerMessage(PacketSpeakerList.Handler.class, PacketSpeakerList.class,
+            ID_SPEAKER_LIST, Side.CLIENT);
         net.registerMessage(PacketFileRequest.Handler.class, PacketFileRequest.class,
             ID_FILE_REQUEST, Side.SERVER);
         net.registerMessage(PacketFileChunk.Handler.class, PacketFileChunk.class,
@@ -164,6 +175,27 @@ public final class ModNetwork {
             }
             if (raw.getDistanceSq(pos) <= limitSq) {
                 sendTo((EntityPlayerMP) raw, message);
+            }
+        }
+    }
+
+    /**
+     * 名单变了：推给"能看到这个方块"的玩家（同一半径口径，见 {@link #broadcastSpeakerState}）。
+     *
+     * <p>每个玩家单独分批——{@code PacketSpeakerList} 是按人发的包，不能复用同一个实例。
+     */
+    public static void broadcastSpeakerList(World world, BlockPos pos,
+                                            com.ginka.explainstone.tile.SpeakerTileEntity tile) {
+        if (world == null || world.isRemote || tile == null) {
+            return;
+        }
+        double limitSq = 64.0D * 64.0D;
+        for (EntityPlayer raw : new ArrayList<EntityPlayer>(world.playerEntities)) {
+            if (!(raw instanceof EntityPlayerMP)) {
+                continue;
+            }
+            if (raw.getDistanceSq(pos) <= limitSq) {
+                PacketSpeakerList.sendTo((EntityPlayerMP) raw, tile);
             }
         }
     }

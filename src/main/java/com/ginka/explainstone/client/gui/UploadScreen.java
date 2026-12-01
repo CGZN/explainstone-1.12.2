@@ -65,6 +65,15 @@ public class UploadScreen extends GuiScreen {
     private final List<LocalTrackStatus.Row> rows = new ArrayList<LocalTrackStatus.Row>();
     /** 名字 → 编码：列表刷新时读一次页头（8KB），不在每帧渲染里读盘。 */
     private final java.util.Map<String, Codec> codecs = new java.util.HashMap<String, Codec>();
+    /**
+     * 页头判定结果的跨刷新缓存（3.0.6）：名字 → 上次的（体积 + 修改时间 + 编码）。
+     *
+     * <p>{@link #reload()} 每 0.5 秒跑一次，以前每次都把所有 .ogg 的页头重读一遍——
+     * 一页几十首就是几十次开文件。只有体积或修改时间变了的才重读；玩家拖进新文件、
+     * 或替换同名文件都会改这两项，所以判定不会滞后。
+     */
+    private final java.util.Map<String, CodecInfo> codecCache =
+        new java.util.HashMap<String, CodecInfo>();
     private final Set<String> failed = new HashSet<String>();
     private int scroll;
     private String status;
@@ -161,9 +170,11 @@ public class UploadScreen extends GuiScreen {
             // 只认 .ogg：判编码要读文件头，没必要为 .mp3 这类（注定被判 BLOCKED）也读一遍
             String name = file.getName();
             if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".ogg")) {
-                codecs.put(name, OggCodec.detect(file));
+                codecs.put(name, codecOf(file));
             }
         }
+        // 已经不在目录里的名字别一直占着缓存（玩家删歌/改名会把条目留下来）
+        codecCache.keySet().retainAll(codecs.keySet());
         rows.clear();
         rows.addAll(LocalTrackStatus.build(list,
             ClientCatalog.isKnown() ? new HashSet<String>(ClientCatalog.names()) : null,
@@ -171,6 +182,38 @@ public class UploadScreen extends GuiScreen {
         int maxScroll = Math.max(0, rows.size() - visibleRows());
         if (scroll > maxScroll) {
             scroll = maxScroll;
+        }
+    }
+
+    /**
+     * 读这一首的编码，带缓存（见 {@link #codecCache}）。
+     *
+     * <p>键里带体积与修改时间：同名文件被替换时这两项一定变，判定跟着更新；
+     * 内容没变的文件不必每 0.5 秒重开一次。
+     */
+    private Codec codecOf(File file) {
+        String name = file.getName();
+        long size = file.length();
+        long modified = file.lastModified();
+        CodecInfo cached = codecCache.get(name);
+        if (cached != null && cached.size == size && cached.modified == modified) {
+            return cached.codec;
+        }
+        Codec detected = OggCodec.detect(file);
+        codecCache.put(name, new CodecInfo(size, modified, detected));
+        return detected;
+    }
+
+    /** 页头判定的一条缓存记录。 */
+    private static final class CodecInfo {
+        final long size;
+        final long modified;
+        final Codec codec;
+
+        CodecInfo(long size, long modified, Codec codec) {
+            this.size = size;
+            this.modified = modified;
+            this.codec = codec;
         }
     }
 

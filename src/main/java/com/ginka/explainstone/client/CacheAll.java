@@ -145,11 +145,13 @@ public final class CacheAll {
     private static void advance() {
         if (verifying) {
             if (now - stageStart > VERIFY_TIMEOUT_TICKS) {
-                // 排不上队（同一份正在被别处算）或读盘卡住：不阻塞整队，记一次失败
+                // 真卡住了（读盘/线程异常）：这一首既不算成功也不算失败，重排一次；
+                // 以前这里只 failed++ 就把名字丢了 —— 统计上是"失败"，实际是"没做"。
                 Log.warn("全部缓存：校验超时 name=" + current);
-                failed++;
+                String stalled = current;
                 current = null;
                 verifying = false;
+                retryOrFail(stalled);
             }
             return;
         }

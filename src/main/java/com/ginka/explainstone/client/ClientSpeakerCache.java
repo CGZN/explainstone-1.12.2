@@ -1,11 +1,16 @@
 package com.ginka.explainstone.client;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.ginka.explainstone.logic.TrackListAssembly;
+import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.net.PacketSpeakerAction;
+import com.ginka.explainstone.net.PacketSpeakerList;
 import com.ginka.explainstone.net.PacketSpeakerState;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.speaker.PlayMode;
@@ -23,6 +28,10 @@ import net.minecraft.world.World;
  * <p>为什么另起一份：0.8.7 实测到"服务端刚说列表 73 首，一秒后两端都变成 0 首"，
  * 说明方块实体那条同步链路在某些时序下会把整份状态重置。播放是否出声、播哪首、播到哪，
  * 这些**必须可信**，所以由服务端主动推一份到我们自己的缓存里。
+ *
+ * <p><b>名单单独拉</b>（3.0.6）：快照只带 {@code listVersion} + 条数，名单由
+ * {@link PacketSpeakerList} 分批送来。版本对不上时这里发一条 {@code REQUEST_LIST}，
+ * 同一版本在 {@link #LIST_RETRY_MS} 内不重复请求。
  *
  * <p>时间语义：快照里带的是"服务端发包那一刻的已播毫秒"。客户端拿到后以本设备时钟继续累加
  * （{@link #elapsedMs}），**不拿本设备时间去减服务端的锚点**（踩坑 37）。
@@ -111,7 +120,55 @@ public final class ClientSpeakerCache {
         public String currentTrack() {
             return tracks.isEmpty() ? null : tracks.get(current);
         }
+
+        /**
+         * 名单后到时用它换掉列表，**其余字段（尤其是收到时刻）原样保留**。
+         *
+         * <p>不能重新走一遍构造函数：那会把 {@code receivedAtTick} 刷成"现在"，
+         * 于是已经走过的时间被抹掉、进度会往回跳一下。
+         */
+        Snapshot withTracks(List<String> names) {
+            return new Snapshot(this, names);
+        }
+
+        /** 拷贝构造：只换列表与夹过的 current，时间字段逐项保留。 */
+        private Snapshot(Snapshot base, List<String> names) {
+            List<String> safe = names == null ? Collections.<String>emptyList() : names;
+            this.state = base.state;
+            this.playing = base.playing;
+            this.elapsedMs = base.elapsedMs;
+            this.durationMs = base.durationMs;
+            this.volume = base.volume;
+            this.audibleRange = base.audibleRange;
+            this.mode = base.mode;
+            this.tracks = Collections.unmodifiableList(new ArrayList<String>(safe));
+            this.current = safe.isEmpty()
+                ? 0 : Math.max(0, Math.min(base.current, safe.size() - 1));
+            this.operator = base.operator;
+            this.receivedAtTick = base.receivedAtTick;
+            this.packetAgeTicks = base.packetAgeTicks;
+            this.msUntilStartAtReceive = base.msUntilStartAtReceive;
+            this.receivedAtWallClock = base.receivedAtWallClock;
+        }
     }
+
+    /** 一个方块的名单缓存：版本 + 已收到的部分。 */
+    private static final class TrackList {
+        int version;
+        /** 服务端说一共有几首；-1 = 还没收到任何一批（此时不算"完整"，也就不会挡住请求）。 */
+        int total = -1;
+        final List<String> names = new ArrayList<String>();
+        /** 已经为哪个版本发过请求；{@code -1} = 没发过。 */
+        int requestedVersion = -1;
+        long requestedAtMs;
+
+        boolean complete() {
+            return total >= 0 && names.size() >= total;
+        }
+    }
+
+    /** 同版本请求的最小间隔：丢包/畸形批次之后靠它重试，又不至于每收到一份快照就发一条。 */
+    private static final long LIST_RETRY_MS = 2000L;
 
     /** 上限：一个存档玩久了会路过大几百个方块，不封顶就是慢性泄漏（每条几百字节，但只增不减）。 */
     private static final int MAX_ENTRIES = 512;
@@ -123,6 +180,8 @@ public final class ClientSpeakerCache {
     private static final long STALE_MS = 5L * 60L * 1000L;
 
     private static final Map<BlockPos, Snapshot> CACHE = new ConcurrentHashMap<BlockPos, Snapshot>();
+    /** 每个方块的名单缓存（按 {@code listVersion} 拼装）。与快照分开淘汰：名单大、但复用率高。 */
+    private static final Map<BlockPos, TrackList> LISTS = new ConcurrentHashMap<BlockPos, TrackList>();
 
     private ClientSpeakerCache() {
     }
@@ -135,15 +194,90 @@ public final class ClientSpeakerCache {
      * {@code ConcurrentHashMap} 不是为跨线程写，而是为：主线程每帧读、tick 里淘汰，不想到处加锁。
      */
     public static void accept(PacketSpeakerState message) {
-        BlockPos pos = message.getPos();
+        BlockPos key = message.getPos().toImmutable();
         long now = Minecraft.getMinecraft().world == null
             ? 0L
             : Minecraft.getMinecraft().world.getTotalWorldTime();
-        CACHE.put(pos.toImmutable(), new Snapshot(message.getState(), message.isPlaying(),
+        CACHE.put(key, new Snapshot(message.getState(), message.isPlaying(),
             message.getElapsedMs(), message.getDurationMs(), message.getCurrent(),
             message.getVolume(), message.getAudibleRange(), PlayMode.byOrdinal(message.getMode()),
-            message.tracks(), now, message.getServerTick(), message.getAnchorTick(), message.getOperator()));
+            namesFor(key), now, message.getServerTick(),
+            message.getAnchorTick(), message.getOperator()));
+        requestListIfStale(key, message.getListVersion());
         evictIfNeeded();
+    }
+
+    /**
+     * 接收到一批名单（{@link PacketSpeakerList}）。
+     *
+     * <p>拼接规则：{@code offset} 必须正好接在已收到的尾部。对不上（丢批 / 版本换了 / 乱序）
+     * 就把这份作废、清空重来，并立刻重拉一次——否则会一直停在"半个名单"。
+     */
+    public static void acceptList(PacketSpeakerList message) {
+        if (message == null || message.getPos() == null) {
+            return;
+        }
+        BlockPos key = message.getPos().toImmutable();
+        TrackList list = LISTS.get(key);
+        if (list == null || list.version != message.version()) {
+            list = new TrackList();
+            list.version = message.version();
+            list.total = message.total();
+            LISTS.put(key, list);
+        }
+        // 拼装规则在 TrackListAssembly（纯逻辑 + 单测）：offset 必须接在尾部，否则整份作废
+        TrackListAssembly.Result result =
+            TrackListAssembly.accept(message.total(), message.offset(), message.names(), list.names);
+        if (!result.accepted()) {
+            // 拼接不上：整份作废，从头再要。留半个名单比没有更难查
+            list.names.clear();
+            list.total = Math.max(0, message.total());
+            list.requestedVersion = -1;
+            requestListIfStale(key, list.version);
+            return;
+        }
+        list.names.clear();
+        list.names.addAll(result.names());
+        if (result.complete()) {
+            Snapshot current = CACHE.get(key);
+            if (current != null) {
+                CACHE.put(key, current.withTracks(list.names));
+            }
+        }
+    }
+
+    /**
+     * 手上这份名单能不能用。
+     *
+     * <p>版本对上用新的；版本没对上但手上有旧的，**先沿用旧的**——换成空表会让
+     * {@code Snapshot.currentTrack()} 立刻变成 null，播放引擎会当成"没有可播曲目"而中断。
+     * 旧名单最多错一个网络来回（下一次 {@link PacketSpeakerList} 就到）。
+     */
+    private static List<String> namesFor(BlockPos pos) {
+        TrackList list = LISTS.get(pos);
+        // 版本对不上也先沿用旧名单（见上面的说明）：宁可显示错一个名字，也不让播放中断
+        return list == null ? Collections.<String>emptyList() : list.names;
+    }
+
+    /** 版本不对就发一条 {@code REQUEST_LIST}；同一版本 2 秒内不重复发。 */
+    private static void requestListIfStale(BlockPos pos, int version) {
+        if (version <= 0) {
+            return;
+        }
+        TrackList list = LISTS.get(pos);
+        if (list != null && list.version == version && list.complete()) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        if (list != null && list.requestedVersion == version
+            && nowMs - list.requestedAtMs < LIST_RETRY_MS) {
+            return;
+        }
+        TrackList target = list == null ? new TrackList() : list;
+        target.requestedVersion = version;
+        target.requestedAtMs = nowMs;
+        LISTS.put(pos, target);
+        ModNetwork.sendToServer(PacketSpeakerAction.requestList(pos));
     }
 
     public static Snapshot get(BlockPos pos) {
@@ -179,12 +313,14 @@ public final class ClientSpeakerCache {
             TileEntity raw = world.getTileEntity(pos);
             if (!(raw instanceof SpeakerTileEntity)) {
                 CACHE.remove(pos);
+                LISTS.remove(pos);
             }
         }
     }
 
     public static void clear() {
         CACHE.clear();
+        LISTS.clear();
     }
 
     /**
@@ -207,6 +343,7 @@ public final class ClientSpeakerCache {
         }
         if (CACHE.size() > MAX_ENTRIES) {
             CACHE.clear();
+            LISTS.clear();
         }
     }
 }

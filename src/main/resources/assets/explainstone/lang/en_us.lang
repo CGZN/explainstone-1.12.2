@@ -29,6 +29,7 @@ gui.explainstone.send.nochange=Nothing to send: the draft already matches this b
 gui.explainstone.simple.need_one=Check at least one track first: an empty 'Send and play' would clear the list and play nothing
 gui.explainstone.status.cached=cached
 gui.explainstone.status.pending=not downloaded
+gui.explainstone.status.gone=not in catalog
 gui.explainstone.waiting_catalog=Waiting for the server's audio file list...
 
 # ---- Chat and hints (/es, block right-click, server replies; rendered by each client) ----
