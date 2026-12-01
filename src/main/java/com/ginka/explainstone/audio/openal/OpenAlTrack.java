@@ -1,0 +1,281 @@
+package com.ginka.explainstone.audio.openal;
+
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayDeque;
+
+import org.lwjgl.BufferUtils;
+import org.lwjgl.openal.AL10;
+import org.lwjgl.openal.AL11;
+
+import com.ginka.explainstone.audio.AudioException;
+import com.ginka.explainstone.audio.AudioTrack;
+import com.ginka.explainstone.audio.PcmSource;
+import com.ginka.explainstone.playback.SkipBudget;
+
+/**
+ * 一路自建的 OpenAL 流式音源：解码在 {@link ChunkProducer} 里跑，这里只做"把块塞进 AL"。
+ *
+ * <p><b>为什么自己建声源</b>：1.12.2 的 {@code ISound} 做不到两件必需的事——
+ * <b>暂停保留进度</b>与<b>按位置起播</b>。0.7.3–0.7.7 反复修补却修不掉的就是这两件。
+ *
+ * <p><b>位置怎么算</b>：AL 的 {@code AL_SAMPLE_OFFSET} 只给"当前 buffer 内的偏移"，
+ * 所以自己维护 {@code playedFrames}：每个被回收的 buffer 把它含的帧数累加进去。
+ * 位置 = (playedFrames + 当前偏移) / 采样率。**为了对齐而解码丢弃的那些帧也算进去**——
+ * 那是听众在这首歌里真实走过的距离，少报一段就会让对账一直认为本机落后。
+ *
+ * <p><b>坐标</b>：绝对坐标 + {@code AL_ROLLOFF_FACTOR=0}。距离衰减由上层自己算（要乘方块音量
+ * 与增益预算，AL 那套曲线对不上），这里只借 AL 的听者坐标系做左右/前后定位。
+ *
+ * <p>线程：除构造函数与 {@link #close()} 外，都必须在客户端主线程调用。
+ */
+public final class OpenAlTrack implements AudioTrack {
+
+    /** 4 个 buffer 轮转：太少会饿死（卡顿），太多则暂停后还会继续放几百毫秒。 */
+    private static final int BUFFER_COUNT = 4;
+    /** 兜底上限，防止预算算错把耳朵炸掉。 */
+    private static final float MAX_GAIN = 8.0F;
+
+    private final int source;
+    private final int[] bufferIds = new int[BUFFER_COUNT];
+    private final boolean[] inUse = new boolean[BUFFER_COUNT];
+    /** 入队/出队用的单元素缓冲：每块都 new 一个会不停产生短命对象。 */
+    private final IntBuffer scratchId = BufferUtils.createIntBuffer(1);
+    /** 复用的直接缓冲：{@code alBufferData} 会立刻拷走数据，所以可以重复使用。 */
+    private ByteBuffer payloadScratch;
+
+    /** 每个已入队 buffer 的帧数，按入队顺序；回收时同步丢弃。 */
+    private final ArrayDeque<Integer> queuedFrames = new ArrayDeque<Integer>();
+    private final ChunkProducer producer;
+
+    private final int channels;
+    private final int sampleRate;
+    private final int bytesPerFrame;
+    private final int format;
+
+    /** 已经"走过"的帧数：回收的 buffer + 解码丢弃的部分。 */
+    private long playedFrames;
+    private float gain = Float.NaN;
+    private boolean paused;
+    private boolean disposed;
+
+    OpenAlTrack(PcmSource pcm, long startMs) throws AudioException {
+        int sourceChannels = pcm.channels();
+        if (sourceChannels != 1 && sourceChannels != 2) {
+            pcm.close();
+            throw new AudioException(AudioException.Kind.UNSUPPORTED,
+                "只支持单声道或立体声，收到 " + sourceChannels + " 声道");
+        }
+        this.channels = sourceChannels;
+        this.sampleRate = Math.max(1, pcm.sampleRate());
+        this.bytesPerFrame = channels * 2;
+        this.format = channels == 1 ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16;
+
+        int sourceId;
+        try {
+            sourceId = AL10.alGenSources();
+            IntBuffer ids = BufferUtils.createIntBuffer(BUFFER_COUNT);
+            AL10.alGenBuffers(ids);
+            for (int i = 0; i < BUFFER_COUNT; i++) {
+                bufferIds[i] = ids.get(i);
+            }
+            AL10.alSourcei(sourceId, AL10.AL_SOURCE_RELATIVE, AL10.AL_FALSE);
+            // 距离衰减归上层自己算：这里把引擎的衰减关掉，只保留方位
+            AL10.alSourcef(sourceId, AL10.AL_ROLLOFF_FACTOR, 0.0F);
+            AL10.alSourcef(sourceId, AL10.AL_GAIN, 0.0F);
+        } catch (RuntimeException e) {
+            pcm.close();
+            throw new AudioException(AudioException.Kind.UNAVAILABLE, "创建 OpenAL 声源失败：" + e, e);
+        }
+        this.source = sourceId;
+        this.producer = new ChunkProducer(pcm, startMs);
+    }
+
+    // ------------------------------------------------------------------ 播放
+
+    @Override
+    public void pump() {
+        if (disposed) {
+            return;
+        }
+        recycle();
+        while (true) {
+            int slot = freeSlot();
+            if (slot < 0) {
+                return;
+            }
+            // 解码队列空着就先算了，下一 tick 再来；不要在这里等，客户端主线不能停
+            byte[] chunk = producer.poll();
+            if (chunk == null) {
+                return;
+            }
+            if (!upload(slot, chunk)) {
+                return;
+            }
+            queuedFrames.add(Integer.valueOf(chunk.length / bytesPerFrame));
+        }
+    }
+
+    @Override
+    public void play() {
+        if (disposed) {
+            return;
+        }
+        paused = false;
+        if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
+            AL10.alSourcePlay(source);
+        }
+    }
+
+    @Override
+    public void pause() {
+        if (disposed || paused) {
+            return;
+        }
+        paused = true;
+        // 用 AL 的 pause 而不是把增益设 0：后者只是静音，声源还在往前走，
+        // 暂停十分钟回来就发现曲子已经播到一半了。
+        AL10.alSourcePause(source);
+    }
+
+    @Override
+    public void setGain(float gain) {
+        if (disposed) {
+            return;
+        }
+        float safe = Math.max(0f, Math.min(MAX_GAIN, gain));
+        if (!Float.isNaN(this.gain) && Math.abs(safe - this.gain) < 1.0E-4f) {
+            return;
+        }
+        this.gain = safe;
+        AL10.alSourcef(source, AL10.AL_GAIN, safe);
+    }
+
+    @Override
+    public void setPosition(double x, double y, double z) {
+        if (disposed) {
+            return;
+        }
+        AL10.alSource3f(source, AL10.AL_POSITION, (float) x, (float) y, (float) z);
+    }
+
+    @Override
+    public long positionMs() {
+        if (disposed) {
+            return 0L;
+        }
+        // AL_SAMPLE_OFFSET 在 AL11 里（AL10 只有字节偏移），队列源用样本偏移才准
+        int offset = AL10.alGetSourcei(source, AL11.AL_SAMPLE_OFFSET);
+        long frames = playedFrames + Math.max(0, offset);
+        return frames * 1000L / sampleRate;
+    }
+
+    @Override
+    public boolean isFinished() {
+        return producer.isFinished() && queuedFrames.isEmpty() && isStopped();
+    }
+
+    @Override
+    public long skipForward(long millis) {
+        if (disposed) {
+            return 0L;
+        }
+        long remaining = Math.max(0L, millis);
+        while (remaining > 0L) {
+            byte[] chunk = producer.poll();
+            if (chunk == null) {
+                // 文件已到尽头就没有可丢的了；否则是解码跟不上，下个 tick 接着丢
+                return producer.isFinished() ? 0L : remaining;
+            }
+            long chunkMs = SkipBudget.millisOf(chunk.length, channels, sampleRate);
+            // 丢掉的部分**算进位置**：听众确实走过了这段时间
+            playedFrames += chunk.length / bytesPerFrame;
+            remaining -= Math.max(1L, chunkMs);
+        }
+        return 0L;
+    }
+
+    @Override
+    public void close() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        producer.close();
+        try {
+            AL10.alSourceStop(source);
+            AL10.alSourcei(source, AL10.AL_BUFFER, 0);
+            IntBuffer ids = BufferUtils.createIntBuffer(BUFFER_COUNT);
+            for (int id : bufferIds) {
+                ids.put(id);
+            }
+            ids.flip();
+            AL10.alDeleteBuffers(ids);
+            AL10.alDeleteSources(source);
+        } catch (RuntimeException e) {
+            // context 已经被关掉（退出游戏）：没什么可还的了
+        }
+        queuedFrames.clear();
+    }
+
+    // ------------------------------------------------------------------ AL 细节
+
+    private int freeSlot() {
+        for (int i = 0; i < BUFFER_COUNT; i++) {
+            if (!inUse[i]) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 把一块 PCM 传给 AL 并排进声源。 */
+    private boolean upload(int slot, byte[] data) {
+        try {
+            if (payloadScratch == null || payloadScratch.capacity() < data.length) {
+                payloadScratch = BufferUtils.createByteBuffer(Math.max(data.length, 64 * 1024));
+            }
+            payloadScratch.clear();
+            payloadScratch.put(data, 0, data.length);
+            payloadScratch.flip();
+            AL10.alBufferData(bufferIds[slot], format, payloadScratch, sampleRate);
+
+            scratchId.clear();
+            scratchId.put(0, bufferIds[slot]);
+            AL10.alSourceQueueBuffers(source, scratchId);
+            inUse[slot] = true;
+            return true;
+        } catch (RuntimeException e) {
+            // context 没了（退出游戏/换设备）：静默停下，下一 tick 由上层决定要不要重建
+            disposed = true;
+            return false;
+        }
+    }
+
+    /** 回收已播完的 buffer，并把它们的帧数记账。 */
+    private void recycle() {
+        int processed = AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED);
+        while (processed-- > 0) {
+            scratchId.clear();
+            AL10.alSourceUnqueueBuffers(source, scratchId);
+            int id = scratchId.get(0);
+            for (int i = 0; i < BUFFER_COUNT; i++) {
+                if (bufferIds[i] == id) {
+                    inUse[i] = false;
+                    break;
+                }
+            }
+            Integer frames = queuedFrames.poll();
+            if (frames != null) {
+                playedFrames += frames.intValue();
+            }
+        }
+    }
+
+    private boolean isStopped() {
+        if (disposed) {
+            return true;
+        }
+        return AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) == AL10.AL_STOPPED;
+    }
+}

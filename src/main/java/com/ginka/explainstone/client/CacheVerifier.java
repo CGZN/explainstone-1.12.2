@@ -8,8 +8,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
-import com.ginka.explainstone.client.audio.PcmCache;
-import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.client.TrackAnalysisCache;
+import com.ginka.explainstone.client.SpeakerPlayback;
 import com.ginka.explainstone.media.Hasher;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.util.Log;
@@ -172,8 +172,8 @@ public final class CacheVerifier {
             return;
         }
         // 解码失败标记与已算出的峰值/时长都基于旧内容，必须整表作废
-        PcmCache.clear();
-        PlaybackEngine.requestScan();
+        TrackAnalysisCache.clear();
+        SpeakerPlayback.requestScan();
         FileFetcher.refetch(track);
         done(result, false);
     }

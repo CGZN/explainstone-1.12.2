@@ -101,6 +101,27 @@ public final class SpeakerShape {
         }, quarterTurns);
     }
 
+    /**
+     * 颂美铃（壁挂薄片）朝北时的外包，单位 1/16 格，取自
+     * {@code models/block/songmelyn_block.json} 的 elements：
+     * 后板 x 2.0–14.0 / y 1.6–14.8 / z 14.6–15.9，前面板 x 1.6–14.4 / y 1.2–15.2 / z 11.2–14.6，
+     * 铭牌 x 6.6–9.4 / y 12.1–14.9 / z 10.8–11.22（铭牌是正面凸出的那一条，z 到 10.8）。
+     *
+     * <p>三者取并集：x 1.6–14.4、y 1.2–15.2、z 10.8–15.9。**z 下界 10.8 是有意义的**——
+     * 旧版硬编码成 11.0，铭牌凸出的那 0.2/16 就落在判定框外面，正面上一条点不到。
+     */
+    private static final double[] WALL_NORTH = { 1.6, 1.2, 10.8, 14.4, 15.2, 15.9 };
+
+    /**
+     * 颂美铃的单个薄片盒（它只有一层，不像讲解石分四层台阶）。
+     *
+     * <p>朝向换算与 {@link #levels(int)} 完全同一套：{@code blockstate} 的 {@code y} 顺时针，
+     * 朝北时贴着 z 大侧、正面朝 z 小侧。
+     */
+    public static double[] wallBounds(int quarterTurns) {
+        return rotate(toBlocks(WALL_NORTH), quarterTurns);
+    }
+
     /** 1/16 格 → 格。 */
     private static double[] toBlocks(double[] sixteenths) {
         return new double[] {

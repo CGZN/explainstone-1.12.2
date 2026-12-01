@@ -8,7 +8,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
-import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.client.SpeakerPlayback;
 import com.ginka.explainstone.playback.PlaybackState;
 
 /**
@@ -122,7 +122,7 @@ public class PacketSyncState implements IMessage {
             Minecraft.getMinecraft().addScheduledTask(new Runnable() {
                 @Override
                 public void run() {
-                    PlaybackEngine.acceptSync(message);
+                    SpeakerPlayback.acceptSync(message);
                 }
             });
             return null;

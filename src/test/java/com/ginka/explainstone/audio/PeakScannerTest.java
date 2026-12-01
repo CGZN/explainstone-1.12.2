@@ -1,4 +1,4 @@
-package com.ginka.explainstone.client.audio;
+package com.ginka.explainstone.audio;
 
 import static org.junit.Assert.assertEquals;
 

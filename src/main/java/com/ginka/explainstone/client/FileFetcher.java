@@ -12,8 +12,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.ginka.explainstone.client.audio.PcmCache;
-import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.client.TrackAnalysisCache;
+import com.ginka.explainstone.client.SpeakerPlayback;
 import com.ginka.explainstone.download.DownloadJob;
 import com.ginka.explainstone.logic.RetryBackoff;
 import com.ginka.explainstone.media.Hasher;
@@ -427,9 +427,9 @@ public final class FileFetcher {
         // 成功取回：连续失败计数清零，否则一首歌偶尔失败几次会被后面的成功掩盖成全好，
         // 而"停手"那一步又会因为旧计数提前触发
         FAILURES.remove(job.track);
-        PcmCache.clear();
+        TrackAnalysisCache.clear();
         // 不再 `TrackLibrary.rescan()`：缓存目录不参与"本地曲源"的扫描，引擎按 id 直接找得到它
-        PlaybackEngine.requestScan();
+        SpeakerPlayback.requestScan();
         // 成功也只在日志里留一行：取回一首歌是后台常态，而玩家已经能听见声音了
         Log.info("曲目已从服务端取回：id=" + job.id.shortHex()
             + " name=" + job.track

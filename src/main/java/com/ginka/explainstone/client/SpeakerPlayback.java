@@ -1,4 +1,4 @@
-package com.ginka.explainstone.client.audio;
+package com.ginka.explainstone.client;
 
 import java.io.File;
 import java.io.IOException;
@@ -11,12 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.ginka.explainstone.audio.AudioBackend;
+import com.ginka.explainstone.audio.AudioException;
+import com.ginka.explainstone.audio.AudioTrack;
+import com.ginka.explainstone.audio.TrackAnalysis;
 import com.ginka.explainstone.block.SpeakerBlock;
-import com.ginka.explainstone.client.CacheVerifier;
-import com.ginka.explainstone.client.ClientSpeakerCache;
-import com.ginka.explainstone.client.ClientSuspension;
-import com.ginka.explainstone.client.FileFetcher;
-import com.ginka.explainstone.client.TrackLibrary;
 import com.ginka.explainstone.logic.GainBudget;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketSpeakerAction;
@@ -24,7 +23,6 @@ import com.ginka.explainstone.net.PacketSyncRequest;
 import com.ginka.explainstone.net.PacketSyncState;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.playback.SeekPlan;
-import com.ginka.explainstone.playback.SkipBudget;
 import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
 import com.ginka.explainstone.util.Log;
@@ -40,11 +38,21 @@ import net.minecraft.util.SoundCategory;
 import net.minecraft.util.math.BlockPos;
 
 /**
- * 客户端播放引擎（A3）：扫描方块 → 按曲目分组 → 增益预算 → 驱动自建 AL 源。
+ * 客户端播放调度：扫描方块 → 按曲目分组 → 增益预算 → 驱动音频层。
  *
- * <p>它替代了 0.7.x 的 {@code AudioManager}，差别只有一句话：**声源是我们自己的**
- * （{@link AlStreamSource}），所以能暂停、能按位置起播、能读到"真正播到哪"。
- * 这三件事正是 0.7.3–0.7.7 反复修补却修不掉的东西。
+ * <p><b>它不认识 OpenAL</b>。出声这件事全交给 {@link AudioBackend} /
+ * {@link AudioTrack}：缓冲区几个、怎么算播到第几毫秒、暂停用哪种手段，这里一概不知道。
+ * 反过来，音频层也不认识方块、网络与界面——**两边只通过接口说话**，这样换后端（或者以后再写
+ * 一遍播放层）不需要动这个类一行。
+ *
+ * <p>职责范围（都在这一层，都不该下沉到音频层）：
+ * <ul>
+ *   <li>哪些方块在响、扫多大半径（{@link #scan}）；</li>
+ *   <li>曲目从哪来——**优先服务端快照**，方块实体的 NBT 只作兜底（D.21 / D.28）；</li>
+ *   <li>多块叠加的增益预算（{@link GainBudget}）与距离衰减；</li>
+ *   <li>Esc 挂起与恢复（决策 AC）、5 秒对账（决策 W）、曲末自愈（决策 N）；</li>
+ *   <li>与网络、界面、粒子的所有往来。</li>
+ * </ul>
  *
  * <p><b>增益</b>（决策 Z）：
  * <pre>
@@ -53,18 +61,16 @@ import net.minecraft.util.math.BlockPos;
  *   g_t     = GainBudget(√P_track · RECORDS音量, 各曲峰值)
  * </pre>
  * 方块音量走平方曲线（等响度近似）；距离衰减线性；多曲叠加由 {@link GainBudget} 按素材峰值压。
- * 自建源的增益上限是 8 倍（{@link AlStreamSource}），不再受引擎"钳在 1.0"的限制，
- * 所以 {@code HEADROOM} 从 0.6 放回 1.0。
  *
- * <p><b>同一曲目只开一个源</b>：两块方块播同一首时共享一个 AL 源，增益按功率和算；
+ * <p><b>同一曲目只开一个源</b>：两块方块播同一首时共享一路 {@link AudioTrack}，增益按功率和算；
  * 各开一个会变成"两个独立的歌"——0.7.0 的踩坑（相位抵消 + 响度翻倍）。
  *
- * <p><b>晚到 / 走近 / 重连</b>：建源时直接 {@code seek} 到方块实体给出的已播毫秒
+ * <p><b>晚到 / 走近 / 重连</b>：建源时直接 seek 到方块实体给出的已播毫秒
  * （{@code tile.elapsedTicks(now) × 50}），所以从正确的位置出声，而不是曲首。
  *
  * <p>线程：全部在客户端主线程调用（{@link #tick()} 挂在客户端 tick 事件上）。
  */
-public final class PlaybackEngine {
+public final class SpeakerPlayback {
 
     /** 扫描周期（tick）。操作后立即重扫（{@link #requestScan()}），最长等待 5 tick。 */
     private static final int SCAN_INTERVAL = 5;
@@ -84,6 +90,9 @@ public final class PlaybackEngine {
     private static final int FINISHED_GRACE_TICKS = 40;
     /** 空组诊断的最小间隔（tick）。 */
     private static final int DIAG_INTERVAL = 40;
+
+    /** 音频后端。由 {@link #install} 注入，之后只读。 */
+    private static AudioBackend backend;
 
     private static int scanCooldown;
     private static final List<BlockPos> SPEAKERS = new ArrayList<BlockPos>();
@@ -114,7 +123,19 @@ public final class PlaybackEngine {
     private static WeakReference<WorldClient> lastSyncWorld = new WeakReference<WorldClient>(null);
     private static long lastEmptyDiagTick = Long.MIN_VALUE / 2L;
 
-    private PlaybackEngine() {
+    private SpeakerPlayback() {
+    }
+
+    /**
+     * 装上音频后端。**必须在第一次 {@link #tick()} 之前**（{@code ClientSetup#init}）。
+     *
+     * <p>用注入而不是在这里 new：这个类不该知道"声音最后由谁放"，测试与换后端也都不需要改它。
+     */
+    public static void install(AudioBackend audioBackend) {
+        if (audioBackend == null) {
+            throw new IllegalArgumentException("音频后端不能为空");
+        }
+        backend = audioBackend;
     }
 
     /**
@@ -125,7 +146,7 @@ public final class PlaybackEngine {
      * 所以这里**不需要目录参数**，只做"旧解码结果作废"这一件事。
      */
     public static void onTrackDirChanged() {
-        PcmCache.clear();
+        TrackAnalysisCache.clear();
     }
 
     /** 玩家在界面上点了按钮之后调一次：立刻重扫，不等 5 tick。 */
@@ -187,7 +208,7 @@ public final class PlaybackEngine {
         double range = snapshot != null ? snapshot.audibleRange : tile.getAudibleRange();
         String track = currentTrackOf(pos, tile);
         Group group = GROUPS.get(track);
-        if (group != null && group.source != null && group.members.contains(pos)) {
+        if (group != null && group.audio != null && group.members.contains(pos)) {
             return Audible.AUDIBLE;
         }
         if (group != null && group.isFinished()) {
@@ -218,16 +239,16 @@ public final class PlaybackEngine {
         }
         // 曲目同样以快照为准：用 TE 的副本会在换歌瞬间查不到组，进度条就"消失"一次
         Group group = GROUPS.get(currentTrackOf(pos, (SpeakerTileEntity) tile));
-        if (group == null || group.source == null) {
+        if (group == null || group.audio == null) {
             return -1L;
         }
-        return group.source.positionMs();
+        return group.audio.positionMs();
     }
 
     public static int activeCount() {
         int count = 0;
         for (Group group : GROUPS.values()) {
-            if (group.source != null) {
+            if (group.audio != null) {
                 count++;
             }
         }
@@ -281,6 +302,9 @@ public final class PlaybackEngine {
     // ------------------------------------------------------------------ tick
 
     public static void tick() {
+        if (backend == null) {
+            return; // 初始化还没走到（理论上不会发生）
+        }
         Minecraft minecraft = Minecraft.getMinecraft();
         if (minecraft.world == null || minecraft.player == null) {
             stopAll();
@@ -321,8 +345,8 @@ public final class PlaybackEngine {
     /** Esc：所有自建源一起暂停（保留位置），并把"本来在响"的方块记进挂起集合。 */
     private static void suspendSources() {
         for (Group group : GROUPS.values()) {
-            if (group.source != null) {
-                group.source.pause();
+            if (group.audio != null) {
+                group.audio.pause();
                 for (BlockPos pos : group.members) {
                     ClientSuspension.suspend(pos);
                 }
@@ -331,7 +355,7 @@ public final class PlaybackEngine {
     }
 
     /**
-     * 关掉菜单回到游戏（决策 AC）：不直接 {@code alSourcePlay}，而是**先要快照**。
+     * 关掉菜单回到游戏（决策 AC）：不直接继续播，而是**先要快照**。
      *
      * <p>Esc 期间服务端照播，别人还可能换歌、暂停——本设备那份旧快照（和旧位置）已经不可信。
      * 这里把涉及方块的快照作废、逐个请求一份新的，并记下截止 tick；快照到达后
@@ -417,7 +441,7 @@ public final class PlaybackEngine {
                 // 刚进服 / 中途走进来 / 从存档重进：手上没有快照，**先不出声**，等它（最多 60 tick）。
                 //
                 // 以前这里是"先按方块实体的列表从 0 起播，位置由快照纠正"——但根本没有东西会纠正：
-                // Group 建好源之后只按本地时钟往前跑，快照晚到也不会 seek。实测（H2）重进时有几率
+                // 组建好源之后只按本地时钟往前跑，快照晚到也不会 seek。实测（H2）重进时有几率
                 // 打出 `建源 … from=0ms`，然后就一直从头发声到这首放完；暂停再播才对齐。
                 // 宁可晚 1 秒出声，也不要错位一整首。
                 armSnapshotWait(pos, now);
@@ -529,7 +553,7 @@ public final class PlaybackEngine {
             return;
         }
         Group group = groupAt(pos);
-        if (group == null || group.source == null) {
+        if (group == null || group.audio == null) {
             return;
         }
         SYNC_NEXT_AT.put(pos, now + SYNC_INTERVAL_TICKS);
@@ -543,7 +567,7 @@ public final class PlaybackEngine {
      * 收到权威进度：**只在这里决定要不要动声源**。
      *
      * <p>分级交给 {@link SeekPlan}：偏差 ≤750ms 只改界面数字；往前追用解码丢弃；
-     * 往回退只能重开文件（AL 的源没有"倒退"）。三种都由决策 W 定，这里只负责执行。
+     * 往回退只能重开文件（声源没有"倒退"）。三种都由决策 W 定，这里只负责执行。
      */
     public static void acceptSync(PacketSyncState message) {
         BlockPos pos = message.getPos();
@@ -552,7 +576,7 @@ public final class PlaybackEngine {
             return; // 过期回包：网络抖动时前一次可能比后一次晚到
         }
         Group group = groupAt(pos);
-        if (group == null || group.source == null) {
+        if (group == null || group.audio == null) {
             return; // 还没建源：起播等待期里不要乱动
         }
         Minecraft minecraft = Minecraft.getMinecraft();
@@ -582,28 +606,15 @@ public final class PlaybackEngine {
         group.pendingSkipMs = 0L;
     }
 
-    /** 从流里解码丢弃，直到补上 {@code pendingSkipMs}。 */
-    private static void skipForward(Group group) {
-        while (group.pendingSkipMs > 0L) {
-            byte[] chunk = group.stream.pollChunk();
-            if (chunk == null) {
-                group.pendingSkipMs = 0L;
-                return;
-            }
-            long ms = SkipBudget.millisOf(chunk.length, group.stream.channels(),
-                group.stream.sampleRate());
-            group.pendingSkipMs -= Math.max(1L, ms);
-        }
-    }
-
-    /** 让一个分组在 AL 里有一个在播的源，并跟上当前增益与位置。 */
+    /** 让一个分组在音频层里有一路在播的流，并跟上当前增益与位置。 */
     private static void drive(Group group, float gain) {
         reportDurationIfNeeded(group);
         group.gain = gain;
 
-        // 对账判定"落后太多"时先解码丢弃差额，而不是重建声源（决策 W）
-        if (group.pendingSkipMs > 0L && group.source != null && group.stream != null) {
-            skipForward(group);
+        // 对账判定"落后太多"时先解码丢弃差额，而不是重建声源（决策 W）。
+        // 丢不掉的部分（解码跟不上）留在 pendingSkipMs 里，下个 tick 继续。
+        if (group.pendingSkipMs > 0L && group.audio != null) {
+            group.pendingSkipMs = group.audio.skipForward(group.pendingSkipMs);
         }
 
         // 文件可能是**后到的**（多人下这首刚从服务端下载下来）：每 tick 重查一次，
@@ -616,7 +627,7 @@ public final class PlaybackEngine {
             return;
         }
 
-        if (group.source == null) {
+        if (group.audio == null) {
             if (gain <= 0f) {
                 // 音量为 0 就不建源：建了也只是白占 AL 资源
                 blocked(group, "增益为 0（方块音量或唱片机分类音量为 0）");
@@ -627,17 +638,16 @@ public final class PlaybackEngine {
             }
         }
 
-        group.source.recycle();
-        fill(group.source, group.stream);
-        group.source.setGain(gain);
-        group.source.setPosition(group.dominant.getX() + 0.5D, group.dominant.getY() + 0.5D,
+        group.audio.pump();
+        group.audio.setGain(gain);
+        group.audio.setPosition(group.dominant.getX() + 0.5D, group.dominant.getY() + 0.5D,
             group.dominant.getZ() + 0.5D);
         if (!escSuspended) {
-            group.source.play();
+            group.audio.play();
         }
 
         // 曲末：单曲循环就从头再来，否则等服务器换歌（决策 N）
-        if (group.stream.isFinished() && group.source.isDrained() && group.source.isStopped()) {
+        if (group.audio.isFinished()) {
             if (group.repeatOne) {
                 group.restart();
                 group.finishedTicks = 0;
@@ -660,52 +670,45 @@ public final class PlaybackEngine {
         group.finishedTicks = 0;
     }
 
-    /** 建流 + 建源，并 seek 到"这一组已经播了多少"。 */
+    /** 开一路播放流，并 seek 到"这一组已经播了多少"。 */
     private static boolean open(Group group) {
+        long durationMs = durationMsOf(group);
+        // 起播点落在曲末附近就从 0 开始（见 SeekPlan.restartTarget 的说明）。
+        // 没有这条，一次算错的 elapsed 会让"建源即播完"，表现正好是"点了播放没声音"。
+        long startMs = SeekPlan.restartTarget(group.elapsedMs, durationMs);
+        if (startMs != group.elapsedMs) {
+            Log.debug("曲目「" + group.track + "」起播点 "
+                + group.elapsedMs + "ms 落在曲末（时长 " + durationMs + "ms），改从头播");
+        }
+        group.startOffsetMs = startMs;
         try {
-            // 起播点落在曲末附近就从 0 开始（见 SeekPlan.restartTarget 的说明）。
-            // 没有这条，一次算错的 elapsed 会让"建源即播完"，表现正好是"点了播放没声音"。
-            long durationMs = durationMsOf(group);
-            long startMs = SeekPlan.restartTarget(group.elapsedMs, durationMs);
-            if (startMs != group.elapsedMs) {
-                Log.debug("曲目「" + group.track + "」起播点 "
-                    + group.elapsedMs + "ms 落在曲末（时长 " + durationMs + "ms），改从头播");
-            }
-            group.startOffsetMs = startMs;
-            group.stream = new OggStream(group.file, startMs);
-            group.source = new AlStreamSource(group.stream.channels(), group.stream.sampleRate());
-            fill(group.source, group.stream);
+            group.audio = backend.openTrack(group.file, startMs);
+            group.audio.pump();
             Log.debug("建源 曲目「" + group.track + "」from=" + startMs
                 + "ms 成员=" + group.members.size());
             return true;
         } catch (IOException e) {
-            blocked(group, "打不开音频文件：" + e.getMessage());
-            // 打不开的若是缓存文件，说明盘上那份已不是它该有的内容（决策 AQ）
-            CacheVerifier.suspect(group.track, group.file);
+            blocked(group, "打不开音频文件：" + describe(e));
+            // 打不开的若是缓存文件，说明盘上那份已不是它该有的内容（决策 AQ）。
+            // 只有"内容解不开"才去怀疑文件；"这一版不支持"或读盘失败都不能删玩家的歌。
+            if (e instanceof AudioException && ((AudioException) e).isCorrupt()) {
+                CacheVerifier.suspect(group.track, group.file);
+            }
             group.dispose();
             return false;
         } catch (RuntimeException e) {
-            // AL 起不来（没声卡 / context 已销毁）时不要把客户端拖崩
+            // 声卡一侧彻底崩了时不要把客户端拖崩
             blocked(group, "创建音频源失败：" + e);
             group.dispose();
             return false;
         }
     }
 
-    /** 把流里现成的块喂进 AL，直到它的 buffer 满了。 */
-    private static void fill(AlStreamSource source, OggStream stream) {
-        if (source == null || stream == null) {
-            return;
+    private static String describe(Exception e) {
+        if (e instanceof AudioException) {
+            return e.getMessage();
         }
-        while (source.freeSlots() > 0) {
-            byte[] chunk = stream.pollChunk();
-            if (chunk == null) {
-                return;
-            }
-            if (!source.push(chunk, chunk.length)) {
-                return;
-            }
-        }
+        return e.toString();
     }
 
     /**
@@ -726,10 +729,10 @@ public final class PlaybackEngine {
 
     /** 时长上报：服务端手上没有文件，曲末推进需要它（现由 index.json 提供）。 */
     private static void reportDurationIfNeeded(Group group) {
-        if (group.reported || group.pcm == null || group.anchor == null) {
+        if (group.reported || group.analysis == null || group.anchor == null) {
             return;
         }
-        int ticks = Math.round(group.pcm.seconds() * 20.0F);
+        int ticks = Math.round(group.analysis.seconds() * 20.0F);
         if (ticks <= 0) {
             return;
         }
@@ -738,14 +741,14 @@ public final class PlaybackEngine {
     }
 
     private static void ensurePeak(Group group) {
-        if (group.pcm != null) {
+        if (group.analysis != null) {
             return;
         }
-        group.pcm = PcmCache.get(group.track);
-        if (group.pcm == null && !PcmCache.hasFailed(group.track)) {
+        group.analysis = TrackAnalysisCache.get(group.track);
+        if (group.analysis == null && !TrackAnalysisCache.hasFailed(group.track)) {
             File file = trackFile(group.track);
             if (file != null) {
-                PcmCache.request(group.track, file);
+                TrackAnalysisCache.request(group.track, file);
             }
         }
     }
@@ -804,7 +807,7 @@ public final class PlaybackEngine {
      * 还在等这块的快照吗。
      *
      * <p>截止 tick 之前返回 true（这一轮不建源、不出声）；超时后返回 false 并**把标记置成 -1**
-     * （别再 arm）——否则每 tick 都会重新开始等，Group 会从 {@code fresh} 里消失被回收，
+     * （别再 arm）——否则每 tick 都会重新开始等，组会从 {@code fresh} 里消失被回收，
      * 变成"永远不出声"。服务端一直不回包时退回"从 0 起播"，不能永久静音。
      */
     private static boolean waitingForSnapshot(BlockPos pos, long now) {
@@ -858,7 +861,7 @@ public final class PlaybackEngine {
 
     // ------------------------------------------------------------------ 内部类型
 
-    /** 同一曲目的所有在播方块共享一个 AL 源。 */
+    /** 同一曲目的所有在播方块共享一路音频流。 */
     private static final class Group {
         final String track;
         /** 音频文件；**可以为 null（后到）**：多人下这首是刚下载回来的，组可能比文件先存在。 */
@@ -870,7 +873,7 @@ public final class PlaybackEngine {
         float dominantAmplitude = -1f;
         BlockPos anchor;
         long elapsedMs;
-        /** 建源时的起播点（毫秒）：真实位置 = startOffsetMs + source.positionMs()。 */
+        /** 建源时的起播点（毫秒）：真实位置 = startOffsetMs + 音频流的已播位置。 */
         long startOffsetMs;
         /** 还差多少毫秒要从流里解码丢弃（对账判定"落后太多"时用，决策 W 要求不重建声源）。 */
         long pendingSkipMs;
@@ -885,9 +888,8 @@ public final class PlaybackEngine {
         /** 本组是否已经因为"放完却还在播"重来过一次（防死循环）。 */
         boolean restartedOnce;
 
-        PcmData pcm;
-        OggStream stream;
-        AlStreamSource source;
+        TrackAnalysis analysis;
+        AudioTrack audio;
 
         Group(String track) {
             this.track = track;
@@ -927,42 +929,34 @@ public final class PlaybackEngine {
             this.members.addAll(other.members);
         }
 
-        /** 真实播放位置（毫秒）：起播点 + 源自身已播的样本数。 */
+        /** 真实播放位置（毫秒）：起播点 + 音频流自己走过多远（含跳过的部分）。 */
         long enginePositionMs() {
-            long inSource = source == null ? 0L : source.positionMs();
-            return startOffsetMs + Math.max(0L, inSource);
+            long inTrack = audio == null ? 0L : audio.positionMs();
+            return startOffsetMs + Math.max(0L, inTrack);
         }
 
         boolean isFinished() {
-            return stream != null && stream.isFinished()
-                && source != null && source.isDrained() && source.isStopped();
+            return audio != null && audio.isFinished();
         }
 
-        /** 单曲循环：整个源重建，比自己 seek 更干净（缓冲区里不会有旧数据）。 */
+        /** 单曲循环：整路流重建，比自己 seek 更干净（缓冲区里不会有旧数据）。 */
         void restart() {
             dispose();
             elapsedMs = 0L;
         }
 
         float peak() {
-            return pcm == null ? 1.0F : pcm.peak;
+            return analysis == null ? 1.0F : analysis.peak;
         }
 
         long durationMs() {
-            if (pcm == null || pcm.seconds() <= 0f) {
-                return 0L;
-            }
-            return Math.round(pcm.seconds() * 1000f);
+            return analysis == null ? 0L : analysis.durationMs;
         }
 
         void dispose() {
-            if (source != null) {
-                source.dispose();
-                source = null;
-            }
-            if (stream != null) {
-                stream.close();
-                stream = null;
+            if (audio != null) {
+                audio.close();
+                audio = null;
             }
             blockedReason = null;
         }

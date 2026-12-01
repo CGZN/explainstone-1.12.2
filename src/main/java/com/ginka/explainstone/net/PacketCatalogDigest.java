@@ -5,9 +5,13 @@ import java.util.List;
 
 import com.ginka.explainstone.client.ClientCatalog;
 import com.ginka.explainstone.media.CatalogBatch;
+import com.ginka.explainstone.media.CatalogFilter;
+import com.ginka.explainstone.media.Capability;
+import com.ginka.explainstone.media.Codec;
 import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.server.CatalogStore;
+import com.ginka.explainstone.util.Log;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;
@@ -22,7 +26,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  *
  * <table>
  *   <tr><th>{@code total}</th><th>含义</th><th>载荷</th></tr>
- *   <tr><td>{@code >= 0}</td><td>一整批条目，`total` 是全部条数、`offset` 是这一批的起点</td><td>有（id + 名字 + 体积 + 时长）</td></tr>
+ *   <tr><td>{@code >= 0}</td><td>一整批条目，`total` 是全部条数、`offset` 是这一批的起点</td><td>有（id + 名字 + 体积 + 时长 + 编码）</td></tr>
  *   <tr><td>{@link #UNCHANGED}</td><td>版本和你手上的一样，不用更新</td><td>无</td></tr>
  *   <tr><td>{@link #ANNOUNCE}</td><td>"我这有新版本了，来要"（广播用，不推全量）</td><td>无</td></tr>
  * </table>
@@ -86,18 +90,30 @@ public class PacketCatalogDigest implements IMessage {
     }
 
     /**
-     * 回应一次请求：版本相同只回"没变"，不同就把列表按 {@link #MAX_PAYLOAD} 分批发完。
+     * 回应一次请求：版本相同只回"没变"，不同就把**这个客户端看得见的**列表分批发完。
+     *
+     * <p>过滤在这里、不在客户端：2.1.2 连 {@code codec} 字段都没有，发下去只会得到"看得到点不开"。
+     * 规则本身在 {@link CatalogFilter}（纯逻辑 + 单测），这里只负责"藏了几首"落一行日志。
      *
      * @param knownVersion 客户端手上的版本；不知道时传 {@code Integer.MIN_VALUE}
+     * @param capabilities 客户端能力位（{@link Capability}）；老客户端的请求读不到 → 0 → 藏起 Opus
      */
-    public static void sendCatalog(EntityPlayerMP player, int knownVersion) {
+    public static void sendCatalog(EntityPlayerMP player, int knownVersion, int capabilities) {
         CatalogStore.ensureScanned();
         int version = CatalogStore.version();
         if (version == knownVersion) {
             ModNetwork.sendTo(player, new PacketCatalogDigest(version, UNCHANGED, 0, null));
             return;
         }
-        List<TrackEntry> all = CatalogStore.entries();
+        List<TrackEntry> catalog = CatalogStore.entries();
+        List<TrackEntry> all = CatalogFilter.visible(catalog, capabilities);
+        int hidden = CatalogFilter.hiddenCount(catalog, capabilities);
+        if (hidden > 0) {
+            // 每次请求都打一行会刷屏：只在"藏了东西"时说清是谁、为什么（字段名 ASCII，见附录 C.34）
+            Log.debug("catalog filter player=" + player.getName() + " caps="
+                + Capability.describe(capabilities) + " hidden=" + hidden
+                + " visible=" + all.size() + "/" + catalog.size());
+        }
         if (all.isEmpty()) {
             ModNetwork.sendTo(player, new PacketCatalogDigest(version, 0, 0, null));
             return;
@@ -113,11 +129,19 @@ public class PacketCatalogDigest implements IMessage {
         }
     }
 
+    /** 线上是序号；越界（对方乱写）按 Vorbis，不整批作废——这一条不承载任何安全语义。 */
+    private static Codec codecOf(byte ordinal) {
+        Codec[] values = Codec.values();
+        int index = ordinal & 0xFF;
+        return index < values.length ? values[index] : Codec.VORBIS;
+    }
+
     private static int entryCost(TrackEntry entry) {
         // id 与名字都用 UTF-8 写（各带 4 字节长度前缀），再加大小与时长两个 long。
         // id 固定 40 字符 = 44 字节，是最容易漏算的一项——漏了批次就会真的超预算。
+        // codec 在 3.0.2 追加了一个字节：漏算它，边界批次就会真的超预算
         return (4 + TrackId.HEX_LENGTH) + 4
-            + entry.name().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 8 + 8;
+            + entry.name().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 8 + 8 + 1;
     }
 
     // ------------------------------------------------------------------ 序列化
@@ -149,13 +173,15 @@ public class PacketCatalogDigest implements IMessage {
             long size = buffer.readLong();
             // 时长：服务端不解码，上传方补报之前恒为 0（之后会把它写进索引）
             long durationMs = buffer.readLong();
+            // 追加字段：3.0.1 及更早的包没有这一字节，读不到按 Vorbis（那些曲目本来就都是）
+            Codec codec = buffer.isReadable(1) ? codecOf(buffer.readByte()) : Codec.VORBIS;
             if (id == null || name == null || name.isEmpty() || size < 0L || durationMs < 0L) {
                 // 任何一条不合法就整批作废：半个列表比没列表更难查（与 CatalogAssembler 同一条原则）
                 entries = Collections.emptyList();
                 total = ANNOUNCE;
                 return;
             }
-            read.add(new TrackEntry(id, name, size, durationMs));
+            read.add(new TrackEntry(id, name, size, durationMs, codec));
         }
         entries = read;
     }
@@ -171,6 +197,7 @@ public class PacketCatalogDigest implements IMessage {
             ByteBufUtils.writeUTF8String(buffer, entry.name());
             buffer.writeLong(entry.sizeBytes());
             buffer.writeLong(entry.durationMs());
+            buffer.writeByte(entry.codec().ordinal());
         }
     }
 

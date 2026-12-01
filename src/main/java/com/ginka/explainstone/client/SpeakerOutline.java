@@ -32,6 +32,10 @@ import net.minecraftforge.fml.relauncher.Side;
  *
  * <p>只画玩家正看着的那一块：{@code objectMouseOver} 已经是原版射线追踪的结果，
  * 拿它比自己再追踪一遍省事，也保证和原版的选中框同步（含触及距离、隐身等判定）。
+ *
+ * <p><b>层数据要按方块实例取</b>（{@code ((SpeakerBlock) state.getBlock()).layers(state)}），
+ * 不能直接读 {@link SpeakerBlock#parts}：那是讲解石的四层台阶，颂美铃只有一层薄片，
+ * 混用会给它叠上三层不存在的黑框（3.0.3 之前就是这样）。
  */
 @Mod.EventBusSubscriber(modid = Explainstone.MODID, value = Side.CLIENT)
 public final class SpeakerOutline {
@@ -70,7 +74,7 @@ public final class SpeakerOutline {
         double viewY = view.lastTickPosY + (view.posY - view.lastTickPosY) * partial;
         double viewZ = view.lastTickPosZ + (view.posZ - view.lastTickPosZ) * partial;
 
-        drawUpperParts(SpeakerBlock.parts(state), pos, viewX, viewY, viewZ);
+        drawUpperParts(((SpeakerBlock) state.getBlock()).layers(state), pos, viewX, viewY, viewZ);
     }
 
     /** 画层 1 往上（层 0 由原版画，重复画会叠成双倍黑）。 */

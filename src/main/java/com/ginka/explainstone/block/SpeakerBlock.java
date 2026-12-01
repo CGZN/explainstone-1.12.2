@@ -128,13 +128,26 @@ public class SpeakerBlock extends Block {
     }
 
     /**
+     * 逐层盒：**碰撞、准星、轮廓三处判定的唯一来源**，子类只要覆写这一个方法，三处会一起跟着变。
+     *
+     * <p>3.0.3 之前的坑：颂美铃只覆写了 {@link #getBoundingBox} / {@link #getCollisionBoundingBox}，
+     * 而本类的三条判定路径根本不读那两个方法（它们分别走 {@code getSelectedBoundingBox}、
+     * {@code addCollisionBoxToList}、{@code collisionRayTrace}），于是颂美铃在游戏里一直按讲解石的
+     * 四层盒判定——**看着是薄片，实际占一整块**，选中框也照讲解石的四层画。覆写点收在这里之后，
+     * 再覆写形状只需要动一处。
+     */
+    public AxisAlignedBB[] layers(IBlockState state) {
+        return PARTS[turnsOf(state)];
+    }
+
+    /**
      * 选中框（渲染轮廓）：原版只会画**一个**盒子，这里交最下面那一层，其余三层由
      * {@code client/SpeakerOutline} 在 {@code RenderWorldLastEvent} 里补画——
      * 1.12.2 没有"多盒轮廓"的接口，这是唯一能贴合台阶模型的画法。
      */
     @Override
     public AxisAlignedBB getSelectedBoundingBox(IBlockState state, World worldIn, BlockPos pos) {
-        return parts(state)[0].offset(pos);
+        return layers(state)[0].offset(pos);
     }
 
     /** 碰撞箱：与外形同一套逐层盒；返回值同样是相对坐标，不要自己加偏移。 */
@@ -149,7 +162,7 @@ public class SpeakerBlock extends Block {
     public void addCollisionBoxToList(IBlockState state, World worldIn, BlockPos pos,
                                       AxisAlignedBB entityBox, List<AxisAlignedBB> collidingBoxes,
                                       @Nullable Entity entityIn, boolean isActualState) {
-        for (AxisAlignedBB box : parts(state)) {
+        for (AxisAlignedBB box : layers(state)) {
             addCollisionBoxToList(pos, entityBox, collidingBoxes, box);
         }
     }
@@ -163,7 +176,7 @@ public class SpeakerBlock extends Block {
     public RayTraceResult collisionRayTrace(IBlockState state, World worldIn, BlockPos pos, Vec3d start, Vec3d end) {
         RayTraceResult nearest = null;
         double nearestDistance = Double.MAX_VALUE;
-        for (AxisAlignedBB box : parts(state)) {
+        for (AxisAlignedBB box : layers(state)) {
             RayTraceResult hit = rayTrace(pos, start, end, box);
             if (hit == null) {
                 continue;
@@ -185,7 +198,13 @@ public class SpeakerBlock extends Block {
         return SpeakerShape.quarterTurns(state.getValue(FACING).getName2());
     }
 
-    /** 某一朝向的逐层盒。渲染侧补画轮廓线时也走这里，保证两边同一份数据。 */
+    /**
+     * 讲解石（静态版）某一朝向的逐层盒。
+     *
+     * <p><b>判定路径不要用它</b>：这里写死的是讲解石的四层，颂美铃只有一层薄片。方块实例上请走
+     * {@link #layers(IBlockState)}（它默认就返回这份数据，子类覆写后会变）。这个方法留给
+     * "已知是讲解石、手上没有实例"的地方与单测。
+     */
     public static AxisAlignedBB[] parts(IBlockState state) {
         return PARTS[turnsOf(state)];
     }

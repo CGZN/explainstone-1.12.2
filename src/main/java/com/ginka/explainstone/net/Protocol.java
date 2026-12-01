@@ -8,8 +8,9 @@ package com.ginka.explainstone.net;
  * 纯函数，不放任何收发逻辑。
  *
  * <p><b>版本号怎么用</b>：只在握手包里出现（{@link PacketClientHello} / {@link PacketServerHello}）。
- * 两边不一致**不断开连接**——1.12.2 的自由组合（只装一侧、混装版本）是常态，硬断开只会让玩家
- * 一脸茫然。做法是各打一行日志、并在聊天栏说明，后续行为按"老的那一套"走。
+ * 由它判定的"差异"只打日志、不主动断开——真正跨代联机（2.x / 3.0.0–3.0.1 ↔ 3.0.2+）在更早一步
+ * 就被 FML 的 `acceptableRemoteVersions = [3.0.2,4.0.0)` 拒掉，根本到不了这里；能走到这里的，
+ * 已经是同一代内、字段都能读的客户端。
  */
 public final class Protocol {
 

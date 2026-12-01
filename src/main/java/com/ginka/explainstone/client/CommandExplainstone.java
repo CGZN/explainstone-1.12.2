@@ -9,10 +9,12 @@ import java.util.Locale;
 
 import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.block.SpeakerBlock;
-import com.ginka.explainstone.client.audio.PcmCache;
-import com.ginka.explainstone.client.audio.PcmData;
-import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.client.TrackAnalysisCache;
+import com.ginka.explainstone.audio.TrackAnalysis;
+import com.ginka.explainstone.client.SpeakerPlayback;
 import com.ginka.explainstone.logic.TrackNames;
+import com.ginka.explainstone.media.CatalogFilter;
+import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketSpeakerAction;
@@ -171,7 +173,7 @@ public class CommandExplainstone implements ICommand {
                 cmdUpload(player, args);
                 return;
             case "reload":
-                PcmCache.clear();
+                TrackAnalysisCache.clear();
                 // 也清掉"服务端没有 / 失败冷却"这类记忆：服务端补了歌之后要能立刻重试
                 FileFetcher.clearState();
                 // 玩家可能刚手工换过缓存里的文件，允许再校验一遍（决策 AQ）
@@ -179,7 +181,7 @@ public class CommandExplainstone implements ICommand {
                 TrackLibrary.rescan();
                 // 也重新问一次服务端列表：管理员刚补的歌要能立刻看见
                 ClientCatalog.requestRefresh();
-                PlaybackEngine.requestScan();
+                SpeakerPlayback.requestScan();
                 reply(player, "msg.explainstone.reload.done",
                     String.valueOf(availableTracks().size()));
                 return;
@@ -531,8 +533,16 @@ public class CommandExplainstone implements ICommand {
             String.valueOf(range),
             mode,
             String.format(Locale.ROOT, "%.1f", Double.valueOf(distance)));
-        long localMs = PlaybackEngine.positionMsOf(pos);
-        String active = String.valueOf(PlaybackEngine.activeCount());
+        // 3.0.2：目录里有没有 Opus（2.1.2 及更早客户端看不到这类曲目）。没有就**不打印**——
+        // 一条"Opus 0 首"只会让每一份 status 都多噪声，排障时要看的是"哪些歌是 Opus"
+        List<TrackEntry> catalog = ClientCatalog.entries();
+        int opusCount = CatalogFilter.opusCount(catalog);
+        if (opusCount > 0) {
+            reply(player, "msg.explainstone.status.codec",
+                String.valueOf(catalog.size()), String.valueOf(opusCount));
+        }
+        long localMs = SpeakerPlayback.positionMsOf(pos);
+        String active = String.valueOf(SpeakerPlayback.activeCount());
         if (localMs >= 0) {
             reply(player, "msg.explainstone.status.device_position", audibleName(player, tile),
                 mmss(localMs), active);
@@ -564,20 +574,20 @@ public class CommandExplainstone implements ICommand {
         if (track == null) {
             return 0L;
         }
-        PcmData pcm = PcmCache.get(track);
-        if (pcm == null) {
+        TrackAnalysis analysis = TrackAnalysisCache.get(track);
+        if (analysis == null) {
             File file = TrackLibrary.fileOf(track);
-            if (file != null && file.isFile() && !PcmCache.hasFailed(track)) {
-                PcmCache.request(track, file);
+            if (file != null && file.isFile() && !TrackAnalysisCache.hasFailed(track)) {
+                TrackAnalysisCache.request(track, file);
             }
             return 0L;
         }
-        return reportDuration(track, pcm, pos);
+        return reportDuration(track, analysis, pos);
     }
 
     /** 把本设备测到的时长补报给服务端，返回毫秒。 */
-    private long reportDuration(String track, PcmData pcm, BlockPos pos) {
-        long ms = Math.round(pcm.seconds() * 1000f);
+    private long reportDuration(String track, TrackAnalysis analysis, BlockPos pos) {
+        long ms = Math.round(analysis.seconds() * 1000f);
         if (ms <= 0L) {
             return 0L;
         }
@@ -603,12 +613,12 @@ public class CommandExplainstone implements ICommand {
                 } catch (InterruptedException e) {
                     return;
                 }
-                final PcmData pcm = PcmCache.get(track);
-                if (pcm == null) {
+                final TrackAnalysis analysis = TrackAnalysisCache.get(track);
+                if (analysis == null) {
                     continue;
                 }
                 Minecraft.getMinecraft().addScheduledTask(() -> {
-                    long ms = reportDuration(track, pcm, pos);
+                    long ms = reportDuration(track, analysis, pos);
                     EntityPlayer current = Minecraft.getMinecraft().player;
                     if (current != null && ms > 0L && pos.equals(target)) {
                         // 直接把完整状态再打一遍：玩家敲一次命令，等一秒就能看到总时长
@@ -624,7 +634,7 @@ public class CommandExplainstone implements ICommand {
     }
 
     private String audibleName(EntityPlayer player, SpeakerTileEntity tile) {
-        PlaybackEngine.Audible reason = PlaybackEngine.audibleReason(tile.getPos(), tile);
+        SpeakerPlayback.Audible reason = SpeakerPlayback.audibleReason(tile.getPos(), tile);
         switch (reason) {
             case AUDIBLE:
                 return I18n.format("msg.explainstone.audible.audible");
@@ -659,7 +669,7 @@ public class CommandExplainstone implements ICommand {
     private void send(EntityPlayer player, String label, IMessage message) {
         ModNetwork.sendToServer(message);
         // 立刻重扫：命令点完播放，本设备应在下一 tick 建源，而不是等扫描周期
-        PlaybackEngine.requestScan();
+        SpeakerPlayback.requestScan();
         reply(player, "msg.explainstone.send.sent", label);
     }
 

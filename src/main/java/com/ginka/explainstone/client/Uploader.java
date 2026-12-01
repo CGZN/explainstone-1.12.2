@@ -6,7 +6,7 @@ import java.io.RandomAccessFile;
 import java.util.Locale;
 
 import com.ginka.explainstone.Explainstone;
-import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.client.SpeakerPlayback;
 import com.ginka.explainstone.logic.TrackNames;
 import com.ginka.explainstone.logic.TransferLimits;
 import com.ginka.explainstone.media.Hasher;
@@ -231,7 +231,7 @@ public final class Uploader {
         hasher.start();
     }
 
-    /** 客户端每 tick 调一次（挂在 {@link PlaybackEngine#tick()} 之后）。 */
+    /** 客户端每 tick 调一次（挂在 {@link SpeakerPlayback#tick()} 之后）。 */
     public static void tick() {
         tick++;
         Job current = job;
@@ -412,7 +412,7 @@ public final class Uploader {
         reply(I18n.format("msg.explainstone.upload.done", current.name));
         // 服务端已经登记并涨了版本：立刻要一份新列表，不然这条要等下一次广播
         ClientCatalog.requestRefresh();
-        PlaybackEngine.requestScan();
+        SpeakerPlayback.requestScan();
         Log.info("upload done name=" + current.name + " id="
             + (current.id == null ? "-" : current.id.shortHex()));
     }

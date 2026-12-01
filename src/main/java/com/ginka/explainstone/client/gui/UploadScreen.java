@@ -12,6 +12,8 @@ import java.util.Set;
 import com.ginka.explainstone.client.ClientCatalog;
 import com.ginka.explainstone.client.ClientSetup;
 import com.ginka.explainstone.client.Uploader;
+import com.ginka.explainstone.media.Codec;
+import com.ginka.explainstone.media.OggCodec;
 
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -61,6 +63,8 @@ public class UploadScreen extends GuiScreen {
     private final SpeakerScreen parent;
     private final BlockPos pos;
     private final List<LocalTrackStatus.Row> rows = new ArrayList<LocalTrackStatus.Row>();
+    /** 名字 → 编码：列表刷新时读一次页头（8KB），不在每帧渲染里读盘。 */
+    private final java.util.Map<String, Codec> codecs = new java.util.HashMap<String, Codec>();
     private final Set<String> failed = new HashSet<String>();
     private int scroll;
     private String status;
@@ -151,6 +155,14 @@ public class UploadScreen extends GuiScreen {
                     return left.getName().compareTo(right.getName());
                 }
             });
+        }
+        codecs.clear();
+        for (File file : list) {
+            // 只认 .ogg：判编码要读文件头，没必要为 .mp3 这类（注定被判 BLOCKED）也读一遍
+            String name = file.getName();
+            if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".ogg")) {
+                codecs.put(name, OggCodec.detect(file));
+            }
         }
         rows.clear();
         rows.addAll(LocalTrackStatus.build(list,
@@ -395,6 +407,10 @@ public class UploadScreen extends GuiScreen {
             int y = listTop() + i * ROW_H;
             fontRenderer.drawString(stateText(row), PAD + 2, y + 2, stateColor(row.state));
             String size = mib(row.size);
+            // 3.0.2：标出 Opus——2.1.2 及更早的客户端看不到这类曲目，上传者有权知道
+            if (codecs.get(row.name) == Codec.OPUS) {
+                size = size + " · Opus";
+            }
             int sizeW = fontRenderer.getStringWidth(size);
             int sizeX = width - PAD - sizeW - 3;
             // 名字放不下就省略号收尾（行高固定 12，折行会把下面一行顶掉），至少不让它盖住右边大小

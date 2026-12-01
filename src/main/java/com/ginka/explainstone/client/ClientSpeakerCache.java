@@ -147,7 +147,7 @@ public final class ClientSpeakerCache {
     /**
      * 丢掉这一块的快照（Esc 恢复时用）：旧位置的快照不可信，必须等一份新的回来。
      *
-     * <p>只删条目、不发请求——请求由 {@code PlaybackEngine} 统一发，避免两处各发一次。
+     * <p>只删条目、不发请求——请求由 {@code SpeakerPlayback} 统一发，避免两处各发一次。
      */
     public static void invalidate(BlockPos pos) {
         if (pos != null) {

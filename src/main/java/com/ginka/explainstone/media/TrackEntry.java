@@ -1,7 +1,7 @@
 package com.ginka.explainstone.media;
 
 /**
- * 音频文件列表里的一条记录：**id + 显示名 + 体积 + 时长**。
+ * 音频文件列表里的一条记录：**id + 显示名 + 体积 + 时长 + 编码**。
  *
  * <p>对应服务端 {@code index.json} 里的一个对象，同时也是客户端缓存索引的一行——两边结构一致，
  * 同步时不需要两套模型。
@@ -23,8 +23,15 @@ public final class TrackEntry {
     private final String name;
     private final long sizeBytes;
     private final long durationMs;
+    /** 容器里的编码；3.0.2 起才有意义（之前的索引没有这个字段）。 */
+    private final Codec codec;
 
+    /** 不知道编码时的构造：按 Vorbis 记（3.0.x 之前的所有曲目都是 Vorbis）。 */
     public TrackEntry(TrackId id, String name, long sizeBytes, long durationMs) {
+        this(id, name, sizeBytes, durationMs, Codec.VORBIS);
+    }
+
+    public TrackEntry(TrackId id, String name, long sizeBytes, long durationMs, Codec codec) {
         if (id == null) {
             throw new IllegalArgumentException("id 不能为空");
         }
@@ -38,6 +45,7 @@ public final class TrackEntry {
         this.name = name;
         this.sizeBytes = sizeBytes;
         this.durationMs = clampDuration(durationMs);
+        this.codec = codec == null ? Codec.VORBIS : codec;
     }
 
     /** 把任意外来时长夹进合法区间。0 表示"还不知道"，原样保留（服务端会等上报）。 */
@@ -75,13 +83,24 @@ public final class TrackEntry {
         return durationMs > 0L;
     }
 
-    /** 同一 id 换时长（上传方后来补报了时长）。名字与体积不变。 */
+    /** 编码。{@link Codec#UNKNOWN} = 认不出，不等于"不能播"（按老样子对所有人可见）。 */
+    public Codec codec() {
+        return codec;
+    }
+
+    /** 只有这一个是"2.x 客户端放不了"的：目录按客户端能力过滤时只藏它。 */
+    public boolean needsOpus() {
+        return codec == Codec.OPUS;
+    }
+
+    /** 同一 id 换时长（上传方后来补报了时长）。名字、体积、编码不变。 */
     public TrackEntry withDuration(long newDurationMs) {
-        return new TrackEntry(id, name, sizeBytes, newDurationMs);
+        return new TrackEntry(id, name, sizeBytes, newDurationMs, codec);
     }
 
     @Override
     public String toString() {
-        return name + " (" + id.shortHex() + ", " + sizeBytes + "B, " + durationMs + "ms)";
+        return name + " (" + id.shortHex() + ", " + sizeBytes + "B, " + durationMs + "ms"
+            + (codec == Codec.VORBIS ? "" : ", " + codec.name()) + ")";
     }
 }

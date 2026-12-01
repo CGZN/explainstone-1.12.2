@@ -1,0 +1,170 @@
+package com.ginka.explainstone.audio.openal;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+
+import com.ginka.explainstone.audio.AudioException;
+import com.ginka.explainstone.audio.PcmSource;
+import com.ginka.explainstone.media.Codec;
+import com.jcraft.jogg.Packet;
+import com.jcraft.jogg.Page;
+import com.jcraft.jogg.StreamState;
+import com.jcraft.jogg.SyncState;
+
+/**
+ * 一个 Ogg 文件：读进内存，认出编码，并能反复开出解码流。
+ *
+ * <p><b>为什么整个读进内存</b>：Ogg 本来就是顺序读的流，少了随机读盘的抖动；
+ * 一首约 3–6MB，而真正致命的是 PCM（0.7.x 的 53MB/首），这个取舍写在 5.6。
+ *
+ * <p><b>只做容器与分派，不做解码</b>：这样加一种编码只是多一个 {@link PcmSource} 实现，
+ * 播放与"量时长"两条路都不用改。
+ */
+public final class OggFile {
+
+    /** 判定编码时要喂进去的字节数；够读过头几页。 */
+    private static final int PROBE_CHUNK = 4096;
+
+    private final byte[] bytes;
+    private final Codec codec;
+    private final int channels;
+    private final int sampleRate;
+
+    private OggFile(byte[] bytes, Codec codec, int channels, int sampleRate) {
+        this.bytes = bytes;
+        this.codec = codec;
+        this.channels = channels;
+        this.sampleRate = sampleRate;
+    }
+
+    /**
+     * 读文件、认编码、读出格式。
+     *
+     * @throws AudioException {@code CORRUPT}（不是 Ogg / 头部不成立）、{@code UNSUPPORTED}（认得出编码但解不了，
+     *                        例如多声道 Opus）、{@code IO}（读不到盘）
+     */
+    public static OggFile open(File file) throws IOException {
+        byte[] bytes;
+        try {
+            bytes = Files.readAllBytes(file.toPath());
+        } catch (IOException e) {
+            throw new AudioException(AudioException.Kind.IO,
+                "读不到音频文件：" + file.getName(), e);
+        }
+        if (bytes.length == 0) {
+            throw new AudioException(AudioException.Kind.CORRUPT, "空的音频文件：" + file.getName());
+        }
+        Codec codec = detect(bytes, file.getName());
+        // 开一路只为了问"什么格式"：Vorbis 读三个头部包，Opus 读两个，都只解头部
+        PcmSource probe = newStream(bytes, codec);
+        try {
+            return new OggFile(bytes, codec, probe.channels(), probe.sampleRate());
+        } finally {
+            probe.close();
+        }
+    }
+
+    public Codec codec() {
+        return codec;
+    }
+
+    public int channels() {
+        return channels;
+    }
+
+    public int sampleRate() {
+        return sampleRate;
+    }
+
+    /** 新开一路从头开始的解码流。每次播放、每次分析各开一路，互不影响。 */
+    public PcmSource newStream() throws IOException {
+        return newStream(bytes, codec);
+    }
+
+    /** 按编码分派解码器。加一种编码只动这里与 {@link Codec}。 */
+    private static PcmSource newStream(byte[] bytes, Codec codec) throws IOException {
+        switch (codec) {
+            case VORBIS:
+                return new VorbisPcmSource(bytes);
+            case OPUS:
+                return new OpusPcmSource(bytes);
+            default:
+                throw new AudioException(AudioException.Kind.UNSUPPORTED,
+                    "这一版还不支持 " + codec + " 解码");
+        }
+    }
+
+    /**
+     * 读第一个包（标识头）判断编码。
+     *
+     * <p>走 jogg 的页/包层而不是在字节里搜字符串：Ogg 允许前置垃圾、也允许流里混多条逻辑流，
+     * 搜索法会在这些文件上认错。认不出就报 {@code CORRUPT}——那是真的坏了。
+     */
+    static Codec detect(byte[] ogg, String name) throws AudioException {
+        SyncState sync = new SyncState();
+        sync.init();
+        StreamState stream = new StreamState();
+        Page page = new Page();
+        Packet packet = new Packet();
+        boolean inited = false;
+        int offset = 0;
+
+        while (true) {
+            int got = sync.pageout(page);
+            if (got == 1) {
+                if (!inited) {
+                    // 必须用首页的 serialno 初始化，否则 pagein 直接返回 -1，一个包都出不来
+                    stream.init(page.serialno());
+                    inited = true;
+                }
+                stream.pagein(page);
+                if (stream.packetout(packet) == 1) {
+                    return codecOf(packet, name);
+                }
+                continue;
+            }
+            // 0 = 还需要更多字节；-1 = 这一页校验失败（空洞）。两种都继续往后喂，
+            // 只要文件读完了还没有包，就是真的坏了——别因为一页坏了把整份文件判死。
+            if (offset >= ogg.length) {
+                throw new AudioException(AudioException.Kind.CORRUPT,
+                    "不是有效的 Ogg 文件（找不到第一个数据包）：" + name);
+            }
+            int index = sync.buffer(PROBE_CHUNK);
+            int length = Math.min(PROBE_CHUNK, ogg.length - offset);
+            System.arraycopy(ogg, offset, sync.data, index, length);
+            offset += length;
+            sync.wrote(length);
+        }
+    }
+
+    private static Codec codecOf(Packet packet, String name) throws AudioException {
+        byte[] base = packet.packet_base;
+        int start = packet.packet;
+        int length = packet.bytes;
+        if (base == null || start < 0 || length <= 0 || start + length > base.length) {
+            throw new AudioException(AudioException.Kind.CORRUPT, "第一个数据包不成立：" + name);
+        }
+        if (matches(base, start, length, "OpusHead")) {
+            return Codec.OPUS;
+        }
+        // Vorbis 的标识头：0x01 后面跟 "vorbis"
+        if (length >= 7 && base[start] == 1 && matches(base, start + 1, length - 1, "vorbis")) {
+            return Codec.VORBIS;
+        }
+        throw new AudioException(AudioException.Kind.UNSUPPORTED,
+            "认不出这种 Ogg 编码（不是 Vorbis，也不是 Opus）：" + name);
+    }
+
+    private static boolean matches(byte[] data, int offset, int length, String signature) {
+        if (length < signature.length()) {
+            return false;
+        }
+        for (int i = 0; i < signature.length(); i++) {
+            if (data[offset + i] != signature.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

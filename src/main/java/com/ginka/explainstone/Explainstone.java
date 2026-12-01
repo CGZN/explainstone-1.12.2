@@ -17,28 +17,44 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * Explainstone and Songmelyn —— Minecraft 1.12.2 移植版。
  *
  * <p>上游是 1.21 / 26.x 的 Fabric + NeoForge 双平台实现，本项目按 1.12.2 的 API 重写。
- * 代码分四层：{@code logic} / {@code media} / {@code playback} 是纯逻辑（零 {@code net.minecraft}
- * 引用、带单测），{@code server} 与 {@code client} 各自接平台 API，{@code net} 只走本模组自己的通道。
+ * 代码分五层：{@code logic} / {@code media} / {@code playback} / {@code audio} 是纯逻辑
+ * （零 {@code net.minecraft} 引用、带单测），{@code server} 与 {@code client} 各自接平台 API，
+ * {@code net} 只走本模组自己的通道。
+ *
+ * <p>{@code audio} 只有接口与"与平台无关的那半"（{@link com.ginka.explainstone.audio.AudioBackend}、
+ * {@code AudioTrack}、{@code TrackAnalyzer}）；真正出声的实现是
+ * {@code audio.openal}（自建 OpenAL 流式音源，用 lwjgl 与 JOrbis，**只能在客户端加载**）。
+ * 客户端侧的播放调度 {@code client.SpeakerPlayback} 只认接口，不认识 OpenAL。
  */
 /*
- * `acceptableRemoteVersions` 是 §4.9 第 1 条（同大版本双向互通）在 Forge 侧的唯一落点：
+ * `acceptableRemoteVersions` 是联机版本门槛在 Forge 侧的唯一落点：
  * 不写它时 FML 的默认校验要求客户端与服务端的**版本号逐字相同**，握手直接拒收
  * （聊天栏 "Server Mod rejections: Requires version 1.1.4 but client has 1.1.2."，连接断开）。
- * 写上版本范围之后，服务端只要求对端落在 [1.0.0, 3.0.0) 内；协议号本来就在大版本内不变，
- * 真正的差异由 PacketClientHello 报给玩家（"可能缺歌、进度对不上"，不断线）。
- * 2.0.0 只加方块与配方、协议一个字节没动，所以 1.x ↔ 2.x 仍然互连；上限给到 3.0.0 是为了
- * 让 2.0.0 自己落在区间内（区间是左闭右开的，写 [1.0.0,2.0.0) 时 2.0.0 服务端会把自己拒掉）。
- * 注意：这个范围由**服务端**那侧的 jar 提供——服务端还停在旧版本时，旧 jar 仍按它自己的区间判定
- * （1.1.x 的 jar 写的是 [1.0.0,2.0.0)，所以 2.0.0 客户端连 1.1.x 服务端会被旧服务端拒掉）。
+ *
+ * <p>**3.0.4 起收紧到 `[3.0.2,4.0.0)`**（此前是 `[1.0.0,4.0.0)`）。原因不是"不想兼容"，是
+ * **老客户端读不懂新目录包**：3.0.2 在每条曲目末尾追加了 `codec` 字节，2.1.x 与 3.0.0/3.0.1 的
+ * `PacketCatalogDigest.fromBytes` 不知道要多吃这一字节，下一条的 id 就从前一条的编码字节开始读，
+ * 整批被判畸形——表现正是「服务端有 Opus 曲目时，老客户端列表整个空掉」，比"看到点不开"更难查。
+ * 而 3.0.2 给老客户端准备的那句 `msg.explainstone.version.no_opus` 又只存在于新 jar 的 lang 里，
+ * 老客户端只能把键名原样打出来（"提示为本地化字符串"）。
+ *
+ * <p>既然 3.x 本来就不承诺与 2.x 互连（§4.9 第 1 条已改），把下限抬到 **3.0.2**——线格式的起点
+ * （能力位与 `codec` 字节都在 3.0.2 落地）——比"发一句对方读不懂的提示"诚实：FML 直接给出
+ * 可读的 `Server Mod rejections` 与两边版本号，玩家知道该升哪一侧。3.0.0/3.0.1 一并拒掉，
+ * 它们与 3.0.2+ 的目录包同样不同构。
+ *
+ * <p>区间左闭右开，**上限必须比自己的版本高一档**（写 `[3.0.2,3.0.4)` 会把自己拒掉），
+ * 4.0.0 起按决策 BT 另开 `[4.0.0,5.0.0)`。
+ * 注意：这个范围由**客户端与服务端两侧各自的 jar** 提供，判定时两边都会检查——两端都得是 3.0.2+。
  */
 @Mod(modid = Explainstone.MODID, name = Explainstone.NAME, version = Explainstone.VERSION,
-     acceptableRemoteVersions = "[1.0.0,3.0.0)",
+     acceptableRemoteVersions = "[3.0.2,4.0.0)",
      acceptedMinecraftVersions = "[1.12,1.13)")
 public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "2.1.2";
+    public static final String VERSION = "3.0.4";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";

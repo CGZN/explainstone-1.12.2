@@ -1,0 +1,149 @@
+package com.ginka.explainstone.media;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
+/**
+ * 只读**前 8 KB**、手写解析第一个 Ogg 页，判断里面装的是 Vorbis 还是 Opus。
+ *
+ * <p><b>为什么不用 jogg</b>：专用服不保证有 jorbis（那是客户端侧的库），而服务端现在也要给目录标 codec。
+ * 这里只需要"第一页的第一个包开头是什么"，手写 30 行比拖一个解码库进来划算得多，也不会把
+ * {@code audio/} 那一层拉进服务端的类路径。
+ *
+ * <p><b>为什么不搜字符串</b>：在字节里搜 {@code OpusHead} 会把"某个 Vorbis Comment 里恰好写了这几个字"
+ * 的文件认错。所以走页结构：{@code OggS} → 段表 → 第一个包的起点，再比对标识头。
+ *
+ * <p>读不全、页结构不成立、认不出标识头，一律返回 {@link Codec#UNKNOWN}——**这不是错误**，
+ * 只表示"这个文件我不认识"，调用方照老样子处理（不隐藏、不谎报是 Opus）。
+ */
+public final class OggCodec {
+
+    /** 探测读多少字节：第一页（含标识头）远小于这个数，8KB 够几十个页头了。 */
+    public static final int PROBE_BYTES = 8192;
+
+    private static final byte[] OGG_MAGIC = {'O', 'g', 'g', 'S'};
+    private static final byte[] OPUS_MAGIC = {'O', 'p', 'u', 's', 'H', 'e', 'a', 'd'};
+
+    private OggCodec() {
+    }
+
+    /** 读文件头判定编码；读不到、文件不存在都返回 {@link Codec#UNKNOWN}。 */
+    public static Codec detect(File file) {
+        if (file == null || !file.isFile()) {
+            return Codec.UNKNOWN;
+        }
+        byte[] head = new byte[PROBE_BYTES];
+        int length = 0;
+        InputStream in = null;
+        try {
+            in = new FileInputStream(file);
+            while (length < head.length) {
+                int got = in.read(head, length, head.length - length);
+                if (got <= 0) {
+                    break;
+                }
+                length += got;
+            }
+        } catch (IOException e) {
+            return Codec.UNKNOWN;
+        } finally {
+            closeQuietly(in);
+        }
+        return detect(head, length);
+    }
+
+    /**
+     * 从一段字节里判定编码。纯函数，可单测。
+     *
+     * @param data   缓冲区
+     * @param length 有效长度（可以小于 {@code data.length}）
+     */
+    public static Codec detect(byte[] data, int length) {
+        if (data == null || length < 28) {
+            return Codec.UNKNOWN;
+        }
+        int pageStart = indexOfMagic(data, length);
+        if (pageStart < 0) {
+            return Codec.UNKNOWN;
+        }
+        // 页头 27 字节 + 段表。version 必须是 0（RFC 3533），别的值说明这不是我们认识的 Ogg
+        if (data[pageStart + 4] != 0) {
+            return Codec.UNKNOWN;
+        }
+        int segments = data[pageStart + 26] & 0xFF;
+        int tableStart = pageStart + 27;
+        if (segments == 0 || tableStart + segments > length) {
+            return Codec.UNKNOWN;
+        }
+        int packetLength = 0;
+        for (int i = 0; i < segments; i++) {
+            int lacing = data[tableStart + i] & 0xFF;
+            packetLength += lacing;
+            if (lacing < 255) {
+                // 第一个包在本页内结束：标识头必然是完整的一个包（头部包不会被拆页）
+                int bodyStart = tableStart + segments;
+                if (bodyStart + packetLength > length) {
+                    return Codec.UNKNOWN;
+                }
+                return identify(data, bodyStart, packetLength);
+            }
+        }
+        // 整页的段全是 255：第一个包跨页了，要么是畸形文件，要么不是我们关心的容器
+        return Codec.UNKNOWN;
+    }
+
+    private static Codec identify(byte[] data, int offset, int length) {
+        if (matches(data, offset, length, OPUS_MAGIC)) {
+            return Codec.OPUS;
+        }
+        // Vorbis 标识头：0x01 后面跟 "vorbis"
+        if (length >= 7 && data[offset] == 1 && matches(data, offset + 1, length - 1, "vorbis")) {
+            return Codec.VORBIS;
+        }
+        return Codec.UNKNOWN;
+    }
+
+    /** 找第一个 {@code OggS}：允许前面有垃圾（与解码层的容忍度一致），但只在前 4 字节之后找。 */
+    private static int indexOfMagic(byte[] data, int length) {
+        for (int i = 0; i + OGG_MAGIC.length <= length; i++) {
+            if (data[i] == OGG_MAGIC[0] && data[i + 1] == OGG_MAGIC[1]
+                && data[i + 2] == OGG_MAGIC[2] && data[i + 3] == OGG_MAGIC[3]) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean matches(byte[] data, int offset, int length, byte[] signature) {
+        return matches(data, offset, length, signature, signature.length);
+    }
+
+    private static boolean matches(byte[] data, int offset, int length, String signature) {
+        return matches(data, offset, length, signature.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+            signature.length());
+    }
+
+    private static boolean matches(byte[] data, int offset, int length, byte[] signature, int count) {
+        if (length < count || offset + count > data.length) {
+            return false;
+        }
+        for (int i = 0; i < count; i++) {
+            if (data[offset + i] != signature[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in != null) {
+            try {
+                in.close();
+            } catch (IOException ignored) {
+                // 只读探测，关不掉也不影响结论
+            }
+        }
+    }
+}

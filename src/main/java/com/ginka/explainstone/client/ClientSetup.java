@@ -3,7 +3,7 @@ package com.ginka.explainstone.client;
 import java.io.File;
 
 import com.ginka.explainstone.Explainstone;
-import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.audio.openal.OpenAlBackend;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketClientHello;
 import com.ginka.explainstone.net.Protocol;
@@ -23,7 +23,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * <p>整个类标 {@code @SideOnly(CLIENT)}，服务端不会加载。
  *
  * <p>0.8.0 起不再有"运行时资源包"这一步：曲目由 {@link TrackLibrary} 扫目录得到，
- * 播放由 {@link PlaybackEngine} 直接读文件流。</p>
+ * 播放由 {@link SpeakerPlayback} 直接读文件流。</p>
  */
 @SideOnly(Side.CLIENT)
 public final class ClientSetup {
@@ -58,8 +58,13 @@ public final class ClientSetup {
             Log.error("无法创建下载缓存目录: " + cacheDir.getAbsolutePath());
         }
         discardPartialDownloads();
+        // 音频层与播放调度只在这里装一次：解码/出声归 audio 包，扫描/对账/粒子归 SpeakerPlayback。
+        // 顺序有讲究——onTrackDirChanged() 清的是解码缓存，必须在分析器装好之后才有意义。
+        OpenAlBackend backend = new OpenAlBackend();
+        TrackAnalysisCache.install(backend);
+        SpeakerPlayback.install(backend);
         // 方块播放（扫描驱动）与命令行播放都要从这里找曲目
-        PlaybackEngine.onTrackDirChanged();
+        SpeakerPlayback.onTrackDirChanged();
         // 界面列表的数据源（扫目录，不再生成资源包）；缓存目录给它，用来按 id 找已下载的文件
         TrackLibrary.setMusicDir(musicDir);
         TrackLibrary.setCacheDir(cacheDir);
@@ -98,7 +103,7 @@ public final class ClientSetup {
             if (event.phase == TickEvent.Phase.END) {
                 // 先同步服务端列表（可能触发重扫），再让引擎按最新列表建源
                 ClientCatalog.tick(Minecraft.getMinecraft());
-                PlaybackEngine.tick();
+                SpeakerPlayback.tick();
                 // 上传任务：换世界/断线时作废，其余时候推进分片（b3）
                 if (Minecraft.getMinecraft().world == null || Minecraft.getMinecraft().player == null) {
                     Uploader.reset();

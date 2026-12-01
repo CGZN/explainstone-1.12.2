@@ -119,6 +119,7 @@ msg.explainstone.upload.not_ogg_hint=这个文件可能不是真正的 ogg 音�
 msg.explainstone.too_far=§c[Explainstone] 距离太远：%1$s 格，上限 %2$s 格；走近一点再试
 msg.explainstone.entry_disabled=§c[Explainstone] 这个入口还不能用（手持物品的入口尚未实现），请直接右键方块
 msg.explainstone.version_mismatch=§e[Explainstone] 客户端与服务端的模组版本不一致（协议 %1$s / %2$s，客户端模组 %3$s）；可能缺歌、进度对不上，建议两侧装同一版本
+msg.explainstone.status.codec=§7[Explainstone] 服务端目录 %1$s 首，其中 Opus %2$s 首（2.1.2 及更早的客户端看不到这些）
 msg.explainstone.server_status=§7[Explainstone·服务端] %1$s 状态=%2$s playing=%3$s 列表=%4$s 曲目=%5$s 进度=%6$s/%7$s 锚点=%8$s
 
 # ---- 0.12.0 简单界面 / 上传界面 ----

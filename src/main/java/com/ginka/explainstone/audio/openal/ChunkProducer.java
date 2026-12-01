@@ -1,0 +1,128 @@
+package com.ginka.explainstone.audio.openal;
+
+import java.util.Arrays;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+
+import com.ginka.explainstone.audio.PcmSource;
+
+/**
+ * 把一路解码流变成"一块一块的 PCM"的后台生产者。
+ *
+ * <p>为什么要有后台线程：JOrbis 解一块 16KB 的立体声约 3–6ms。放在客户端 tick 里做，
+ * 一首歌 5 分钟就是每 tick 都在给音频"交税"，FPS 会抖。这里"解码线程只管产出，播放侧只负责取"，
+ * 两边通过一个容量 4 的队列解耦（约 370ms 的缓冲）。
+ *
+ * <p><b>seek = 重开文件 + 解码丢弃</b>（不是字节跳转）：Ogg 的 granulepos 跳页能做，但需要一套
+ * 额外的页索引；而"解码丢弃"实现简单、行为确定，5 分钟曲子跳到 3 分钟只要 0.1–0.3 秒。
+ *
+ * <p>缓冲只用 64KB 队列 + 一块 16KB 暂存：**绝不整段常驻 PCM**（0.7.0 的 53MB/首就是这么来的）。
+ *
+ * <p>它只依赖 {@link PcmSource}，所以能脱离 OpenAL 单测（这对"点了播放没声音"这类问题很值）。
+ */
+final class ChunkProducer {
+
+    /** 一块的大小：44.1k 立体声下约 93ms，48k 立体声下约 85ms，48k 单声道下约 171ms。 */
+    static final int CHUNK_BYTES = 16 * 1024;
+
+    /** 队列容量：4 块 ≈ 370ms 缓冲。够吸收一次 GC 停顿，又不会让暂停拖泥带水。 */
+    private static final int QUEUE_CAPACITY = 4;
+
+    private final PcmSource pcm;
+    private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<byte[]>(QUEUE_CAPACITY);
+    private final Thread worker;
+
+    private volatile boolean closed;
+    private volatile boolean finished;
+
+    /**
+     * @param startMs 从第几毫秒开始（晚到/重连/续播都走这里，等价于一次 seek）
+     */
+    ChunkProducer(PcmSource pcm, long startMs) {
+        this.pcm = pcm;
+        final long initial = Math.max(0L, startMs);
+        this.worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                decodeLoop(initial);
+            }
+        }, "explainstone-stream");
+        this.worker.setDaemon(true);
+        this.worker.start();
+    }
+
+    /** 取一块（没有就返回 null，调用方下一 tick 再来）。 */
+    byte[] poll() {
+        return queue.poll();
+    }
+
+    /** 解码已经到文件末尾（或出错停下）。 */
+    boolean isFinished() {
+        return finished;
+    }
+
+    void close() {
+        closed = true;
+        worker.interrupt();
+        queue.clear();
+    }
+
+    private void decodeLoop(long startMs) {
+        try {
+            if (!discardTo(startMs)) {
+                return;
+            }
+            while (!closed) {
+                byte[] chunk = new byte[CHUNK_BYTES];
+                int length;
+                try {
+                    length = pcm.read(chunk);
+                } catch (RuntimeException e) {
+                    // 解码中途损坏：当作播完，不要把异常抛到客户端线程
+                    return;
+                }
+                if (length < 0) {
+                    return;
+                }
+                if (length < CHUNK_BYTES) {
+                    chunk = Arrays.copyOf(chunk, length);
+                }
+                queue.put(chunk);
+            }
+        } catch (InterruptedException e) {
+            // close() 打断的：直接退出
+        } catch (RuntimeException e) {
+            // 起播跳转时就撞到坏数据：当作播完，别把异常抛到线程外面（客户端会看到一坨堆栈）
+        } finally {
+            finished = true;
+            pcm.close();
+        }
+    }
+
+    /**
+     * 解码丢弃到目标位置。
+     *
+     * <p>精度就是一块（约 93ms）：跳到 83.4 秒可能实际从 83.37 秒开始。对"和别人对齐"来说足够——
+     * 服务端的年龄本身也只有 50ms 粒度。
+     *
+     * @return false = 文件在跳转途中就到头了
+     */
+    private boolean discardTo(long targetMs) {
+        if (targetMs <= 0L) {
+            return true;
+        }
+        int channels = Math.max(1, pcm.channels());
+        int sampleRate = Math.max(1, pcm.sampleRate());
+        long bytesNeeded = targetMs * (long) (channels * 2) * (long) sampleRate / 1000L;
+        long skipped = 0L;
+        byte[] scratch = new byte[CHUNK_BYTES];
+        while (!closed && skipped < bytesNeeded) {
+            int read = pcm.read(scratch);
+            if (read < 0) {
+                return false;
+            }
+            skipped += read;
+        }
+        return true;
+    }
+}

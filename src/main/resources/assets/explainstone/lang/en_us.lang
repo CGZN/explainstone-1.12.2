@@ -119,6 +119,7 @@ msg.explainstone.upload.not_ogg_hint=This file may not be a real ogg audio file:
 msg.explainstone.too_far=§c[Explainstone] Too far: %1$s blocks away, limit is %2$s; step closer and try again
 msg.explainstone.entry_disabled=§c[Explainstone] This entry is not available yet (the held-item entry is unimplemented); right-click the block instead
 msg.explainstone.version_mismatch=§e[Explainstone] Client and server mod versions differ (protocol %1$s / %2$s, client mod %3$s); tracks or progress may be missing — install the same version on both sides
+msg.explainstone.status.codec=§7[Explainstone] catalog: %1$s track(s), %2$s Opus (2.1.2 and older clients cannot see those)
 msg.explainstone.server_status=§7[Explainstone·server] %1$s state=%2$s playing=%3$s list=%4$s track=%5$s position=%6$s/%7$s anchor=%8$s
 
 # ---- 0.12.0 简单界面 / 上传界面 ----

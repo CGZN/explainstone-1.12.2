@@ -13,6 +13,8 @@ import java.util.Map;
 
 import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.media.CatalogScan;
+import com.ginka.explainstone.media.Codec;
+import com.ginka.explainstone.media.OggCodec;
 import com.ginka.explainstone.media.Hasher;
 import com.ginka.explainstone.logic.DeletedTracks;
 import com.ginka.explainstone.media.TrackCatalog;
@@ -269,6 +271,12 @@ public final class CatalogStore {
                 OWNERS.put(id, owner.getValue());
             }
         }
+        if (result.codecBackfilled > 0) {
+            // 3.0.1 的索引没有 codec 字段，上面已经按文件头补对：回写一次，
+            // 免得每次启动都为这些曲目重读一遍页头。**不涨版本号**——内容没变，只是补了元数据
+            CatalogIndex.save(CATALOG, version, MTIME, OWNERS);
+            Log.info("catalog codec backfill rows=" + result.codecBackfilled);
+        }
         // 上传不支持续传：上一个进程被打断时留下的 `<id>.ogg.part` 谁也接不上，启动就删
         UploadStore.discardPartials();
         healMissingEntities();
@@ -430,7 +438,9 @@ public final class CatalogStore {
                 OWNERS.remove(previous);
             }
         }
-        TrackEntry entry = new TrackEntry(id, name, source.length(), durationOf(id));
+        // 编码在登记时认一次：投放口那份就在手上，读 8KB 页头，比之后再去 store/ 读一遍更省
+        TrackEntry entry = new TrackEntry(id, name, source.length(), durationOf(id),
+            OggCodec.detect(source));
         TrackCatalog.AddResult result = CATALOG.add(entry);
         switch (result) {
             case ADDED:
@@ -442,7 +452,8 @@ public final class CatalogStore {
                 MTIME.put(name, Long.valueOf(source.lastModified()));
                 CatalogIndex.save(CATALOG, version, MTIME, OWNERS);
                 Log.info("catalog add name=" + name
-                    + " id=" + id.shortHex() + " version=" + version + " tracks=" + CATALOG.size());
+                    + " id=" + id.shortHex() + " codec=" + entry.codec().name()
+                    + " version=" + version + " tracks=" + CATALOG.size());
                 break;
             case ALREADY_PRESENT:
                 IDS.put(name, id);
@@ -485,6 +496,20 @@ public final class CatalogStore {
      *       由调用方告诉上传者"这份内容已经在列表里，名字是 X"。</li>
      * </ol>
      */
+    /**
+     * 某条曲目实体的编码（读 `store/<sha1>.ogg` 的页头）。
+     *
+     * <p>认不出就记 {@link Codec#UNKNOWN}——那是"照老样子对所有人可见"，不是把歌藏起来。
+     * 上传通道**不信任客户端自报的 codec**：这条路径只认磁盘上的字节，否则一个改过的客户端
+     * 就能把自己的 Opus 歌伪装成 Vorbis 塞给 2.x 玩家。
+     */
+    private static Codec codecOf(TrackId id) {
+        if (id == null) {
+            return Codec.UNKNOWN;
+        }
+        return OggCodec.detect(new File(audioDir(), id.hex() + ".ogg"));
+    }
+
     public static synchronized TrackCatalog.AddResult registerUploaded(TrackId id, String name,
                                                                       long sizeBytes, String ownerName,
                                                                       String ownerUuid, long addedAt) {
@@ -504,7 +529,8 @@ public final class CatalogStore {
                 + " id=" + id.shortHex() + " (name taken)");
             return TrackCatalog.AddResult.NAME_TAKEN;
         }
-        TrackCatalog.AddResult result = CATALOG.add(new TrackEntry(id, name, sizeBytes, 0L));
+        TrackCatalog.AddResult result = CATALOG.add(new TrackEntry(id, name, sizeBytes, 0L,
+            codecOf(id)));
         if (result == TrackCatalog.AddResult.ADDED || result == TrackCatalog.AddResult.RENAMED) {
             IDS.put(name, id);
             forgetDeleted(id, name);
@@ -514,7 +540,8 @@ public final class CatalogStore {
             CatalogIndex.save(CATALOG, version, MTIME, OWNERS);
             // 字段名一律 ASCII：控制台是平台编码（中文 Windows = GBK），中文 grep 不到（附录 C.34）
             Log.info("catalog upload name=" + name + " id=" + id.shortHex()
-                + " by=" + ownerName + " bytes=" + sizeBytes + " version=" + version
+                + " by=" + ownerName + " bytes=" + sizeBytes
+                + " codec=" + CATALOG.entry(id).codec().name() + " version=" + version
                 + " tracks=" + CATALOG.size());
         }
         return result;

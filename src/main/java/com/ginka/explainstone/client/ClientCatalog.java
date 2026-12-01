@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.ginka.explainstone.client.audio.PlaybackEngine;
+import com.ginka.explainstone.client.SpeakerPlayback;
 import com.ginka.explainstone.media.CatalogAssembler;
 import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
@@ -75,6 +75,11 @@ public final class ClientCatalog {
     /** 收到的答复次数（见字段注释）。界面用它判断"我刚要的那份回来了没有"。 */
     public static long answers() {
         return answers;
+    }
+
+    /** 整份列表（不含名字映射）；不知道列表时返回空。只读快照，调用方别改。 */
+    public static List<TrackEntry> entries() {
+        return entries;
     }
 
     /** 可点的曲目名（按服务端给的顺序）。不知道列表时返回空。 */
@@ -160,7 +165,7 @@ public final class ClientCatalog {
         Log.info("catalog version=" + version + " tracks=" + entries.size()
             + " (client)");
         // 列表变了可能带来新的可播文件，也可能让某些名字消失：让引擎立刻重扫一次
-        PlaybackEngine.requestScan();
+        SpeakerPlayback.requestScan();
     }
 
     /**

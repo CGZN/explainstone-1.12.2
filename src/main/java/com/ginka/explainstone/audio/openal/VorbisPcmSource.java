@@ -1,7 +1,9 @@
-package com.ginka.explainstone.client.audio;
+package com.ginka.explainstone.audio.openal;
 
 import java.io.IOException;
 
+import com.ginka.explainstone.audio.AudioException;
+import com.ginka.explainstone.audio.PcmSource;
 import com.jcraft.jogg.Packet;
 import com.jcraft.jogg.Page;
 import com.jcraft.jogg.StreamState;
@@ -12,18 +14,14 @@ import com.jcraft.jorbis.DspState;
 import com.jcraft.jorbis.Info;
 
 /**
- * 增量式 Ogg Vorbis 解码：一次只产出"一块"PCM，不在内存里留整首歌。
+ * 增量式 Ogg Vorbis 解码：一次只产出一块 PCM，不在内存里留整首歌。
  *
- * <p><b>为什么必须有它</b>：0.8.0 换到 A3（自建 OpenAL）之后，解码不能再交给 MC 的
- * SoundManager。而 0.7.x 的整文件解码一次要 53MB（一首 5 分钟的曲子），
- * 三个方块三首歌就是 159MB（0.7.0 在这里把堆吃光过，见踩坑与 2.3）。
+ * <p>0.8.0 换到自建 OpenAL 之后，解码不能再交给 MC 的 SoundManager；而 0.7.x 的整文件解码
+ * 一次要 53MB（一首 5 分钟的曲子），三个方块三首歌就是 159MB——0.7.0 在这里把堆吃光过。
  *
- * <p>它仍然**把压缩文件整个读进内存**（约 3–6MB/首）：OGG 本身就是要顺序读的流，
- * 少了随机读盘的抖动；而真正致命的常驻是 PCM，不是压缩数据。这个取舍写在 5.6。
- *
- * <p>线程安全：**不是**线程安全的。只在一个流自己的解码线程里用。
+ * <p>线程安全：**不是**线程安全的。只在一个流自己的解码线程（或分析线程）里用。
  */
-final class VorbisStreamReader {
+final class VorbisPcmSource implements PcmSource {
 
     /** 一次向解码器要的输入字节数。 */
     private static final int INPUT_CHUNK = 4096;
@@ -53,14 +51,13 @@ final class VorbisStreamReader {
     private int headerPackets;
     private boolean streamInited;
     private boolean eos;
-    private long framesDecoded;
 
-    final int channels;
-    final int sampleRate;
+    private final int channels;
+    private final int sampleRate;
 
-    VorbisStreamReader(byte[] ogg) throws IOException {
+    VorbisPcmSource(byte[] ogg) throws IOException {
         if (ogg == null || ogg.length == 0) {
-            throw new IOException("空的 Ogg 文件");
+            throw new AudioException(AudioException.Kind.CORRUPT, "空的音频文件");
         }
         this.ogg = ogg;
         this.syncState.init();
@@ -76,12 +73,16 @@ final class VorbisStreamReader {
                 streamState.pagein(page);
                 while (streamState.packetout(packet) != 0) {
                     if (headerPackets < 3) {
-                        info.synthesis_headerin(comment, packet);
+                        if (info.synthesis_headerin(comment, packet) < 0) {
+                            throw new AudioException(AudioException.Kind.CORRUPT,
+                                "Vorbis 头部包不成立");
+                        }
                         headerPackets++;
                     }
                 }
             } else if (!readMoreInput()) {
-                throw new IOException("不是有效的 Ogg Vorbis 文件（头部包不足 3 个）");
+                throw new AudioException(AudioException.Kind.CORRUPT,
+                    "不是有效的 Ogg Vorbis 文件（头部包不足 3 个）");
             }
         }
 
@@ -91,15 +92,19 @@ final class VorbisStreamReader {
         block.init(dspState);
         this.channels = info.channels;
         this.sampleRate = info.rate;
+        if (channels <= 0 || sampleRate <= 0) {
+            throw new AudioException(AudioException.Kind.CORRUPT, "Vorbis 头里的格式不成立");
+        }
     }
 
-    /** 每声道采样帧数（累计）。用于算"解到第几毫秒"。 */
-    long framesDecoded() {
-        return framesDecoded;
+    @Override
+    public int channels() {
+        return channels;
     }
 
-    long positionMs() {
-        return sampleRate > 0 ? framesDecoded * 1000L / sampleRate : 0L;
+    @Override
+    public int sampleRate() {
+        return sampleRate;
     }
 
     /**
@@ -107,7 +112,8 @@ final class VorbisStreamReader {
      *
      * @return 实际写入的字节数；{@code -1} 表示流结束
      */
-    int read(byte[] out) {
+    @Override
+    public int read(byte[] out) {
         int written = 0;
         while (written < out.length) {
             if (pendingRead >= pendingLength) {
@@ -194,7 +200,6 @@ final class VorbisStreamReader {
                     pending[pendingLength++] = (byte) ((scaled >> 8) & 0xFF);
                 }
             }
-            framesDecoded += samples;
             dspState.synthesis_read(samples);
         }
     }
@@ -210,5 +215,11 @@ final class VorbisStreamReader {
         offset += length;
         syncState.wrote(length);
         return true;
+    }
+
+    /** 没有原生资源要还；字节数组跟着这个对象一起被回收。 */
+    @Override
+    public void close() {
+        // 故意留空
     }
 }
