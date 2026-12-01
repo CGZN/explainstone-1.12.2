@@ -5,7 +5,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 
 import com.ginka.explainstone.block.SpeakerBlock;
 import com.ginka.explainstone.logic.TrackNames;

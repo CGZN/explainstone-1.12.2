@@ -22,12 +22,11 @@ import com.ginka.explainstone.net.PacketUploadDone;
 import com.ginka.explainstone.net.PacketUploadQuery;
 import com.ginka.explainstone.net.PacketUploadReply;
 
-import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.server.MinecraftServer;
-import net.minecraftforge.fml.common.FMLCommonHandler;
 import com.ginka.explainstone.util.Log;
 
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.server.MinecraftServer;
+import net.minecraftforge.fml.common.FMLCommonHandler;
 
 /**
  * 上传通道的服务端半边（b3）：一问一答 → 顺序收片 → **复算 sha1** → 落 `store/<id>.ogg` → 登记。
@@ -60,6 +59,12 @@ public final class UploadStore {
     public static final int PER_PLAYER_TRACKS = 50;
     /** 多久没有新片就丢弃会话（tick）。30 秒：正常上传每 tick 都在推进，停顿这么久基本是断线了。 */
     private static final int SESSION_TIMEOUT_TICKS = 600;
+    /**
+     * 上传残片后缀：`store/<id>.<owner8>.ogg.part`。不以 `.ogg` 结尾，所以扫描/告警都看不见它。
+     *
+     * <p>与 {@link CatalogStore#COPY_SUFFIX} 一起构成本类要清的两类残片（{@link #discardPartials}）。
+     */
+    private static final String PART_SUFFIX = ".ogg.part";
 
     /** 一次上传的现场。{@code session} 里管算术，这里只管"谁的、多久没动"。 */
     private static final class Job {
@@ -86,23 +91,30 @@ public final class UploadStore {
     }
 
     /**
-     * 临时文件：`store/<id>.<owner8>.ogg.part`。不以 `.ogg` 结尾，所以扫描/告警都看不见它。
+     * 临时文件：`store/<id>.<owner8>.ogg.part`。
      *
      * <p><b>为什么带上传者</b>：只按内容哈希命名时，两个玩家同时传同一首歌会落到同一个 `.part`
      * 上——一个 `begin()` 会先 `delete()` 对方的文件再 `setLength(0)`，先完成的那次还会把
-     * 对方正在写的文件 `move` 走，两边都拿到 IO_ERROR 或摘要不符。每人一份就不可能撞。
+     * 对方正在写的文件 `move` 走：Windows 上那个 move 会因句柄占用失败（先完成的人拿到莫名其妙的
+     * IO_ERROR），Linux 上则让另一方最后收尾时找不到自己的残片（拿到 NOT_OGG）。内容本身不会错
+     * （同一个 id 就是同一份字节），坏的是两个人的回话。每人一份就不可能撞。
      */
     public static File partFile(TrackId id, UUID owner) {
         String who = owner == null ? "unknown0" : owner.toString().replace("-", "").substring(0, 8);
-        return new File(CatalogStore.audioDir(), id.hex() + "." + who + ".ogg.part");
+        return new File(CatalogStore.audioDir(), id.hex() + "." + who + PART_SUFFIX);
     }
 
     /**
-     * 启动时清掉上一个进程留下的残片（`store/<id>.ogg.part`）。
+     * 启动时清掉上一个进程留下的残片：上传的 `store/<id>.<owner8>.ogg.part`，以及拷贝实体的
+     * `store/<id>.ogg.copy`。
      *
      * <p>上传**不支持续传**（续传只做下载，`.part` 在客户端的 `cache/` 里，决策 AP），所以进程重启后
      * 这些半截文件谁也接不上：留着只是占盘，而且摆在那里像"服务端有一份残缺的歌"。正常断线由
      * {@link #cancel} 删，这里兜的是"服务端崩了 / 被 kill / 停电"，保证**盘上没有超过一次会话的残片**。
+     *
+     * <p>`.ogg.copy` 是 {@code CatalogStore.copy} 的中间文件（3.0.5 起先写它再原子改名，为的是不让
+     * 半截内容落到正式文件名上）。崩在拷贝途中时它会留下来，而**下次会直接从原件重拷**，所以这份
+     * 也纯是垃圾；不清的话它会一直躺在 `store/` 里，谁也认不出它属于哪次事故。
      *
      * <p>**不取本类的锁**：它只碰文件、不碰 {@link #JOBS}，而调用方 {@code CatalogStore.ensureLoaded}
      * 正握着目录的锁——两把锁反着拿就是给以后埋死锁。
@@ -113,18 +125,32 @@ public final class UploadStore {
         if (files == null) {
             return 0;
         }
-        int removed = 0;
+        int parts = 0;
+        int copies = 0;
         for (File file : files) {
-            if (file != null && file.isFile() && file.getName().endsWith(".ogg.part")
-                && file.delete()) {
-                removed++;
+            if (file == null || !file.isFile()) {
+                continue;
+            }
+            String name = file.getName();
+            boolean part = name.endsWith(PART_SUFFIX);
+            boolean copy = name.endsWith(CatalogStore.COPY_SUFFIX);
+            // 两个都不是就不碰：`store/` 里还有正式的 `<id>.ogg`，误删就是丢歌
+            if (!part && !copy) {
+                continue;
+            }
+            if (file.delete()) {
+                if (part) {
+                    parts++;
+                } else {
+                    copies++;
+                }
             }
         }
-        if (removed > 0) {
-            Log.info("upload discard part-files=" + removed + " dir="
-                + dir.getAbsolutePath());
+        if (parts > 0 || copies > 0) {
+            Log.info("upload discard part-files=" + parts + " copy-files=" + copies
+                + " dir=" + dir.getAbsolutePath());
         }
-        return removed;
+        return parts + copies;
     }
 
     /** 服务端每 tick 调一次（由 {@link CatalogTicker} 带着走）：清掉过期会话与残片。 */

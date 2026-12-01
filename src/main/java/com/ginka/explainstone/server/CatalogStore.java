@@ -801,6 +801,14 @@ public final class CatalogStore {
     // ------------------------------------------------------------------ 工具
 
     /**
+     * 拷贝实体的中间文件后缀：`<id>.ogg.copy`。
+     *
+     * <p>不以 `.ogg` 结尾，所以目录扫描看不见它；崩溃残留由 {@link UploadStore#discardPartials()}
+     * 在下次加载目录时清掉。放在这里是因为**写入方**是这个类，清理由 UploadStore 借用。
+     */
+    static final String COPY_SUFFIX = ".ogg.copy";
+
+    /**
      * 复制一份实体到 {@code store/}。
      *
      * <p><b>先写 `.copy` 再原子改名</b>：这个文件是"下载这份音频的唯一来源"，一旦半截留在
@@ -811,7 +819,7 @@ public final class CatalogStore {
      * （跨卷、部分网络盘）时退回 {@code REPLACE_EXISTING}。临时文件在异常路径上删掉。
      */
     private static void copy(File source, File target) throws IOException {
-        File tmp = new File(target.getParentFile(), target.getName() + ".copy");
+        File tmp = new File(target.getParentFile(), target.getName() + COPY_SUFFIX);
         try {
             InputStream in = new FileInputStream(source);
             try {
