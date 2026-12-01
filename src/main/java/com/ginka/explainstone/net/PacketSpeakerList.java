@@ -138,7 +138,8 @@ public class PacketSpeakerList implements IMessage {
         total = buffer.readInt();
         offset = Math.max(0, buffer.readInt());
         int count = buffer.readInt();
-        if (total < 0 || count < 0 || count > MAX_NAMES_PER_PACKET || offset + count > total) {
+        if (total < 0 || count < 0 || count > MAX_NAMES_PER_PACKET
+            || offset > total || count > total - offset) {
             malformed = "条数越界（total=" + total + " offset=" + offset + " count=" + count + "）";
             names = Collections.emptyList();
             return;
