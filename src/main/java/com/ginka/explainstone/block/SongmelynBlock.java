@@ -22,9 +22,13 @@ import net.minecraft.world.IBlockAccess;
  * 一个薄片盒，三处判定同源。
  *
  * <p>薄片数值由 {@link SpeakerShape#wallBounds(int)} 从 {@code models/block/songmelyn_block.json}
- * 的 elements 算出（朝北：x 1.6–14.4、y 1.2–15.2、z 10.8–15.9，单位 1/16 格），其余朝向按
+ * 的 elements 算出（朝北：x 2.24–13.76、y 1.2–15.2、z 11.2–15.9，单位 1/16 格），其余朝向按
  * {@code blockstate} 的 {@code y: 90/180/270} 顺时针旋转。**别再把数字抄回这里**：抄一份就会和模型
- * 走散——旧版硬编码的 z 下界是 11.0，而模型正面那块铭牌伸到 10.8，正面上薄薄一条点不到。
+ * 走散——旧版硬编码的 z 下界曾与模型对不上，正面上薄薄一条点不到。
+ *
+ * <p>3.1.5 起模型沿 x 收窄 10%（y / z 不动，贴墙面仍在原位），碰撞箱与选中框同步收窄——
+ * 判定与模型始终同一份数据，改模型就必须改 {@code SpeakerShape.WALL_NORTH}，单测会拦住漏改。
+ * 3.1.6 删掉正面那块凸出的铭牌后，z 下界也从 10.8 收到 11.2。
  */
 public class SongmelynBlock extends SpeakerBlock {
 
@@ -48,9 +52,8 @@ public class SongmelynBlock extends SpeakerBlock {
     /**
      * 三处判定（碰撞 / 准星 / 轮廓）共用的逐层盒：颂美铃只有一层。
      *
-     * <p>覆写这一个方法就够，父类那三条路径都会读它。顺带把客户端补画轮廓线的
-     * {@code client/SpeakerOutline} 也治好了——它按 {@code layers} 从第 1 层往上一层层画，
-     * 这里只有一层，于是不会再给颂美铃叠上讲解石的三层黑框。
+     * <p>覆写这一个方法就够，父类那三条路径都会读它。3.1.1 起父类（讲解石）也只剩一个盒子，
+     * 客户端不再有多盒补画的代码，颂美铃这一个薄片盒由原版画选中框即可。
      */
     @Override
     public AxisAlignedBB[] layers(IBlockState state) {

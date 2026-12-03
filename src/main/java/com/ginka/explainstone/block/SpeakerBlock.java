@@ -34,7 +34,7 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 
 /**
- * 讲解石方块。6 个材质变体共用这一个类，差异只体现在 registryName 与贴图上。
+ * 讲解石方块。5 个材质变体共用这一个类，差异只体现在 registryName 与贴图上。
  *
  * <p>状态与原模组对齐：{@code facing}（水平朝向）+ {@code playing}（是否在播放）。
  * {@code playing} 只由服务端写入（界面按钮 → 数据包 → 服务端），客户端扫描到状态变化
@@ -50,40 +50,29 @@ public class SpeakerBlock extends Block {
     public static final PropertyBool PLAYING = PropertyBool.create("playing");
 
     /**
-     * 逐层外形，{@code PARTS[圈数][层号]}，圈数是 {@code blockstate} 的 {@code y / 90}
-     * （北 0 / 东 1 / 南 2 / 西 3，由 {@link #turnsOf} 从朝向换算）。层号 0 在最下，往上逐层往里收。
+     * 判定外形，{@code PARTS[圈数][层号]}，圈数是 {@code blockstate} 的 {@code y / 90}
+     * （北 0 / 东 1 / 南 2 / 西 3，由 {@link #turnsOf} 从朝向换算）。
      *
-     * <p>盒子由 {@link SpeakerShape} 从模型几何算出来，这里只做一次转换。以前不覆写
-     * {@code getBoundingBox} 时，判定是整个 1×1×1；2.1.0 改成**一个整体外包**之后仍然不对——
-     * 模型是台阶状往里收的（顶部小方块只有 4.6–10.4 × 4.2–10.8），一个大外包会在最上面
-     * 盖出一整块方块的平面，看着像"框往后退出去一截"。所以按台阶分层，逐层贴合。
+     * <p>3.1.1 起讲解石只有**一个**盒子：能包住整个方块的最小轴对齐包围盒
+     * （朝北 x 3–13、y 0–12、z 4–13，单位 1/16 格）。数值由 {@link SpeakerShape} 从
+     * 模型几何算出来，这里只做一次转换。
+     *
+     * <p>3.1.1 之前是四层台阶（旧模型），现在旧模型与旧变体一并去掉了，
+     * 讲解石只剩这一种外形——所以本数组的每行长度都是 1。
      *
      * <p><b>下标绝对不能用 {@code EnumFacing#getHorizontalIndex()}</b>：它的次序是
      * 「南 0、西 1、北 2、东 3」，而模型按 blockstate 转的是「北 0、东 1、南 2、西 3」。
      * 2.1.1 及之前拿它当了下标，四个朝向一律错位（朝北被当成 180°，框整体往后退 0.1 格）。
      */
     private static final AxisAlignedBB[][] PARTS = {
-        toBoxes(0),
-        toBoxes(1),
-        toBoxes(2),
-        toBoxes(3),
+        singleBoxes(0),
+        singleBoxes(1),
+        singleBoxes(2),
+        singleBoxes(3),
     };
 
-    /** 整块外包，只给第三方模组与"这一块大概占哪"用；碰撞、准星、轮廓线都走 {@link #PARTS}。 */
-    private static final AxisAlignedBB[] BODY = {
-        toBox(SpeakerShape.bounds(0)),
-        toBox(SpeakerShape.bounds(1)),
-        toBox(SpeakerShape.bounds(2)),
-        toBox(SpeakerShape.bounds(3)),
-    };
-
-    private static AxisAlignedBB[] toBoxes(int quarterTurns) {
-        double[][] levels = SpeakerShape.levels(quarterTurns);
-        AxisAlignedBB[] boxes = new AxisAlignedBB[levels.length];
-        for (int i = 0; i < levels.length; i++) {
-            boxes[i] = toBox(levels[i]);
-        }
-        return boxes;
+    private static AxisAlignedBB[] singleBoxes(int quarterTurns) {
+        return new AxisAlignedBB[] { toBox(SpeakerShape.singleBox(quarterTurns)) };
     }
 
     private static AxisAlignedBB toBox(double[] bounds) {
@@ -118,17 +107,24 @@ public class SpeakerBlock extends Block {
     }
 
     /**
-     * 整体外包。**不要拿它当碰撞箱或轮廓线**——它会把顶部那圈台阶也包进来，
-     * 那正是"框太靠后"的来源。本模组内部都走 {@link #parts}；这个方法留给
-     * Forge 与第三方模组读（它们只接受一个盒子），也当 `getCollisionBoundingBox` 的兜底。
+     * 整块外包：**由判定盒派生**（{@link #layers} 的第一层），不再单独存一份数字。
+     *
+     * <p>3.1.1 之前这里挂的是独立常量 {@code BODY}（旧台阶模型四层的并集），与 {@link #PARTS}
+     * 是两份各自维护的数字表——3.1.1 把讲解石的两档外形合成一档之后两者同值，
+     * 那份拷贝随即删除：一份数据两个名字，迟早会出现"改了一处忘了另一处"。
+     *
+     * <p>留给 Forge 与第三方模组读（它们只接受一个盒子），也当
+     * {@link #getCollisionBoundingBox} 的兜底。**它不是判定盒**：碰撞、准星、轮廓走
+     * {@link #layers}。若将来某个子类让 {@code layers} 返回多层，这里只覆盖第一层，
+     * 届时需要改成求并集。
      */
     @Override
     public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
-        return BODY[turnsOf(state)];
+        return layers(state)[0];
     }
 
     /**
-     * 逐层盒：**碰撞、准星、轮廓三处判定的唯一来源**，子类只要覆写这一个方法，三处会一起跟着变。
+     * 判定盒：**碰撞、准星、轮廓三处判定的唯一来源**，子类只要覆写这一个方法，三处会一起跟着变。
      *
      * <p>3.0.3 之前的坑：颂美铃只覆写了 {@link #getBoundingBox} / {@link #getCollisionBoundingBox}，
      * 而本类的三条判定路径根本不读那两个方法（它们分别走 {@code getSelectedBoundingBox}、
@@ -141,9 +137,11 @@ public class SpeakerBlock extends Block {
     }
 
     /**
-     * 选中框（渲染轮廓）：原版只会画**一个**盒子，这里交最下面那一层，其余三层由
-     * {@code client/SpeakerOutline} 在 {@code RenderWorldLastEvent} 里补画——
-     * 1.12.2 没有"多盒轮廓"的接口，这是唯一能贴合台阶模型的画法。
+     * 选中框（渲染轮廓）：原版只会画**一个**盒子，这里就交那一个。
+     *
+     * <p>3.1.1 起讲解石只有一个盒子（最小包围六面体），原版这一个就够画了；
+     * 旧模型是四层台阶，那时才需要 {@code client/SpeakerOutline} 在 {@code RenderWorldLastEvent}
+     * 里补画上面几层——那个类已随旧模型一并删除。
      */
     @Override
     public AxisAlignedBB getSelectedBoundingBox(IBlockState state, World worldIn, BlockPos pos) {
@@ -151,10 +149,11 @@ public class SpeakerBlock extends Block {
     }
 
     /**
-     * 整块外包盒（{@code BODY}），相对坐标、不要自己加偏移。
+     * 整块外包盒，相对坐标、不要自己加偏移。
      *
-     * <p>注意它**不是**逐层盒：1.12.2 的碰撞实际走 {@link #addCollisionBoxToList}，那边才用
-     * {@code layers(state)}。这个方法只为少数直接读 getter 的第三方代码留着。
+     * <p>注意它**不是**判定盒：1.12.2 的碰撞实际走 {@link #addCollisionBoxToList}，那边才用
+     * {@code layers(state)}。这个方法只为少数直接读 getter 的第三方代码留着，
+     * 值来自 {@link #getBoundingBox}（3.1.1 起它由判定盒派生，不再单独存一份常数）。
      */
     @Override
     @Nullable
@@ -162,7 +161,7 @@ public class SpeakerBlock extends Block {
         return getBoundingBox(state, worldIn, pos);
     }
 
-    /** 碰撞用逐层盒：站得台阶上、走不过去，都按模型实际外形算。 */
+    /** 碰撞用判定盒：站得上去、走不过去，都按模型实际外形算。 */
     @Override
     public void addCollisionBoxToList(IBlockState state, World worldIn, BlockPos pos,
                                       AxisAlignedBB entityBox, List<AxisAlignedBB> collidingBoxes,
@@ -173,7 +172,7 @@ public class SpeakerBlock extends Block {
     }
 
     /**
-     * 准星判定也用逐层盒：点在台阶外侧的空气里不再算命中，
+     * 准星判定也用判定盒：点在方块外侧的空气里不再算命中，
      * 与画出来的轮廓线、实际碰撞保持一致（否则会出现"指着空气却亮框"）。
      */
     @Override
@@ -201,17 +200,6 @@ public class SpeakerBlock extends Block {
      */
     private static int turnsOf(IBlockState state) {
         return SpeakerShape.quarterTurns(state.getValue(FACING).getName2());
-    }
-
-    /**
-     * 讲解石（静态版）某一朝向的逐层盒。
-     *
-     * <p><b>判定路径不要用它</b>：这里写死的是讲解石的四层，颂美铃只有一层薄片。方块实例上请走
-     * {@link #layers(IBlockState)}（它默认就返回这份数据，子类覆写后会变）。这个方法留给
-     * "已知是讲解石、手上没有实例"的地方与单测。
-     */
-    public static AxisAlignedBB[] parts(IBlockState state) {
-        return PARTS[turnsOf(state)];
     }
 
     @Override

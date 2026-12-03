@@ -39,6 +39,7 @@ public final class ModBlocks {
             return;
         }
         for (SpeakerVariant variant : SpeakerVariant.ACTIVE) {
+            // 四个变体共用同一套几何与判定，差异只在 registryName 与贴图
             Block block = new SpeakerBlock();
             block.setRegistryName(Explainstone.MODID, variant.registryName);
             block.setUnlocalizedName(Explainstone.MODID + "." + variant.registryName);

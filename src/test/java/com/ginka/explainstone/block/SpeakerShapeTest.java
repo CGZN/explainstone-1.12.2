@@ -7,29 +7,54 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
- * {@link SpeakerShape}：讲解石外包盒的数据与旋转方向。
+ * {@link SpeakerShape}：讲解石判定盒的数据与旋转方向。
  *
- * <p>这组用例锁的是 2.1.0 的改动：碰撞箱与选中框从"整个 1×1×1"收到模型实际占的
- * x 0.9–14.4、z 1.5–12.9（1/16 格）。盒子由朝北那一份旋转出来，所以**旋转方向**是这里最要紧的不变量——
+ * <p>这组用例锁的是 3.1.1 之后的口径：讲解石只有**一个**外形——
+ * 能包住整个方块的最小轴对齐包围盒（朝北 x 3–13、y 0–12、z 4–13，单位 1/16 格）。
+ *
+ * <p>盒子由朝北那一份旋转出来，所以**旋转方向**是这里最要紧的不变量——
  * 转反了游戏里表现成"贴边点不到 / 隔着空气被挡住"，四个朝向要一个个放才知道，肉眼很难发现。
  */
 public class SpeakerShapeTest {
 
-    /** 模型 elements 的外包（单位 1/16 格）。改模型就要同步改这里，同步改 {@code SpeakerShape}。 */
-    private static final double MODEL_MIN_X = 0.9 / 16.0;
-    private static final double MODEL_MIN_Z = 1.5 / 16.0;
-    private static final double MODEL_MAX_X = 14.4 / 16.0;
-    private static final double MODEL_MAX_Z = 12.9 / 16.0;
+    /** 母版 {@code models/block/speaker_base.json} 的 17 个 element 求并集（单位 1/16 格）。 */
+    private static final double MIN_X = 3.0 / 16.0;
+    private static final double MIN_Y = 0.0;
+    private static final double MIN_Z = 4.0 / 16.0;
+    private static final double MAX_X = 13.0 / 16.0;
+    private static final double MAX_Y = 12.0 / 16.0;
+    private static final double MAX_Z = 13.0 / 16.0;
 
     @Test
     public void northBoxMatchesModelExtents() {
         double[] b = SpeakerShape.bounds(0);
-        assertEquals(MODEL_MIN_X, b[0], 1e-9);
-        assertEquals(0.0, b[1], 1e-9);
-        assertEquals(MODEL_MIN_Z, b[2], 1e-9);
-        assertEquals(MODEL_MAX_X, b[3], 1e-9);
-        assertEquals(1.0, b[4], 1e-9);
-        assertEquals(MODEL_MAX_Z, b[5], 1e-9);
+        assertEquals(MIN_X, b[0], 1e-9);
+        assertEquals(MIN_Y, b[1], 1e-9);
+        assertEquals(MIN_Z, b[2], 1e-9);
+        assertEquals(MAX_X, b[3], 1e-9);
+        assertEquals(MAX_Y, b[4], 1e-9);
+        assertEquals(MAX_Z, b[5], 1e-9);
+    }
+
+    /**
+     * 旋转必须是**刚体变换**：四个朝向的水平面积一致、高度不变。
+     *
+     * <p>这里原本是一条 {@code bounds(turns) == singleBox(turns)} 的用例——但 {@code bounds}
+     * 的实现就是 {@code return singleBox(...)}，那条断言永远成立，测不出任何东西
+     * （空转用例比没有用例更坏：它让人以为这块被守住了）。换成真会写坏的不变量：
+     * 谁把 {@link SpeakerShape} 的旋转改成"乘个系数"或"只翻一个方向"，面积与高度立刻对不上。
+     */
+    @Test
+    public void rotationIsRigidForEveryFacing() {
+        double[] north = SpeakerShape.bounds(0);
+        double area = (north[3] - north[0]) * (north[5] - north[2]);
+        double height = north[4] - north[1];
+        assertTrue("朝北的面积应当为正", area > 0.0);
+        for (int turns = 0; turns < 4; turns++) {
+            double[] b = SpeakerShape.bounds(turns);
+            assertEquals("turns=" + turns, area, (b[3] - b[0]) * (b[5] - b[2]), 1e-9);
+            assertEquals("turns=" + turns, height, b[4] - b[1], 1e-9);
+        }
     }
 
     @Test
@@ -41,12 +66,13 @@ public class SpeakerShapeTest {
         }
     }
 
+    /** 竖直方向不随朝向变：模型只到 12/16（不是满高 16/16）。 */
     @Test
-    public void heightIsFullBlockForEveryFacing() {
+    public void heightIsTheSameForEveryFacing() {
         for (int turns = 0; turns < 4; turns++) {
             double[] b = SpeakerShape.bounds(turns);
-            assertEquals(0.0, b[1], 1e-9);
-            assertEquals(1.0, b[4], 1e-9);
+            assertEquals("turns=" + turns, MIN_Y, b[1], 1e-9);
+            assertEquals("turns=" + turns, MAX_Y, b[4], 1e-9);
         }
     }
 
@@ -74,9 +100,9 @@ public class SpeakerShapeTest {
      */
     @Test
     public void frontFaceFollowsFacing() {
-        assertEquals(1.0 - MODEL_MIN_Z, SpeakerShape.bounds(1)[3], 1e-9); // 东：maxX
-        assertEquals(1.0 - MODEL_MIN_Z, SpeakerShape.bounds(2)[5], 1e-9); // 南：maxZ
-        assertEquals(MODEL_MIN_Z, SpeakerShape.bounds(3)[0], 1e-9);       // 西：minX
+        assertEquals(1.0 - MIN_Z, SpeakerShape.bounds(1)[3], 1e-9); // 东：maxX
+        assertEquals(1.0 - MIN_Z, SpeakerShape.bounds(2)[5], 1e-9); // 南：maxZ
+        assertEquals(MIN_Z, SpeakerShape.bounds(3)[0], 1e-9);       // 西：minX
     }
 
     @Test
@@ -100,93 +126,10 @@ public class SpeakerShapeTest {
     /** 每次返回新数组：调用方（方块）会拿去构造 AABB，不能被上一次的结果污染。 */
     @Test
     public void boundsReturnAFreshArray() {
-        double[] first = SpeakerShape.bounds(0);
-        assertNotSame(first, SpeakerShape.bounds(0));
+        assertNotSame(SpeakerShape.bounds(0), SpeakerShape.bounds(0));
     }
 
-    // ---- 2.1.1 起的分层外形 ----
-
-    /** 朝北的四层数据：模型从下往上四道台阶，单位 1/16 格。改模型就要同步改这里。 */
-    private static final double[][] LEVELS_NORTH = {
-        { 0.9, 0.0, 1.5, 14.4, 9.2, 12.9 },
-        { 1.9, 9.2, 2.1, 13.4, 12.2, 12.4 },
-        { 3.0, 12.2, 2.8, 12.0, 14.4, 12.0 },
-        { 4.6, 14.4, 4.2, 10.4, 16.0, 10.8 },
-    };
-
-    @Test
-    public void fourLevelsNorthMatchModel() {
-        assertEquals(4, SpeakerShape.LEVEL_COUNT);
-        double[][] levels = SpeakerShape.levels(0);
-        assertEquals(4, levels.length);
-        for (int i = 0; i < 4; i++) {
-            for (int k = 0; k < 6; k++) {
-                assertEquals("level " + i + " coord " + k, LEVELS_NORTH[i][k] / 16.0, levels[i][k], 1e-9);
-            }
-        }
-    }
-
-    /** 层 0 的 x/z 就是整体外包的 x/z，高到顶：外包由最下面那一层撑出来。 */
-    @Test
-    public void levelZeroCarriesTheUnionFootprint() {
-        double[] first = SpeakerShape.levels(0)[0];
-        double[] union = SpeakerShape.bounds(0);
-        assertEquals(union[0], first[0], 1e-9);
-        assertEquals(union[2], first[2], 1e-9);
-        assertEquals(union[3], first[3], 1e-9);
-        assertEquals(union[5], first[5], 1e-9);
-        assertEquals(0.0, first[1], 1e-9);
-    }
-
-    /** 从下往上逐层往里收：每一层的水平范围都必须落在下面一层的里面，否则轮廓线会交叉。 */
-    @Test
-    public void levelsTaperInwards() {
-        double[][] levels = SpeakerShape.levels(0);
-        for (int i = 1; i < levels.length; i++) {
-            double[] lower = levels[i - 1];
-            double[] upper = levels[i];
-            assertTrue("level " + i + " minX", upper[0] > lower[0]);
-            assertTrue("level " + i + " minZ", upper[2] > lower[2]);
-            assertTrue("level " + i + " maxX", upper[3] < lower[3]);
-            assertTrue("level " + i + " maxZ", upper[5] < lower[5]);
-        }
-    }
-
-    /** 四层在竖直方向首尾相接、不留缝也不重叠：台阶是连续的。 */
-    @Test
-    public void levelsStackFromGroundToTop() {
-        double[][] levels = SpeakerShape.levels(0);
-        assertEquals(0.0, levels[0][1], 1e-9);
-        assertEquals(1.0, levels[levels.length - 1][4], 1e-9);
-        for (int i = 1; i < levels.length; i++) {
-            assertEquals(levels[i - 1][4], levels[i][1], 1e-9);
-        }
-    }
-
-    /** 每一层都要跟着朝向转；层 0 的水平范围必须与同朝向的整体外包一致（同一个转法）。 */
-    @Test
-    public void everyLevelFollowsFacing() {
-        for (int turns = 0; turns < 4; turns++) {
-            double[][] levels = SpeakerShape.levels(turns);
-            double[] union = SpeakerShape.bounds(turns);
-            assertEquals("turns=" + turns, union[0], levels[0][0], 1e-9);
-            assertEquals("turns=" + turns, union[2], levels[0][2], 1e-9);
-            assertEquals("turns=" + turns, union[3], levels[0][3], 1e-9);
-            assertEquals("turns=" + turns, union[5], levels[0][5], 1e-9);
-            for (double[] level : levels) {
-                assertTrue("turns=" + turns, level[0] >= 0.0 && level[3] <= 1.0);
-                assertTrue("turns=" + turns, level[2] >= 0.0 && level[5] <= 1.0);
-            }
-        }
-    }
-
-    /** 每一层返回的也是新数组，四个朝向之间不共享。 */
-    @Test
-    public void levelsReturnFreshArrays() {
-        assertNotSame(SpeakerShape.levels(0)[0], SpeakerShape.levels(0)[0]);
-    }
-
-    // ---- 2.1.2：朝向 → 圈数的映射（2.1.1 及之前用 getHorizontalIndex，四个朝向全错位） ----
+    // ---- 朝向 → 圈数的映射（2.1.2 起的回归用例，一直有效） ----
 
     /**
      * 朝向名 → 圈数，次序必须与 {@code blockstate} 的 {@code y} 一致（北 0 / 东 90 / 南 180 / 西 270）。
@@ -228,11 +171,10 @@ public class SpeakerShapeTest {
     @Test
     public void northUsesTheUnrotatedGeometry() {
         int turns = SpeakerShape.quarterTurns("north");
-        double[][] levels = SpeakerShape.levels(turns);
-        for (int i = 0; i < 4; i++) {
-            for (int k = 0; k < 6; k++) {
-                assertEquals("level " + i + " coord " + k, LEVELS_NORTH[i][k] / 16.0, levels[i][k], 1e-9);
-            }
+        double[] box = SpeakerShape.singleBox(turns);
+        double[] expected = { MIN_X, MIN_Y, MIN_Z, MAX_X, MAX_Y, MAX_Z };
+        for (int i = 0; i < 6; i++) {
+            assertEquals("coord " + i, expected[i], box[i], 1e-9);
         }
     }
 }

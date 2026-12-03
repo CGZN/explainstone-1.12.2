@@ -1,6 +1,4 @@
 itemGroup.explainstone=讲解石
-tile.explainstone.speaker_block.name=讲解石
-tile.explainstone.stone_speaker_block.name=石头讲解石
 tile.explainstone.cobblestone_speaker_block.name=圆石讲解石
 tile.explainstone.granite_speaker_block.name=花岗岩讲解石
 tile.explainstone.diorite_speaker_block.name=闪长岩讲解石
