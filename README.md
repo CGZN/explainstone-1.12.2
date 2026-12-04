@@ -1,6 +1,6 @@
 # 讲解石(explainstone-1.12)模组
 
-注意：本模组是AI写的，作者参与设计和测试。本README.md经过人工校审。
+注意：本模组利用AI开发。本README.md经过人工校审。
 
 把 Ogg 音乐放进服务器，用可放置的**音箱方块**让大家一起听。
 
@@ -18,7 +18,7 @@
 
 ## 它做什么
 
-- **四种外观的讲解石 + 颂美铃**：圆石 / 花岗岩 / 闪长岩 / 安山岩四种材质；四种与颂美铃的玩法完全相同（同一个方块类、同一个实体），差异只在壳体贴图。它们都有合成配方。
+- **四种外观的讲解石 + 颂美铃**：圆石 / 花岗岩 / 闪长岩 / 安山岩四种材质；他们的的玩法相同。
 - **服务端权威**：播放列表、具体曲目和进度都由服务端裁决；所有站在附近的人听到同一进度。
 - **播放列表**：在界面里勾选曲目 →「提交并播放」一步到位（勾选与现有列表一致时只当普通播放）。
 - **两种播放模式**：顺序播放（播完停止）与单曲循环。
@@ -26,8 +26,8 @@
 - **客户端按内容缓存**：同一首歌只下一次，换名字也认得出；多人下第一次听到时自动下载。
 - **上传**：客户端可以把本机 `music/` 里的歌传到服务端（单文件 ≤ 32 MiB，收 Ogg Vorbis 与 Ogg Opus）。
 - **两种编码**：3.0 起 Opus 也能直接播（纯 Java 解码，不需要额外装东西）；同码率下体积比 Vorbis 小不少。
-  **联机只认 3.1.9 及以后**——3.1.8 及更老的客户端，会在登录阶段被拒，
-  FML 会给出两侧版本号。**升级请两端一起换。**
+
+  联机游戏存在兼容性限制，请仔细查阅文档。
 
 ## 环境要求
 
@@ -41,13 +41,9 @@
 
 ## 下载
 
-编译好的 jar 在 [Releases](https://github.com/CGZN/explainstone-1.12.2/releases) 页面，每个 Release 挂着对应版本的
-`explainstone-<版本>.jar`。取最新的那个即可。
+编译好的 jar 在 [Releases](https://github.com/CGZN/explainstone-1.12.2/releases) 页面。仅提供部分版本。
 
-**只有出现在 Releases 页面的版本号才对外提供。** 仓库历史里能看到一些没有 Release 的版本号（中间的小补丁迭代），
-它们没有发布过，也没有可下载的 jar——不要拿 `git log` 里的版本号去 Releases 页面找。
-
-不想用现成 jar 的话，也可以从源码自己构建，见文末「从源码构建」。
+若欲自行编译，请见文末「从源码构建」。
 
 ## 安装
 
@@ -107,7 +103,7 @@
 ## 已知限制
 
 - 虽然经过实测与代码审查，但模组仍可能有未发现的 Bug。
-- 电脑太卡，导致掉刻时，进度对账会频繁触发，听感上是反复的轻微跳位。
+- 服务端（包括单人游戏内置服务端）掉刻时，进度对账会频繁触发，听感上是反复的轻微跳位。
 - **只认 Ogg 容器（`.ogg`），编码支持 Vorbis 与 Opus**。mp3 / flac / wav 等其他格式不会自动转换。
 - **想要方位感就传单声道文件**：OpenAL 只对单声道源做方位化，立体声源听起来像"贴脸的背景音"。
   用 `ffmpeg -i in.ogg -ac 1 out.ogg` 转一下即可（3.0 起单声道源已实测有真实方位感）。
@@ -152,11 +148,14 @@ src/main/java/com/ginka/explainstone/
 ```
 
 ## 许可与致谢
-
-- 原模组 **Explainstone and Songmelyn** 的作者：**GINKA_3L96WW1**，创意、名称与美术资源归其所有。
-- 本软件使用MPL-2.0许可证。但是上游的素材不受此制约，其版权仍由原先的权利人所有。
+- 本软件使用MPL-2.0许可证。其中具有独创性的美术作品（如有）遵循[CC BY](https://creativecommons.org/licenses/by/4.0/)协议。
+- 本模组不是商业项目，不用于盈利。强烈不建议其他人将之用于盈利。他人如果非法使用，可能面临法律制裁。
+- 本模组在功能上可以被认为是这两个模组—— [Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn) 、[Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone) —— 的类似模组，同时，技术细节上不同。这两个模组不为本模组提供背书。
+- 本模组的“颂美铃”美术作品由[Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn)中的作品修改而来。前述模组的作者是[3L96WW1](https://github.com/3L96WW1)，其他贡献者包括[他们](https://github.com/3L96WW1/explainstone-and-songmelyn/graphs/contributors)。
+- 本模组的“讲解石”美术作品由[Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone)，其作者是[Mcking-Gong](https://github.com/Mcking-Gong)。希望这位作者尽快与我取得联系，因为原模组的 MIT 2.0 许可证难以覆盖美术作品。
+- 讲解石的纹理素材的著作权属于 Mojang 。
 - 构建基于 Minecraft Forge 与 MCP，遵循它们各自的许可。
-- Opus 解码使用 **Concentus**（纯 Java 实现，BSD-3-Clause），其类被打包进主 jar；许可证全文见 jar 根目录的 `LICENSE-concentus.txt`。
+- Opus 解码使用 **Concentus**，其类被打包进主 jar；许可证全文见 jar 根目录的 `LICENSE-concentus.txt`。
 - 如果对本仓库有异议，请与本作者联系。
 
 ## 反馈
