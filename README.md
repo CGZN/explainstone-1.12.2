@@ -148,8 +148,8 @@ src/main/java/com/ginka/explainstone/
 - 本模组不是商业项目，不用于盈利。强烈不建议其他人将之用于盈利。他人如果非法使用，可能面临法律制裁。
 - 本模组在功能上可以被认为是这两个模组—— [Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn) 、[Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone) —— 的类似模组，同时，技术细节不同。这两个模组不为本模组提供背书。
 - 本模组的“颂美铃”美术作品由[Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn)中的作品修改而来。前述模组的作者是[3L96WW1](https://github.com/3L96WW1)，其他贡献者包括[他们](https://github.com/3L96WW1/explainstone-and-songmelyn/graphs/contributors)。
-- 本模组的“讲解石”美术作品由[Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone)，其作者是[Mcking-Gong](https://github.com/Mcking-Gong)。希望这位作者尽快与我取得联系，因为原模组的 MIT 2.0 许可证难以覆盖美术作品。
-- 讲解石的纹理素材的著作权属于 Mojang 。
+- 本模组的“讲解石”美术作品由 [Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone) 修改而来，其作者是 [Mcking-Gong](https://github.com/Mcking-Gong)。希望这位作者尽快与我取得联系，因为原模组的 MIT 许可证难以覆盖美术作品。
+- 讲解石的纹理素材的著作权属于 Mojang。
 - 构建基于 Minecraft Forge 与 MCP，遵循它们各自的许可。
 - Opus 解码使用 **Concentus**，其类被打包进主 jar；许可证全文见 jar 根目录的 `LICENSE-concentus.txt`。
 - 如果对本仓库有异议，请与本作者联系。
