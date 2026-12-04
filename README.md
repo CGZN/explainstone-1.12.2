@@ -4,30 +4,26 @@
 
 把 Ogg 音乐放进服务器，用可放置的**音箱方块**让大家一起听。
 
-> **当前版本为正式版。** 单人、多人的主要功能均已跑通。
-> 仍有已知问题，见文末「已知限制」。**升级或安装之前建议先备份存档。**
+> 当前版本为正式版。 
+> 仍有已知限制，见文末「已知限制」。升级或安装之前可以先备份存档。
 
 ---
 
 ## 这是什么
-
-这是 **Explainstone and Songmelyn** 的类似模组。主要功能是会唱歌的石头（音箱方块）。适用于MCJE 1.12.2，需要Forge。
+本模组的主要功能是会唱歌的石头（音箱方块）。适用于MCJE 1.12.2，需要Forge。
 
 原模组由 **GINKA_3L96WW1** 制作。
 本模组是按**较新版本原模组的玩法**重新写代码实现的。同时，在最核心的玩法上，它基本上和原模组一致。
 
 ## 它做什么
 
-- **四种外观的讲解石 + 颂美铃**：圆石 / 花岗岩 / 闪长岩 / 安山岩四种材质；他们的的玩法相同。
-- **服务端权威**：播放列表、具体曲目和进度都由服务端裁决；所有站在附近的人听到同一进度。
-- **播放列表**：在界面里勾选曲目 →「提交并播放」一步到位（勾选与现有列表一致时只当普通播放）。
+- **讲解石 + 颂美铃**：圆石 / 花岗岩 / 闪长岩 / 安山岩四种材质。
+- **播放音乐**：上述几种方块会播放用户提供的音频文件。可以播放和停止外，还可以暂停并保留进度。
+- **管理播放列表**：在界面里勾选曲目 →「提交并播放」一步到位。
 - **两种播放模式**：顺序播放（播完停止）与单曲循环。
-- **自动登记新歌**：往服务端的 `music/` 目录里丢 `.ogg`，不用重启游戏，几秒后就会出现在列表里。
-- **客户端按内容缓存**：同一首歌只下一次，换名字也认得出；多人下第一次听到时自动下载。
-- **上传**：客户端可以把本机 `music/` 里的歌传到服务端（单文件 ≤ 32 MiB，收 Ogg Vorbis 与 Ogg Opus）。
-- **两种编码**：3.0 起 Opus 也能直接播（纯 Java 解码，不需要额外装东西）；同码率下体积比 Vorbis 小不少。
-
-  联机游戏存在兼容性限制，请仔细查阅文档。
+- **自动登记新歌**：往 `music/` 目录里丢 `.ogg`，不用重启游戏，几秒后就会出现在列表里。
+- **支持先进编码**：支持播放Opus编码的音频文件，占用空间小，音频听感优。
+- **充分支持多人游戏**：客户端可以把本机 `music/` 里的歌传到服务端，也会自动从服务端下载其他玩家点的歌。播放列表、具体曲目和进度都由服务端裁决；所有站在附近的人听到同一进度。有一些兼容性限制，请仔细查阅文档。
 
 ## 环境要求
 
@@ -150,7 +146,7 @@ src/main/java/com/ginka/explainstone/
 ## 许可与致谢
 - 本软件使用MPL-2.0许可证。其中具有独创性的美术作品（如有）遵循[CC BY](https://creativecommons.org/licenses/by/4.0/)协议。
 - 本模组不是商业项目，不用于盈利。强烈不建议其他人将之用于盈利。他人如果非法使用，可能面临法律制裁。
-- 本模组在功能上可以被认为是这两个模组—— [Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn) 、[Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone) —— 的类似模组，同时，技术细节上不同。这两个模组不为本模组提供背书。
+- 本模组在功能上可以被认为是这两个模组—— [Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn) 、[Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone) —— 的类似模组，同时，技术细节不同。这两个模组不为本模组提供背书。
 - 本模组的“颂美铃”美术作品由[Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn)中的作品修改而来。前述模组的作者是[3L96WW1](https://github.com/3L96WW1)，其他贡献者包括[他们](https://github.com/3L96WW1/explainstone-and-songmelyn/graphs/contributors)。
 - 本模组的“讲解石”美术作品由[Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone)，其作者是[Mcking-Gong](https://github.com/Mcking-Gong)。希望这位作者尽快与我取得联系，因为原模组的 MIT 2.0 许可证难以覆盖美术作品。
 - 讲解石的纹理素材的著作权属于 Mojang 。
