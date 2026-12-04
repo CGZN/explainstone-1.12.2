@@ -13,7 +13,7 @@ import org.junit.Test;
  * {@link OggCodec} 的字节级判定：手工构造 Ogg 页，覆盖"认得出 / 认不出 / 读不全 / 前面有垃圾"四类边界。
  *
  * <p>为什么值得单测：这个判定决定"某首曲目会不会被藏起来"（{@link CatalogFilter}）。认错成 Opus，
- * 2.x 玩家就再也看不到那首歌；认错成 Vorbis，就是不藏——错了也是"和以前一样"。
+ * 不会解 Opus 的玩家就再也看不到那首歌；认错成 Vorbis 只是不藏，代价小得多。
  * 所以下面每条用例其实都在回答同一个问题：**什么情况下才允许说它是 Opus**。
  */
 public class OggCodecTest {

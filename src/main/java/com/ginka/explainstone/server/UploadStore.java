@@ -41,7 +41,7 @@ import net.minecraftforge.fml.common.FMLCommonHandler;
  *
  * <p><b>为什么上传只落 `store/`、不写 `music/`</b>：写了就是同一份内容在盘上两份（32MB × 2），
  * 而投放口的作用是"把文件送进来"，上传已经直接把内容送进来了。代价是这份内容的原件只存在
- * 上传者的本机：管理员把 `store/<id>.ogg` 删掉之后它补不回来，会被 0.9.7 的自愈摘掉条目
+ * 上传者的本机：管理员把 `store/<id>.ogg` 删掉之后它补不回来，会被自愈逻辑摘掉条目
  * （决策 AJ）——这与"管理员手动删实体"是同一个出口，不算新语义。
  *
  * <p>线程：全部在主线程（包的 Handler 会切回 ServerWorld 的调度队列）。
@@ -112,7 +112,7 @@ public final class UploadStore {
      * 这些半截文件谁也接不上：留着只是占盘，而且摆在那里像"服务端有一份残缺的歌"。正常断线由
      * {@link #cancel} 删，这里兜的是"服务端崩了 / 被 kill / 停电"，保证**盘上没有超过一次会话的残片**。
      *
-     * <p>`.ogg.copy` 是 {@code CatalogStore.copy} 的中间文件（3.0.5 起先写它再原子改名，为的是不让
+     * <p>`.ogg.copy` 是 {@code CatalogStore.copy} 的中间文件（先写它再原子改名，避免让
      * 半截内容落到正式文件名上）。崩在拷贝途中时它会留下来，而**下次会直接从原件重拷**，所以这份
      * 也纯是垃圾；不清的话它会一直躺在 `store/` 里，谁也认不出它属于哪次事故。
      *
@@ -425,9 +425,8 @@ public final class UploadStore {
     /**
      * 超时/被顶掉时按 UUID 找玩家回一句。
      *
-     * <p>以前这里只打一行日志、参数 {@code code} 根本没用，名字却叫 {@code replyRaw}——会话被
-     * 超时清掉后客户端收不到 {@code NO_SESSION}，只能干等自己的界面超时。现在真的查一次在线
-     * 玩家；已经下线（或服务端正在关停）时找不到人，落回日志。
+     * <p>只打一行日志的话，会话被超时清掉后客户端收不到 {@code NO_SESSION}，只能干等自己的
+     * 界面超时。这里真的查一次在线玩家；已经下线（或服务端正在关停）时找不到人，落回日志。
      */
     private static void replyRaw(UUID uuid, byte code) {
         MinecraftServer server = FMLCommonHandler.instance().getMinecraftServerInstance();

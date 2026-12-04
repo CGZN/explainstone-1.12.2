@@ -17,7 +17,7 @@ import com.ginka.explainstone.playback.SkipBudget;
  * 一路自建的 OpenAL 流式音源：解码在 {@link ChunkProducer} 里跑，这里只做"把块塞进 AL"。
  *
  * <p><b>为什么自己建声源</b>：1.12.2 的 {@code ISound} 做不到两件必需的事——
- * <b>暂停保留进度</b>与<b>按位置起播</b>。0.7.3–0.7.7 反复修补却修不掉的就是这两件。
+ * <b>暂停保留进度</b>与<b>按位置起播</b>，只能自己拿 AL 流式音源实现。
  *
  * <p><b>位置怎么算</b>：AL 的 {@code AL_SAMPLE_OFFSET} 只给"当前 buffer 内的偏移"，
  * 所以自己维护 {@code playedFrames}：每个被回收的 buffer 把它含的帧数累加进去。
@@ -31,8 +31,13 @@ import com.ginka.explainstone.playback.SkipBudget;
  */
 public final class OpenAlTrack implements AudioTrack {
 
-    /** 4 个 buffer 轮转：太少会饿死（卡顿），太多则暂停后还会继续放几百毫秒。 */
-    private static final int BUFFER_COUNT = 4;
+    /**
+     * 8 个 buffer 轮转：主线程负责 {@link #pump()}，一帧停顿超过
+     * "已入队的音频时长"就会饿死声源，听感是"卡一下再恢复"。8 块 ≈ 680ms，
+     * 足够吸收一次开界面 / GC / 区块重建的停顿。暂停走 AL 的 pause，立即生效，
+     * 所以深缓冲不会让暂停拖泥带水。
+     */
+    private static final int BUFFER_COUNT = 8;
     /** 兜底上限，防止预算算错把耳朵炸掉。 */
     private static final float MAX_GAIN = 8.0F;
 
@@ -190,7 +195,7 @@ public final class OpenAlTrack implements AudioTrack {
         }
         // 先把已经播完的记账（它们确实走过），再把**已入队但还没播**的整批撤掉。
         //
-        // 为什么必须撤：不撤的话，这最多 4 块（≈4×85 ms）会在跳完之后陆续播出来，
+        // 为什么必须撤：不撤的话，这最多 8 块（≈8×85 ms）会在跳完之后陆续播出来，
         // 位置继续往前涨——对账看到"又超前了"，下一轮再往前跳，越跳越偏。
         // 撤掉的块**不计入位置**：它们没播出，位置不该因为它们前进。
         if (!recycle()) {

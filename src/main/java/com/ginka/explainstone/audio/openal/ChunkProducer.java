@@ -11,12 +11,12 @@ import com.ginka.explainstone.audio.PcmSource;
  *
  * <p>为什么要有后台线程：JOrbis 解一块 16KB 的立体声约 3–6ms。放在客户端 tick 里做，
  * 一首歌 5 分钟就是每 tick 都在给音频"交税"，FPS 会抖。这里"解码线程只管产出，播放侧只负责取"，
- * 两边通过一个容量 4 的队列解耦（约 370ms 的缓冲）。
+ * 两边通过一个容量 8 的队列解耦（约 740ms 的缓冲）。
  *
  * <p><b>seek = 重开文件 + 解码丢弃</b>（不是字节跳转）：Ogg 的 granulepos 跳页能做，但需要一套
  * 额外的页索引；而"解码丢弃"实现简单、行为确定，5 分钟曲子跳到 3 分钟只要 0.1–0.3 秒。
  *
- * <p>缓冲只用 64KB 队列 + 一块 16KB 暂存：**绝不整段常驻 PCM**（0.7.0 的 53MB/首就是这么来的）。
+ * <p>缓冲只用 64KB 队列 + 一块 16KB 暂存：**绝不整段常驻 PCM**（整段常驻一首就是 53MB）。
  *
  * <p>它只依赖 {@link PcmSource}，所以能脱离 OpenAL 单测（这对"点了播放没声音"这类问题很值）。
  */
@@ -25,8 +25,14 @@ final class ChunkProducer {
     /** 一块的大小：44.1k 立体声下约 93ms，48k 立体声下约 85ms，48k 单声道下约 171ms。 */
     static final int CHUNK_BYTES = 16 * 1024;
 
-    /** 队列容量：4 块 ≈ 370ms 缓冲。够吸收一次 GC 停顿，又不会让暂停拖泥带水。 */
-    private static final int QUEUE_CAPACITY = 4;
+    /**
+     * 队列容量：8 块 ≈ 740ms（44.1k 立体声）。
+     *
+     * <p>取 8 而不是 4：4 块只有 370ms，客户端主线程一次稍长的停顿（开界面、GC、区块重建）
+     * 就会把缓冲吃空，听感是"卡一下再恢复"。缓冲不是越深越好——暂停用的是 AL 的暂停（立即生效），
+     * 深缓冲只影响"曲末判定"与"建源后多久出声"，几百毫秒可以接受。
+     */
+    private static final int QUEUE_CAPACITY = 8;
 
     private final PcmSource pcm;
     private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<byte[]>(QUEUE_CAPACITY);

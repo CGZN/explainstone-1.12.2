@@ -92,7 +92,7 @@ public class PacketCatalogDigest implements IMessage {
     /**
      * 回应一次请求：版本相同只回"没变"，不同就把**这个客户端看得见的**列表分批发完。
      *
-     * <p>过滤在这里、不在客户端：2.1.2 连 {@code codec} 字段都没有，发下去只会得到"看得到点不开"。
+     * <p>过滤在这里、不在客户端：读不懂 {@code codec} 的客户端，发下去只会得到"看得到点不开"。
      * 规则本身在 {@link CatalogFilter}（纯逻辑 + 单测），这里只负责"藏了几首"落一行日志。
      *
      * @param knownVersion 客户端手上的版本；不知道时传 {@code Integer.MIN_VALUE}
@@ -139,7 +139,7 @@ public class PacketCatalogDigest implements IMessage {
     private static int entryCost(TrackEntry entry) {
         // id 与名字都用 UTF-8 写（各带 4 字节长度前缀），再加大小与时长两个 long。
         // id 固定 40 字符 = 44 字节，是最容易漏算的一项——漏了批次就会真的超预算。
-        // codec 在 3.0.2 追加了一个字节：漏算它，边界批次就会真的超预算
+        // codec 占一个字节：漏算它，边界批次就会真的超预算
         return (4 + TrackId.HEX_LENGTH) + 4
             + entry.name().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 8 + 8 + 1;
     }
@@ -173,7 +173,7 @@ public class PacketCatalogDigest implements IMessage {
             long size = buffer.readLong();
             // 时长：服务端不解码，上传方补报之前恒为 0（之后会把它写进索引）
             long durationMs = buffer.readLong();
-            // 追加字段：3.0.1 及更早的包没有这一字节，读不到按 Vorbis（那些曲目本来就都是）
+            // 末尾的可选字节：读不到按 Vorbis（早期曲目都是 Vorbis）
             Codec codec = buffer.isReadable(1) ? codecOf(buffer.readByte()) : Codec.VORBIS;
             if (id == null || name == null || name.isEmpty() || size < 0L || durationMs < 0L) {
                 // 任何一条不合法就整批作废：半个列表比没列表更难查（与 CatalogAssembler 同一条原则）

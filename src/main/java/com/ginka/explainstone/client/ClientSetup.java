@@ -22,7 +22,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  *
  * <p>整个类标 {@code @SideOnly(CLIENT)}，服务端不会加载。
  *
- * <p>0.8.0 起不再有"运行时资源包"这一步：曲目由 {@link TrackLibrary} 扫目录得到，
+ * <p>没有"运行时资源包"这一步：曲目由 {@link TrackLibrary} 扫目录得到，
  * 播放由 {@link SpeakerPlayback} 直接读文件流。</p>
  */
 @SideOnly(Side.CLIENT)
@@ -68,6 +68,8 @@ public final class ClientSetup {
         // 界面列表的数据源（扫目录，不再生成资源包）；缓存目录给它，用来按 id 找已下载的文件
         TrackLibrary.setMusicDir(musicDir);
         TrackLibrary.setCacheDir(cacheDir);
+        // 本机目录索引（上传界面 / 自动上传共用的后台扫描）
+        LocalMusicIndex.setDir(musicDir);
         ClientCommandHandler.instance.registerCommand(new CommandExplainstone(musicDir));
         MinecraftForge.EVENT_BUS.register(new Ticker());
     }

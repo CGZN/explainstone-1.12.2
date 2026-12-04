@@ -28,7 +28,7 @@ public class PacketCatalogRequest implements IMessage {
     public static final int UNKNOWN = Integer.MIN_VALUE;
 
     private int knownVersion;
-    /** 客户端能力位（3.0.2 起的追加字段；老客户端读不到就是 0 = 只会 Vorbis）。 */
+    /** 客户端能力位（追加字段；读不到就是 0 = 只会 Vorbis）。 */
     private int capabilities = Capability.NONE;
 
     public PacketCatalogRequest() {

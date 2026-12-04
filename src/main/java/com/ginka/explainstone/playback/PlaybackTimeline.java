@@ -10,9 +10,10 @@ package com.ginka.explainstone.playback;
  *                : 0
  * </pre>
  * 服务端用世界时间当 {@code now}，客户端用**收到包之后本设备经过的毫秒**当 {@code now}——
- * 客户端从不拿自己的世界时间去减服务端的 {@code anchorTick}（踩坑 37，0.7.3 的"晚加入 908 tick"）。
+ * 客户端从不拿自己的世界时间去减服务端的 {@code anchorTick}（踩坑 37：两个时钟相减会算出
+ * "晚加入 908 tick"这种假差距）。
  *
- * <p>为什么单独成类：0.7.x 的时间计算散在 TE、`TimelineTicker`、`PlaybackClock` 与界面四处，
+ * <p>为什么单独成类：时间计算若散在 TE、`TimelineTicker` 与界面各处，
  * 每处都"顺手补一点"，于是同一首歌有四个进度。这里只有一份，且纯算术——可以脱离游戏断言
  * "暂停十分钟再播仍是同一位置"这种不变量。
  *
@@ -87,7 +88,7 @@ public final class PlaybackTimeline {
      * 从存档/同步包还原（{@code readFromNBT} 与 5 秒对账共用）。
      *
      * <p>单独给一个工厂方法而不是一堆 setter：还原出来的是**可能自相矛盾**的状态
-     * （"在播但没有锚点"）。0.8.4 起**不再就地修**：不做旧存档兼容，坏数据一律当"跳过"，
+     * （"在播但没有锚点"）。这里**不就地修**：不做旧存档兼容，坏数据一律当"跳过"，
      * 由玩家重新点一次播放。
      */
     public static PlaybackTimeline restore(PlaybackState state, int currentIndex,
@@ -236,7 +237,7 @@ public final class PlaybackTimeline {
      * （它还要顺带改方块实体里的列表下标、写 NBT、发快照），客户端的对账在
      * {@code client/SpeakerPlayback}。这一份是**规格与回归基准**——{@code PlaybackTimelineTest}
      * 拿它断言"曲末怎么走、循环怎么定位"，改动上面两处时应当同步这里，否则测试就不再代表行为。
-     * 别把它当成"改这里就改了线上行为"（3.0.4 之前确实容易这么以为）。
+     * 别把它当成"改这里就改了线上行为"。
      *
      * @param trackCount 当前列表长度；<=0 视为结束
      * @param repeatOne  单曲循环：留在本首从头再来

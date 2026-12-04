@@ -40,8 +40,8 @@ import net.minecraft.world.World;
  * {@code playing} 只由服务端写入（界面按钮 → 数据包 → 服务端），客户端扫描到状态变化
  * 后自行起停音频。
  *
- * <p><b>显示名走语言文件</b>：{@code tile.explainstone.<registryName>.name}。0.7.0 之前在
- * 这里存了一个中文字面量给界面当标题，英文客户端会看到"讲解石"。
+ * <p><b>显示名走语言文件</b>：{@code tile.explainstone.<registryName>.name}。在这里存中文
+ * 字面量当标题的话，英文客户端会看到"讲解石"。
  */
 public class SpeakerBlock extends Block {
 
@@ -53,16 +53,13 @@ public class SpeakerBlock extends Block {
      * 判定外形，{@code PARTS[圈数][层号]}，圈数是 {@code blockstate} 的 {@code y / 90}
      * （北 0 / 东 1 / 南 2 / 西 3，由 {@link #turnsOf} 从朝向换算）。
      *
-     * <p>3.1.1 起讲解石只有**一个**盒子：能包住整个方块的最小轴对齐包围盒
+     * <p>讲解石只有**一个**盒子：能包住整个方块的最小轴对齐包围盒
      * （朝北 x 3–13、y 0–12、z 4–13，单位 1/16 格）。数值由 {@link SpeakerShape} 从
-     * 模型几何算出来，这里只做一次转换。
-     *
-     * <p>3.1.1 之前是四层台阶（旧模型），现在旧模型与旧变体一并去掉了，
-     * 讲解石只剩这一种外形——所以本数组的每行长度都是 1。
+     * 模型几何算出来，这里只做一次转换。所以本数组的每行长度都是 1。
      *
      * <p><b>下标绝对不能用 {@code EnumFacing#getHorizontalIndex()}</b>：它的次序是
      * 「南 0、西 1、北 2、东 3」，而模型按 blockstate 转的是「北 0、东 1、南 2、西 3」。
-     * 2.1.1 及之前拿它当了下标，四个朝向一律错位（朝北被当成 180°，框整体往后退 0.1 格）。
+     * 拿它当这个下标的话，四个朝向一律错位（朝北被当成 180°，框整体往后退 0.1 格）。
      */
     private static final AxisAlignedBB[][] PARTS = {
         singleBoxes(0),
@@ -109,10 +106,7 @@ public class SpeakerBlock extends Block {
     /**
      * 整块外包：**由判定盒派生**（{@link #layers} 的第一层），不再单独存一份数字。
      *
-     * <p>3.1.1 之前这里挂的是独立常量 {@code BODY}（旧台阶模型四层的并集），与 {@link #PARTS}
-     * 是两份各自维护的数字表——3.1.1 把讲解石的两档外形合成一档之后两者同值，
-     * 那份拷贝随即删除：一份数据两个名字，迟早会出现"改了一处忘了另一处"。
-     *
+     * <p>不另存一份独立常量：一份数据两个名字，迟早会出现"改了一处忘了另一处"。
      * <p>留给 Forge 与第三方模组读（它们只接受一个盒子），也当
      * {@link #getCollisionBoundingBox} 的兜底。**它不是判定盒**：碰撞、准星、轮廓走
      * {@link #layers}。若将来某个子类让 {@code layers} 返回多层，这里只覆盖第一层，
@@ -126,10 +120,10 @@ public class SpeakerBlock extends Block {
     /**
      * 判定盒：**碰撞、准星、轮廓三处判定的唯一来源**，子类只要覆写这一个方法，三处会一起跟着变。
      *
-     * <p>3.0.3 之前的坑：颂美铃只覆写了 {@link #getBoundingBox} / {@link #getCollisionBoundingBox}，
-     * 而本类的三条判定路径根本不读那两个方法（它们分别走 {@code getSelectedBoundingBox}、
-     * {@code addCollisionBoxToList}、{@code collisionRayTrace}），于是颂美铃在游戏里一直按讲解石的
-     * 四层盒判定——**看着是薄片，实际占一整块**，选中框也照讲解石的四层画。覆写点收在这里之后，
+     * <p>坑在这里：子类只覆写 {@link #getBoundingBox} / {@link #getCollisionBoundingBox} 不够，
+     * 本类的三条判定路径根本不读那两个方法（它们分别走 {@code getSelectedBoundingBox}、
+     * {@code addCollisionBoxToList}、{@code collisionRayTrace}），于是颂美铃会按讲解石的
+     * 四层盒判定——**看着是薄片，实际占一整块**，选中框也照四层画。覆写点收在这里之后，
      * 再覆写形状只需要动一处。
      */
     public AxisAlignedBB[] layers(IBlockState state) {
@@ -139,9 +133,8 @@ public class SpeakerBlock extends Block {
     /**
      * 选中框（渲染轮廓）：原版只会画**一个**盒子，这里就交那一个。
      *
-     * <p>3.1.1 起讲解石只有一个盒子（最小包围六面体），原版这一个就够画了；
-     * 旧模型是四层台阶，那时才需要 {@code client/SpeakerOutline} 在 {@code RenderWorldLastEvent}
-     * 里补画上面几层——那个类已随旧模型一并删除。
+     * <p>讲解石只有一个盒子（最小包围六面体），原版这一个就够画；多层形状才需要
+     * {@code client/SpeakerOutline} 在 {@code RenderWorldLastEvent} 里补画其余层。
      */
     @Override
     public AxisAlignedBB getSelectedBoundingBox(IBlockState state, World worldIn, BlockPos pos) {
@@ -153,7 +146,7 @@ public class SpeakerBlock extends Block {
      *
      * <p>注意它**不是**判定盒：1.12.2 的碰撞实际走 {@link #addCollisionBoxToList}，那边才用
      * {@code layers(state)}。这个方法只为少数直接读 getter 的第三方代码留着，
-     * 值来自 {@link #getBoundingBox}（3.1.1 起它由判定盒派生，不再单独存一份常数）。
+     * 值来自 {@link #getBoundingBox}（它由判定盒派生，不单独存常数）。
      */
     @Override
     @Nullable
@@ -270,9 +263,8 @@ public class SpeakerBlock extends Block {
      * <p>为什么由服务端发起：界面里能改的是服务端数据，打开动作必须先过距离与方块类型校验。
      * 客户端自己 {@code displayGuiScreen} 等于把"能不能改这块方块"的决定权交给客户端。
      *
-     * <p>旧界面（0.8.7 删除）是在客户端直接开的，且打开时按本设备缓存顺手改写了服务端列表
-     * （73 首被清成 0 的事故）——新的这条路径只有"请打开"一个参数，不携带任何列表数据，
-     * 从结构上避免重演。
+     * <p>客户端自己开界面还会顺手拿本设备缓存去改写服务端列表（73 首能被清成 0）——这条路径
+     * 只有"请打开"一个参数，不携带任何列表数据，从结构上避免重演。
      */
     @Override
     public boolean onBlockActivated(World world, BlockPos pos, IBlockState state, EntityPlayer player,

@@ -17,26 +17,26 @@ import org.junit.Test;
  *
  * <ol>
  *   <li><b>数值</b>：薄片要贴 {@code models/block/songmelyn_block.json} 的 elements——尤其 z 下界
- *       是 11.2（前面板本身），多留一格空隙会让正面一条点不到。</li>
- *   <li><b>覆写点</b>：{@link SongmelynBlock} 必须覆写 {@code layers(IBlockState)}。3.0.3 之前的 bug
- *       就是只覆写了 {@code getBoundingBox} / {@code getCollisionBoundingBox}，而父类的三条判定路径
- *       都读自己的 {@code layers}，于是薄片方块在游戏里按讲解石的四层盒判定。这条用例是纯反射，
+ *       是 11.2（前面板本身），多留一分空隙会让正面一条点不到。</li>
+ *   <li><b>覆写点</b>：{@link SongmelynBlock} 必须覆写 {@code layers(IBlockState)}。坑在于
+ *       只覆写 {@code getBoundingBox} / {@code getCollisionBoundingBox}，而父类的三条判定路径
+ *       都读自己的 {@code layers}，薄片方块就会按讲解石的四层盒判定。这条用例是纯反射，
  *       不实例化方块，跑得很快——它守的是"别再退回去只覆写那两个方法"。</li>
  * </ol>
  */
 public class SongmelynShapeTest {
 
     /**
-     * 模型 elements 的并集（单位 1/16 格）：x 2.24–13.76、y 1.2–15.2、z 11.2–15.9。
+     * 模型 elements 的并集（单位 1/16 格）：x 2.5–13.5、y 0–15、z 11.2–15.9。
      *
-     * <p>3.1.5 起模型沿 x 以中心 8.0 为轴收窄 10%，所以 x 由 1.6–14.4 变成 2.24–13.76；
-     * 3.1.6 删掉正面凸出的铭牌（原 z 10.8–11.22），z 下界随之由 10.8 收到 11.2。
+     * <p>前面板宽 11、高 15，底面正好落在方块底面上（y 从 0 起）；正面贴图是 11×15 的格子画，
+     * 1 格 = 1/16 格，两者是 1:1 的。
      */
-    private static final double MIN_X = 2.24 / 16.0;
-    private static final double MIN_Y = 1.2 / 16.0;
+    private static final double MIN_X = 2.5 / 16.0;
+    private static final double MIN_Y = 0.0 / 16.0;
     private static final double MIN_Z = 11.2 / 16.0;
-    private static final double MAX_X = 13.76 / 16.0;
-    private static final double MAX_Y = 15.2 / 16.0;
+    private static final double MAX_X = 13.5 / 16.0;
+    private static final double MAX_Y = 15.0 / 16.0;
     private static final double MAX_Z = 15.9 / 16.0;
 
     @Test

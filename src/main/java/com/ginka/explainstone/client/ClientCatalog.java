@@ -39,14 +39,17 @@ public final class ClientCatalog {
     public static final int UNKNOWN = -1;
     /** 没收到答案时重问的间隔（tick）。 */
     private static final int RETRY_TICKS = 40;
+    /** 打开界面时，答案超过这么久就补问一次（纯兜底，不指望它发现变化）。 */
+    private static final long STALE_REFRESH_MS = 30000L;
 
-    private static int version = UNKNOWN;
-    private static List<TrackEntry> entries = Collections.emptyList();
+    /** volatile：后台线程（{@code TrackLibrary} 的文件检查）会读这张索引。 */
+    private static volatile int version = UNKNOWN;
+    private static volatile List<TrackEntry> entries = Collections.emptyList();
     /**
      * 名字 → 条目。为什么要一张表：{@code TrackLibrary.fileOf} 每个方块每 tick 都会问一次名字对应的 id，
      * 线性扫 73 条再乘上方块数就是 O(n²)。列表本身很小，但这条路径在 tick 里。
      */
-    private static Map<String, TrackEntry> byName = Collections.emptyMap();
+    private static volatile Map<String, TrackEntry> byName = Collections.emptyMap();
 
     /** 正在拼的这一份（分批到达）；拼装规则本身在 {@link CatalogAssembler}，那边有单测。 */
     private static final CatalogAssembler ASSEMBLER = new CatalogAssembler();
@@ -60,6 +63,8 @@ public final class ClientCatalog {
      * 「应用更改」若只盯着版本号就会一直等下去，直到超时。计数一变就说明"问过、答了"。
      */
     private static long answers;
+    /** 最后一次收到答复的墙上时间：界面打开时据此判断"要不要问"。 */
+    private static volatile long lastAnswerMs;
     private ClientCatalog() {
     }
 
@@ -118,6 +123,7 @@ public final class ClientCatalog {
             // 服务端说"你手上的就是最新的"：什么都不用做，但要停止重试
             wantRefresh = false;
             answers++;
+            lastAnswerMs = System.currentTimeMillis();
             return;
         }
         if (message.total() == PacketCatalogDigest.ANNOUNCE) {
@@ -146,6 +152,7 @@ public final class ClientCatalog {
 
     private static void apply(int newVersion, List<TrackEntry> received) {
         answers++;
+        lastAnswerMs = System.currentTimeMillis();
         // 同一版重复到达（进服时"登录补推"与"我自己去要"会各回一份）：
         // 内容一样就只更新指针，不重复打日志、不重复触发引擎重扫
         boolean unchanged = newVersion == version && received.size() == entries.size();
@@ -184,6 +191,20 @@ public final class ClientCatalog {
         requestNow(nowTick(minecraft), false);
     }
 
+    /**
+     * 打开界面时用：**只有手上没有、或者答案太旧才问**。
+     *
+     * <p>每开一次界面就强制重问的话，服务端得把整份目录重新拼一遍发下来——界面打开这一下
+     * 变成一次没必要的往返。目录变化服务端本来就会 {@code ANNOUNCE}，这里只在"未知"或
+     * {@link #STALE_REFRESH_MS} 内没答过时补问一次，纯兜底。
+     */
+    public static void requestRefreshIfStale() {
+        long now = System.currentTimeMillis();
+        if (version == UNKNOWN || answers == 0L || now - lastAnswerMs >= STALE_REFRESH_MS) {
+            requestRefresh();
+        }
+    }
+
     /** `/es reload` 用：**绕过节流**强制重问一次。 */
     public static void requestRefresh() {
         wantRefresh = true;
@@ -200,7 +221,7 @@ public final class ClientCatalog {
      *
      * <p>`force=false` 时按 {@link #RETRY_TICKS} 节流。<b>节流对"通告"也生效</b>——
      * 否则进服那一刻"我主动要"和"服务端登录补推"会各触发一次，服务端回两份整列表
-     * （0.9.0 实测：客户端日志里同一条 `catalog version=1` 出现两次）。
+     * （客户端日志里会出现两条同版本的 `catalog version=1`）。
      */
     private static void requestNow(long nowTick, boolean force) {
         if (!force && lastRequestTick != Long.MIN_VALUE && nowTick != Long.MIN_VALUE
@@ -220,5 +241,6 @@ public final class ClientCatalog {
         ASSEMBLER.reset();
         wantRefresh = false;
         lastRequestTick = Long.MIN_VALUE;
+        lastAnswerMs = 0L;
     }
 }

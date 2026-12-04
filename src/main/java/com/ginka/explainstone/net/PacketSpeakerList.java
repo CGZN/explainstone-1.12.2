@@ -24,7 +24,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  * 服务端 → 客户端：一个方块的**曲目列表**（id 24），按 {@link #offset} 分批。
  *
  * <p><b>为什么从 {@link PacketSpeakerState} 里拆出来</b>：快照在每次状态变化时都要广播，
- * 而列表绝大多数时候不变。以前整份列表跟着快照走，满编（256 首 × 128 字符）能到 ~100 KB，
+ * 而列表绝大多数时候不变。整份列表若跟着快照走，满编（256 首 × 128 字符）能到 ~100 KB，
  * 每推一次状态就重发一遍：既没有大小预算，也把"状态"这件小事变成了大流量。
  * 现在快照只带 {@code listVersion}，列表按版本单独拉一次，且单包限制在 24 KB。
  *

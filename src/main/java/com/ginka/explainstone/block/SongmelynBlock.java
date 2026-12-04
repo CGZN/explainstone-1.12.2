@@ -14,21 +14,20 @@ import net.minecraft.world.IBlockAccess;
  * <p><b>注意</b>：上游并没有"必须贴墙才能放置"的约束（没有 canPlaceBlockAt 之类的判断），
  * 只是在 {@code SongmelynBlock} 里把 shape 换成了按朝向分的薄片。
  *
- * <p><b>只覆写 {@code getBoundingBox} 是不够的</b>（3.0.3 修的就是这个）。父类的选中框走
- * {@code getSelectedBoundingBox}、碰撞走 {@code addCollisionBoxToList}、准星走
- * {@code collisionRayTrace}，三条路径都读父类自己的 {@code layers}，根本不看
- * {@code getBoundingBox}。以前这里只覆写了后两个，于是颂美铃在游戏里**按讲解石的四层台阶盒判定**：
- * 薄片外面一整格都被挡住、选中框画的也是讲解石那四层。现在统一覆写 {@link #layers}，
- * 一个薄片盒，三处判定同源。
+ * <p><b>判定必须落在 {@link #layers}</b>：父类的选中框走 {@code getSelectedBoundingBox}、
+ * 碰撞走 {@code addCollisionBoxToList}、准星走 {@code collisionRayTrace}，三条路径都读父类
+ * 自己的 {@code layers}，根本不看 {@code getBoundingBox}——只覆写后者的话，颂美铃会**按讲解石的
+ * 四层台阶盒判定**：薄片外面一整格都被挡住、选中框画的也是讲解石那四层。这里统一覆写
+ * {@link #layers}，一个薄片盒，三处判定同源。
  *
  * <p>薄片数值由 {@link SpeakerShape#wallBounds(int)} 从 {@code models/block/songmelyn_block.json}
- * 的 elements 算出（朝北：x 2.24–13.76、y 1.2–15.2、z 11.2–15.9，单位 1/16 格），其余朝向按
- * {@code blockstate} 的 {@code y: 90/180/270} 顺时针旋转。**别再把数字抄回这里**：抄一份就会和模型
- * 走散——旧版硬编码的 z 下界曾与模型对不上，正面上薄薄一条点不到。
+ * 的 elements 算出（朝北：x 2.5–13.5、y 0–15、z 11.2–15.9，单位 1/16 格），其余朝向按
+ * {@code blockstate} 的 {@code y: 90/180/270} 顺时针旋转。**别再把数字抄回这里**：抄一份就会和
+ * 模型走散，正面上薄薄一条就点不到。
  *
- * <p>3.1.5 起模型沿 x 收窄 10%（y / z 不动，贴墙面仍在原位），碰撞箱与选中框同步收窄——
- * 判定与模型始终同一份数据，改模型就必须改 {@code SpeakerShape.WALL_NORTH}，单测会拦住漏改。
- * 3.1.6 删掉正面那块凸出的铭牌后，z 下界也从 10.8 收到 11.2。
+ * <p>正面是一张 11×15 的格子画，贴图 1 格正好等于 1/16 格，所以宽 11、高 15、底面贴地这几个数
+ * 与贴图像素是 1:1 的。碰撞箱与选中框始终读同一份 {@code SpeakerShape.WALL_NORTH}，
+ * 改模型就必须改它，单测会拦住漏改。
  */
 public class SongmelynBlock extends SpeakerBlock {
 
@@ -52,7 +51,7 @@ public class SongmelynBlock extends SpeakerBlock {
     /**
      * 三处判定（碰撞 / 准星 / 轮廓）共用的逐层盒：颂美铃只有一层。
      *
-     * <p>覆写这一个方法就够，父类那三条路径都会读它。3.1.1 起父类（讲解石）也只剩一个盒子，
+     * <p>覆写这一个方法就够，父类那三条路径都会读它。父类（讲解石）也只有一个盒子，
      * 客户端不再有多盒补画的代码，颂美铃这一个薄片盒由原版画选中框即可。
      */
     @Override

@@ -39,9 +39,9 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 /**
  * 客户端控制台：**方块的全部操作都能用命令完成，完全不依赖界面**。
  *
- * <p>为什么要有它（2026-11-25）：旧界面（{@code GuiSpeaker}，950 行）烂到无法做验收——
- * 玩家连"暂停再播放"都点不利索，X2/P1b/P2 测不了。与其继续修那个类，不如先把**能力**从界面里
- * 剥出来：命令直接调 {@link PacketSpeakerAction}，与界面走**完全相同的服务端路径**。
+ * <p>为什么要有它：界面（{@code GuiSpeaker}）里的操作很难验收——
+ * 玩家连"暂停再播放"都点不利索。所以把**能力**从界面里剥出来：命令直接调
+ * {@link PacketSpeakerAction}，与界面走**完全相同的服务端路径**。
  * 于是"功能能不能用"与"界面好不好看"彻底解耦。
  *
  * <p>它也是界面的地基：新 GUI 只允许做两件事——调同一组动作（发包）、读只读快照（显示）。
@@ -448,8 +448,7 @@ public class CommandExplainstone implements ICommand {
     /**
      * 暂停：发 `PAUSE` 给服务端，方块进入 `PAUSED`、进度冻结，**范围内所有人一起停**（决策 M）。
      *
-     * <p>单人多人同一条路径（0.8.18）：0.8.12 曾把多人改成"只让本设备静音"，
-     * 用户 2026-11-26 改回服务端语义——暂停是玩法行为，谁都能用。
+     * <p>单人多人同一条路径：暂停是玩法行为，谁都能用，不做"只让本设备静音"。
      * 只想让自己安静就按 Esc（决策 AC，客户端挂起、不发包）。
      */
     private void pause(EntityPlayer player, BlockPos pos) {
@@ -472,7 +471,7 @@ public class CommandExplainstone implements ICommand {
         // 列表与当前曲目都以服务端快照为准（多人下 TE 副本可能滞后）
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
         if (snapshot == null || snapshot.tracks.isEmpty()) {
-            // 3.0.6：名单不再随快照走，单独拉。这一轮先要一次，别直接报"列表为空"
+            // 名单不随快照走，单独拉。这一轮先要一次，别直接报"列表为空"
             ModNetwork.sendToServer(snapshot == null
                 ? PacketSpeakerAction.requestState(pos) : PacketSpeakerAction.requestList(pos));
             if (snapshot != null && snapshot.tracks.isEmpty()) {
@@ -548,7 +547,7 @@ public class CommandExplainstone implements ICommand {
             String.valueOf(range),
             mode,
             String.format(Locale.ROOT, "%.1f", Double.valueOf(distance)));
-        // 3.0.2：目录里有没有 Opus（2.1.2 及更早客户端看不到这类曲目）。没有就**不打印**——
+        // 目录里有没有 Opus（不会解码 Opus 的客户端看不到这类曲目）。没有就**不打印**——
         // 一条"Opus 0 首"只会让每一份 status 都多噪声，排障时要看的是"哪些歌是 Opus"
         List<TrackEntry> catalog = ClientCatalog.entries();
         int opusCount = CatalogFilter.opusCount(catalog);

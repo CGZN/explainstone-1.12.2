@@ -19,16 +19,15 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  * <p>为什么需要它：单向的 {@code ServerHello}（登录时服务端主动发）拿不到"对面是谁"，
  * 服务端就没法判断该不该提醒"你俩版本不一样"。两端各报一次，握手才是双向的。
  *
- * <p><b>3.0.4 起，跨代联机在登录阶段就被 FML 拒掉</b>（{@code acceptableRemoteVersions = [3.0.2,4.0.0)}）：
- * 2.x 与 3.0.0/3.0.1 读不懂 3.0.2+ 的目录包（每条曲目末尾多了 {@code codec} 字节），
- * 硬放进来只会得到"列表空了"这种查不出原因的状态。同一代内（3.0.2–3.0.x）协议号仍然只在
+ * <p><b>跨代联机在登录阶段就被 FML 拒掉</b>（{@code acceptableRemoteVersions = [3.1.9,4.0.0)}）：
+ * 读不懂新目录包的客户端硬放进来只会得到"列表空了"这种查不出原因的状态。同一代内协议号仍然只在
  * 字段语义变化时才 +1，握手这里只负责报差异，不做拦截。
  */
 public class PacketClientHello implements IMessage {
 
     private int protocolVersion;
     private String modVersion;
-    /** 能力位（3.0.2 追加；老客户端没有这个字段 → 0 = 只会 Vorbis）。 */
+    /** 能力位（追加字段；读不到 → 0 = 只会 Vorbis）。 */
     private int capabilities = Capability.NONE;
 
     public PacketClientHello() {
@@ -90,9 +89,9 @@ public class PacketClientHello implements IMessage {
             Log.debug("client hello player=" + player.getName()
                 + " protocol=" + message.getProtocolVersion()
                 + " caps=" + Capability.describe(capabilities));
-            // 3.0.4 起不在这里发"你看不到 N 首"的聊天提示：FML 的版本门槛（`acceptableRemoteVersions`）
-            // 已经把 2.x 与 3.0.0/3.0.1 挡在登录之前，而那句提示的 lang 键在老客户端里不存在，
-            // 只会把键名原样打出来（用户报的"提示为本地化字符串"）。留一条日志就够了。
+            // 不在这里发"你看不到 N 首"的聊天提示：FML 的版本门槛（`acceptableRemoteVersions`）
+            // 已经把读不懂旧包的客户端挡在登录之前；那句提示的 lang 键在旧客户端里也不存在，
+            // 只会把键名原样打出来。留一条日志就够了。
             if (!Capability.hasOpus(capabilities)) {
                 CatalogStore.ensureScanned();
                 int hidden = CatalogFilter.opusCount(CatalogStore.entries());

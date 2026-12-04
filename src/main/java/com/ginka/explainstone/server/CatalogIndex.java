@@ -47,7 +47,7 @@ public final class CatalogIndex {
         /** id（40 位十六进制） → 来源记录；老 index 没有这几个字段时为空记录。 */
         public final java.util.Map<String, TrackOwner> owners;
         /**
-         * 有多少行是"没有 codec 字段、靠读文件头补出来的"（3.0.1 及更早写下的索引）。
+         * 有多少行是"没有 codec 字段、靠读文件头补出来的"。
          *
          * <p>大于 0 就说明索引该回写一次：不然每次启动都要再读一遍这些文件的页头。
          */
@@ -126,7 +126,7 @@ public final class CatalogIndex {
             }
             Codec codec;
             if (row.codec == null) {
-                // 3.0.1 及更早写下的索引没有这个字段，而**那时已经能上传 Opus 了**——
+                // 索引里没有这个字段，但曲目可能已经是 Opus——
                 // 一律按 Vorbis 兜底就会把已有的 Opus 曲目当成"谁都能播"，2.x 玩家又会点开没声。
                 // 所以这里读一次文件头（8KB）把它补对；读不到（实体被删）就当 Vorbis，不隐藏。
                 codec = OggCodec.detect(new File(CatalogStore.audioDir(), id.hex() + ".ogg"));

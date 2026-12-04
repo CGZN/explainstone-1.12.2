@@ -31,7 +31,7 @@ import net.minecraft.tileentity.TileEntity;
  *   <li><b>配置</b>：勾选的曲目列表 {@code Tracks}、音量、可听范围、播放模式</li>
  *   <li><b>播放状态</b>：{@code Current}（放到列表第几首）、{@code Paused}（暂停还是停止）</li>
  * </ul>
- * 0.8.3 起时间轴整段交给 {@link PlaybackTimeline}（三态 + 锚点 + 已播基准），
+ * 时间轴整段交给 {@link PlaybackTimeline}（三态 + 锚点 + 已播基准），
  * **暂停保留进度**（决策 Q）。是否"正在发声"仍写在 blockstate 的 {@code playing} 里——
  * 它是给渲染与红石看的，状态机才是真相；两者由 {@code setPlaying} 一起写。
  *
@@ -62,7 +62,7 @@ public class SpeakerTileEntity extends TileEntity {
 
     private final List<String> tracks = new ArrayList<String>();
     /**
-     * 列表版本（3.0.6）：内容真的变了才 +1。客户端拿快照里的版本与自己那份比，
+     * 列表版本：内容真的变了才 +1。客户端拿快照里的版本与自己那份比，
      * 不同就按 {@code PacketSpeakerList} 拉一次名单——不再让每份快照都拖着一整份名字。
      *
      * <p>存进 NBT：服务端重启后接着往上递增，不会出现"重启后版本回到 1、客户端同版本不重拉"
@@ -140,7 +140,7 @@ public class SpeakerTileEntity extends TileEntity {
      * 整份替换勾选列表。客户端把最终结果算好发上来——全选、反选、单点切换都是
      * "客户端算、服务端存"，服务端不必知道客户端目录里有什么。
      *
-     * <p><b>进度怎么处理</b>（0.8.19）：按**曲名**判断，不按下标。
+     * <p><b>进度怎么处理</b>：按**曲名**判断，不按下标。
      * <ul>
      *   <li>当前这首还在新列表里 → 按名字重新定位下标，进度保留
      *       （删掉它前面的曲目只会让下标变，不该让歌从中间开始）；</li>
@@ -244,8 +244,8 @@ public class SpeakerTileEntity extends TileEntity {
     /**
      * 一首播完：按模式选下一首，并把时间轴挪到 {@code now}（时长归零，等客户端重新上报）。
      *
-     * <p>把"推进"与"起新时间轴"合成一次写：以前是 {@code advance()} + {@code beginTimeline()}，
-     * 每次 {@code sync()} 都要序列化整份 NBT（最多 256 个曲目名）并广播给周围玩家，
+     * <p>把"推进"与"起新时间轴"合成一次写：分成两次的话，每次 {@code sync()} 都要序列化整份
+     * NBT（最多 256 个曲目名）并广播给周围玩家，换一首歌能连发三四次。
      * 换一首歌能连发三四次。
      *
      * @return true 表示还要继续播（已换到下一首）；false 表示列表放完了，由调用方收尾
@@ -353,7 +353,7 @@ public class SpeakerTileEntity extends TileEntity {
      * 播放 / 续播。
      *
      * <p><b>幂等</b>：已经在播时什么都不做（界面已经没有"从头播放"，要重头请先停止）。
-     * 暂停态**从暂停点继续**——这是 0.8.3 与 0.7.x 最大的行为差别（决策 Q）。
+     * 暂停态**从暂停点继续**——（决策 Q）。
      */
     public void play(long now) {
         timeline.play(now);
@@ -398,9 +398,9 @@ public class SpeakerTileEntity extends TileEntity {
      * <p>值域兜底：上报来自客户端（服务端不解码），坏客户端能把时长写成 1 tick（每 10 tick 换歌）
      * 或天文数字（永不换歌）。
      *
-     * <p>为什么允许覆盖：以前"只认第一个报上来的"，可索引里可能留着早期版本记下的偏小值
-     * （0.9.x 的估算 / 换过文件内容同名不算），于是一首歌没播完就被判定曲末、跳到下一首——
-     * 实测症状正是"换歌过早"。同一个曲目 id 就是同一份内容，真实时长只有一份，
+     * <p>为什么允许覆盖："只认第一个报上来的"不行：索引里可能留着早期版本记下的偏小值
+     * （估算出来的 / 换过文件内容但同名），于是一首歌没播完就被判定曲末、跳到下一首——
+     * 症状正是"换歌过早"。同一个曲目 id 就是同一份内容，真实时长只有一份，
      * 取更大的那个不会错：偏大最多晚切一点，偏小会直接把歌截断。差 1 秒以内视为抖动，不覆盖。
      */
     public void reportDuration(int ticks) {
@@ -443,7 +443,7 @@ public class SpeakerTileEntity extends TileEntity {
                 listDirty = false;
                 ModNetwork.broadcastSpeakerList(world, pos, this);
             }
-            // 方块实体的 NBT 同步在这台机器上出现过"整份状态被重置"（0.8.7 实测，见 D.21），
+            // 方块实体的 NBT 同步在这台机器上出现过"整份状态被重置"（见 D.21），
             // 所以状态另走一条自己的通道推给客户端：播不播、播哪首、播到哪，都以它为准。
             broadcastState();
         }
@@ -460,7 +460,7 @@ public class SpeakerTileEntity extends TileEntity {
         return new PacketSpeakerState(pos, timeline.state(), playing,
             timeline.elapsedAt(now), timeline.durationMs(), currentIndex,
             volume, audibleRange, (byte) mode.ordinal(),
-            // 3.0.6：名单不跟着快照走，只带版本与条数（见 PacketSpeakerList）
+            // 名单不跟着快照走，只带版本与条数（见 PacketSpeakerList）
             listVersion, tracks.size(),
             // 发包瞬间的服务端世界时间：客户端据它估"包在路上多久"，把起播点往前补
             world == null ? 0L : now,
@@ -536,8 +536,8 @@ public class SpeakerTileEntity extends TileEntity {
         // 旧存档没有这个键 → 空串（不知道谁动的），不是要迁移的东西
         lastOperator = compound.getString("LastOperator");
 
-        // 没有 State 一律当停止：不猜 0.7.x 的 Paused/StartTick。宁可让方块显示"已停止"，
-        // 也不要在两套语义之间做隐式转换（那正是 0.7.3 反复出错的地方）。
+        // 没有 State 一律当停止：不猜 Paused/StartTick。宁可让方块显示"已停止"，
+        // 也不要在两套语义之间做隐式转换。
         PlaybackState state = compound.hasKey("State")
             ? PlaybackState.byOrdinal(compound.getInteger("State"))
             : PlaybackState.STOPPED;
@@ -547,8 +547,8 @@ public class SpeakerTileEntity extends TileEntity {
 
         if (isClientSide()) {
             // **客户端不再自己算时间轴**：进度一律用服务端快照（PacketSpeakerState）。
-            // 这条路径以前靠 `AgeMs` + 本设备时钟倒推，属于"两个时钟相减"的变体，
-            // 一旦同步晚到就会算错（D.21/D.28）。现在客户端只保留配置，不保留时钟。
+            // 靠 `AgeMs` + 本设备时钟倒推属于"两个时钟相减"的变体，同步一晚到就算错
+            // （D.21/D.28）。客户端只保留配置，不保留时钟。
             timeline = PlaybackTimeline.restore(PlaybackState.STOPPED, currentIndex, 0L, 0L, durationMs);
         } else {
             timeline = PlaybackTimeline.restore(state, currentIndex, baseMs,
@@ -559,7 +559,7 @@ public class SpeakerTileEntity extends TileEntity {
     /**
      * 同步给客户端的 NBT。
      *
-     * <p><b>不含 {@code Tracks}</b>（3.0.6）：名单走 {@code PacketSpeakerList}，按版本拉一次；
+     * <p><b>不含 {@code Tracks}</b>：名单走 {@code PacketSpeakerList}，按版本拉一次；
      * 而这条包每次 {@code sync()}（状态变化）都会发，带着满编 256 首 × 128 字符就是上百 KB。
      * 客户端不需要这份副本 —— 播放、界面、命令都读 {@code ClientSpeakerCache} 的快照。
      */

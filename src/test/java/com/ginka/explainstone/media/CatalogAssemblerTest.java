@@ -39,7 +39,7 @@ public class CatalogAssemblerTest {
 
     @Test
     public void emptyCatalogCompletesImmediately() {
-        // total=0 是合法的"列表为空"，不是畸形包——0.9.0 在这里错过一次
+        // total=0 是合法的"列表为空"，不是畸形包
         CatalogAssembler assembler = new CatalogAssembler();
         List<TrackEntry> done = assembler.accept(1, 0, 0, Collections.<TrackEntry>emptyList());
         assertNotNull(done);

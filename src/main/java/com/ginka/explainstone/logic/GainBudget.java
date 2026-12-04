@@ -15,10 +15,9 @@ package com.ginka.explainstone.logic;
  * 不会削顶；母带级音乐（峰值 0.98）只要超过 1.02 就开始失真。所以归一化看的是
  * {@code raw · peak} 而不是 {@code raw}。
  *
- * <p><b>为什么单独成类</b>：这段公式以前埋在客户端那个"扫描 + 分组 + 引擎驱动"的大类里
- * （3.0.0 拆分前的 {@code AudioManager}，现已不存在；现在的调用方是
- * {@code client/SpeakerPlayback#tickGroups}），改一个系数没有任何回归网。抽出来之后是纯算术，
- * 边界（空集合、category=0、安静素材不归一）都能直接断言。
+ * <p><b>为什么单独成类</b>：这段公式若埋在客户端的播放调度里，改一个系数就没有任何回归网。
+ * 抽出来是纯算术，边界（空集合、category=0、安静素材不归一）都能直接断言；调用方是
+ * {@code client/SpeakerPlayback#tickGroups}。
  */
 public final class GainBudget {
 
@@ -29,7 +28,7 @@ public final class GainBudget {
      * @param powers  各组的功率（Σ Aᵢ²），与 {@code peaks} 一一对应
      * @param peaks   各组素材的峰值（0..1），未知时调用方传 1.0 保守估算
      * @param category 玩家设置里的"唱片机"音量档位（0..1）
-     * @param headroom 预留余量，见 AudioManager.HEADROOM
+     * @param headroom 预留余量，见 {@code SpeakerPlayback#HEADROOM}
      * @return 各组的最终增益，与入参顺序一致
      */
     public static float[] gains(double[] powers, float[] peaks, float category, float headroom) {

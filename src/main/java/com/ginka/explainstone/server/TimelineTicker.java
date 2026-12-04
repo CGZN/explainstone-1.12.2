@@ -30,7 +30,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  *
  * <p><b>时长从哪来</b>：客户端上报（它是唯一有音频文件的一端）。现在它落在
  * **`index.json` 的 `durationMs`**（曲目属性，重启不丢）而不是内存表——同曲多块时只有一块
- * 收到过上报，其余方块靠这里从索引补齐，否则它们永远不换歌（0.7.1 修过同一类问题）。
+ * 收到过上报，其余方块靠这里从索引补齐，否则它们永远不换歌。
  */
 @Mod.EventBusSubscriber(modid = Explainstone.MODID)
 public final class TimelineTicker {
@@ -87,7 +87,7 @@ public final class TimelineTicker {
             }
             // blockstate 说在播、状态机却说别的：这是不可能状态（旧存档的 playing=true / 手改 NBT）。
             // **把 playing 落回 false**，清掉"僵尸"——否则它会一直出声，但谁也控制不了它
-            // （0.8.5 实测：这种方块 /es pause 打了没反应，因为服务端光机就认为它没在播）。
+            // （这种方块 /es pause 打了没反应，因为服务端光机就认为它没在播）。
             // 这不是兼容，是恢复不变量：playing 必须由状态机驱动。
             if (tile.state() != PlaybackState.PLAYING) {
                 world.setBlockState(tile.getPos(),
@@ -120,7 +120,7 @@ public final class TimelineTicker {
                     continue;
                 }
             }
-            // 时间轴的唯一判据：已播 >= 时长（0.8.3 起用 PlaybackTimeline 算，不再手算 tick 差）
+            // 时间轴的唯一判据：已播 >= 时长（由 PlaybackTimeline 算，不手算 tick 差）
             if (tile.elapsedMs(now) < tile.durationMs()) {
                 continue;
             }

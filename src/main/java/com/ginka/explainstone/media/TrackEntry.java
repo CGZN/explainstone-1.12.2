@@ -23,10 +23,10 @@ public final class TrackEntry {
     private final String name;
     private final long sizeBytes;
     private final long durationMs;
-    /** 容器里的编码；3.0.2 起才有意义（之前的索引没有这个字段）。 */
+    /** 容器里的编码；索引里没有这个字段时按 Vorbis 记。 */
     private final Codec codec;
 
-    /** 不知道编码时的构造：按 Vorbis 记（3.0.x 之前的所有曲目都是 Vorbis）。 */
+    /** 不知道编码时的构造：按 Vorbis 记（早期索引里的曲目都是 Vorbis）。 */
     public TrackEntry(TrackId id, String name, long sizeBytes, long durationMs) {
         this(id, name, sizeBytes, durationMs, Codec.VORBIS);
     }

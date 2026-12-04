@@ -158,11 +158,11 @@ public final class CatalogStore {
             OWNERS.remove(entry.id());
             // **对外的版本号也要涨**：CATALOG.remove 只涨它自己那份（索引语义），
             // 而协议与日志用的是这里的 version。漏了这一行，客户端永远不会知道列表少了东西
-            // （0.9.7 第一版就是这么错的：drop 成功、版本没变、客户端列表里挂着死条目）。
+            // （drop 成功而版本没变，客户端列表里就会挂着死条目）。
             version++;
             dirty = true;
             dropped++;
-            // **记一笔"这首被删过"**（0.10.10）：客户端提交时才知道该不该问一句。
+            // **记一笔"这首被删过"**：客户端提交时才知道该不该问一句。
             // 记的是内容哈希 + 删掉时的名字——同名换内容的重新上传不该被当成"还是那一首"。
             deleted.record(entry.id(), entry.name());
             Log.warn("catalog drop id=" + entry.id().shortHex()
@@ -275,7 +275,7 @@ public final class CatalogStore {
             }
         }
         if (result.codecBackfilled > 0) {
-            // 3.0.1 的索引没有 codec 字段，上面已经按文件头补对：回写一次，
+            // 索引里没有 codec 字段，上面已经按文件头补对：回写一次，
             // 免得每次启动都为这些曲目重读一遍页头。**不涨版本号**——内容没变，只是补了元数据
             CatalogIndex.save(CATALOG, version, MTIME, OWNERS);
             Log.info("catalog codec backfill rows=" + result.codecBackfilled);
@@ -289,7 +289,7 @@ public final class CatalogStore {
             Log.warn("catalog warn music-dir-missing dir="
                 + musicDir().getAbsolutePath() + " (entries kept, nothing can be restored)");
         }
-        // **无论空不空都打一行，而且带目录**：0.9.5 用户报"补歌不生效"，最后发现是放错了目录
+        // **无论空不空都打一行，而且带目录**：放错目录是"补歌不生效"最常见的原因
         // （多人的客户端 music/ 与被扫的服务端 music/ 是两个目录）。字段名一律 ASCII，
         // 因为客户端/服务端的控制台编码不同，中文 grep 不到（附录 C.34）。
         Log.info("catalog dir=" + musicDir().getAbsolutePath()
@@ -307,7 +307,7 @@ public final class CatalogStore {
         ensureLoaded();
         CatalogScan.Snapshot snapshot = CatalogScan.scan(musicDir(), AudioStore.MAX_BYTES);
         // **先记"被忽略的文件"，再判指纹**：不合格的文件不进指纹，若放在 early return 之后，
-        // 往目录里丢一个 .mp3 会完全静默（0.9.5 用户报"补歌不生效"，很可能就是这一类）。
+        // 往目录里丢一个 .mp3 会完全静默（"补歌不生效"最常见的一类）。
         logSkipped(snapshot.skipped());
         warnStrayFiles();
         // 实体审计也要能周期性跑：管理员在服务端运行中删掉 store/ + 投放口原件时，
@@ -595,7 +595,7 @@ public final class CatalogStore {
      *   <li>**只在列表里查得到 id 时才记**：列表外的名字没有 id，也就没有地方持久化。
      *       这类名字（只有客户端本地有这个文件）的时长只留在那个方块自己的时间轴上，
      *       不跨方块补齐——它们本来也发不出文件；</li>
-     *   <li>**只朝"更长"修正**：已经有值时不接受更短的（差 1 秒内算抖动）。以前是"只认第一个"，
+     *   <li>**只朝"更长"修正**：已经有值时不接受更短的（差 1 秒内算抖动）。若"只认第一个"，
      *       但索引里可能留着早期版本记下的偏小值，于是歌没播完就被判曲末、跳到下一首——
      *       实测症状正是"换歌过早"。同一 id 是同一份内容，真实时长只有一份，取大者不会错：
      *       偏大最多晚切一点，偏小会把歌截断；</li>
@@ -628,7 +628,7 @@ public final class CatalogStore {
         }
         CATALOG.updateDuration(id, clamped);
         // TrackCatalog.updateDuration 只涨它自己那份版本；协议与日志用的是这里的 version。
-        // 漏了这一行，客户端界面上的总时长要等下一次别的变更才更新（0.9.7 踩过同类）。
+        // 漏了这一行，客户端界面上的总时长要等下一次别的变更才更新。
         version++;
         dirty = true;
         CatalogIndex.save(CATALOG, version, MTIME, OWNERS);

@@ -7,8 +7,8 @@ import java.io.IOException;
  * 音频后端：这个平台**能不能出声、怎么解文件**。
  *
  * <p>整个模组只有这一处知道"声音最后由谁放"。1.12.2 上唯一的实现是
- * {@code audio.openal.OpenAlBackend}（自建 AL 流式音源），它替代了 0.7.x 的
- * {@code ISound}——后者不能暂停、不能按位置起播，正是 0.7.3–0.7.7 反复修补却修不掉的东西。
+ * {@code audio.openal.OpenAlBackend}（自建 AL 流式音源）：{@code ISound} 做不到
+ * "暂停保留进度"与"按位置起播"，这两件只能自己实现。
  *
  * <p>接口里的两个方法分别对应两条互不相干的用途：
  * <ul>

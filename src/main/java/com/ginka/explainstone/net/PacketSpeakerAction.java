@@ -35,11 +35,11 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  * <p><b>服务端一律不信任客户端</b>：距离、方块类型、方块实体类型、曲目名合法性、列表长度
  * 全部在这里复核；数值越界由 {@code SpeakerTileEntity} 的 setter 再 clamp 一次。
  *
- * <p><b>不合格就整包拒收</b>（1.0.2）：包畸形、动作号不认识、名单超长 / 超量 / 含非法名字，
+ * <p><b>不合格就整包拒收</b>：包畸形、动作号不认识、名单超长 / 超量 / 含非法名字，
  * 一律**在改动任何状态之前**拒收——服务端一个字段都不改，日志一行 WARN，回一条
  * {@link PacketRejected} 让玩家当场知道"这次没生效、为什么"。
- * 以前这里是"能救就救"（超长当空列表、超量截断、非法名只丢那一条），
- * 结果都是"点了没用 / 勾了不播 / 列表自己变空"，而且日志里没有一句对得上的话。
+ * 把不合格的包"能救就救"（超长当空列表、超量截断、非法名只丢那一条）只会得到
+ * "点了没用 / 勾了不播 / 列表自己变空"，日志里也没有一句对得上的话。
  * 只有**数值**越界（音量、范围、模式号）仍然 clamp：那是可以在服务端定义域里安全表达的输入。
  */
 public class PacketSpeakerAction implements IMessage {
@@ -51,7 +51,7 @@ public class PacketSpeakerAction implements IMessage {
     /** value = {@link PlayMode} 的 ordinal。 */
     public static final byte SET_MODE = 3;
     /**
-     * id 4 曾是"切下一个模式"（旧界面用）。现已无人发送——**退役，不复用**。
+     * id 4 是旧界面的"切下一个模式"，**已退役、不复用**。
      */
     public static final byte PLAY = 5;
     /** 暂停：保留列表位置，不保留播放进度（A1 不能 seek，见 PLAN 决策 M）。 */
@@ -67,7 +67,7 @@ public class PacketSpeakerAction implements IMessage {
      *
      * <p>收到后先写进 {@code index.json} 的 {@code durationMs}（b4：曲目属性、重启不丢），
      * 再由 {@code TimelineTicker} 分发给同一首曲目的每个方块——只写上报的那一个方块是不够的，
-     * 见 0.7.1 的修复记录。
+     * 其余方块永远不换歌。
      */
     public static final byte REPORT_DURATION = 8;
     /**
@@ -104,7 +104,7 @@ public class PacketSpeakerAction implements IMessage {
     /**
      * 客户端手里没有这个方块的曲目名单（或版本对不上）时，要一次 {@link PacketSpeakerList}。
      *
-     * <p>3.0.6 起名单不再跟着 {@link PacketSpeakerState} 走：快照只带版本号，客户端发现
+     * <p>名单不跟着 {@link PacketSpeakerState} 走：快照只带版本号，客户端发现
      * 版本比自己手上的新，就发这一条。只读动作——不改状态、不刷"最后一个操作者"。
      */
     public static final byte REQUEST_LIST = 15;
@@ -114,7 +114,7 @@ public class PacketSpeakerAction implements IMessage {
     /**
      * 名单文本的字节上限（UTF-8）。
      *
-     * <p>满编 256 首 × 128 个中文字符 ≈ 98 KB，这里留到 128 KB。以前用
+     * <p>满编 256 首 × 128 个中文字符 ≈ 98 KB，这里留到 128 KB。用
      * {@code ByteBufUtils.writeUTF8String}（**short** 长度前缀），超过 32767 字节直接把长度写坏：
      * 客户端读到的条数是截断后的垃圾，表现是"勾了一堆、服务端说名单非法"甚至整包读失败。
      * 现在两侧都用 int 前缀，并在这里做一次显式边界校验。
@@ -124,7 +124,7 @@ public class PacketSpeakerAction implements IMessage {
      * 上报时长单独放宽到 48 格（= 客户端扫描半径）。
      *
      * <p>它不是"改配置"，而是"补一条服务端拿不到的事实"：玩家点了播放就走开 20 格是常态，
-     * 那时按 8 格拒收会让这一首永远拿不到时长，顺序模式就卡在这首不换（0.7.0 的行为）。
+     * 那时按 8 格拒收会让这一首永远拿不到时长，顺序模式就卡在这首不换。
      * 放宽后最坏的滥用也就是让某首曲目的曲末提前或延后，且仍需站在 48 格内。
      */
     private static final double MAX_DATA_DISTANCE_SQ = 48.0D * 48.0D;
@@ -243,7 +243,7 @@ public class PacketSpeakerAction implements IMessage {
         pos = BlockPos.fromLong(buffer.readLong());
         action = buffer.readByte();
         value = buffer.readInt();
-        // 名单用 **int** 长度前缀（3.0.6）：写端原本是 writeUTF8String 的 short 前缀，
+        // 名单用 **int** 长度前缀：writeUTF8String 的 short 前缀撑不住满编中文名单（98 KB），
         // 满编中文名单能到 98 KB，short 一截断，长度就成了负数或别的东西
         if (!buffer.isReadable(4)) {
             malformed = "名单没有长度前缀";
@@ -329,7 +329,7 @@ public class PacketSpeakerAction implements IMessage {
         // ------------------------------------------------------------------ 整包校验
         // **在动任何状态之前**：一处不合格就整包拒收——服务端一个字段都不改，日志一行 WARN，
         // 回一条 PacketRejected 让玩家当场知道"这次没生效、为什么"。
-        // 以前这里是"能救就救"：超长当空列表（等于清空勾选）、超量悄悄截断、非法名字只丢那一条。
+        // "能救就救"（超长当空列表 = 清空勾选、超量悄悄截断、非法名字只丢那一条）都会变成
         // 三种都会变成"点了没用 / 勾了不播 / 列表自己变空"，且日志里没有一句对得上的话。
         if (!isKnownAction(action)) {
             reject(player, PacketRejected.UNKNOWN_ACTION, String.valueOf(action));
@@ -356,7 +356,7 @@ public class PacketSpeakerAction implements IMessage {
         switch (action) {
             case SET_TRACKS: {
                 // 记一行：谁在什么时候把列表改成了多少首。0 首的包是"静默清空"的唯一嫌疑，
-                // 必须能在日志里认出来（0.8.6 实测：/es play 之后列表莫名变 0）
+                // 必须能在日志里认出来（/es play 之后列表莫名变 0 就是这一类）
                 Log.debug("SET_TRACKS pos=" + pos + " by=" + player.getName() + " 收到 " + incoming.size()
                     + " 首" + (incoming.isEmpty() ? "（空包！会清空列表）"
                         : "，首=" + incoming.get(0)));
@@ -440,7 +440,7 @@ public class PacketSpeakerAction implements IMessage {
                 break;
             case REQUEST_STATE:
                 // 只发给请求者：他自己看不到的方块没必要推送。
-                // 附带一次名单（3.0.6）：请求状态的都是"刚打开界面 / 刚进服 / 刚发现自己没快照"，
+                // 附带一次名单：请求状态的都是"刚打开界面 / 刚进服 / 刚发现自己没快照"，
                 // 这时客户端手上大概率也没有名单；一次给齐，省掉"先拿状态、再发现版本不对、再要列表"。
                 // 先名单后状态：客户端处理状态时版本已经对得上，不会再多发一次"要名单"
                 PacketSpeakerList.sendTo(player, tile);
@@ -464,8 +464,8 @@ public class PacketSpeakerAction implements IMessage {
                 return;
             }
             case REPORT_DURATION: {
-                // 以前只允许"正在播"的方块上报。结果：**播放前永远不知道时长**，界面上就是
-                // `进度=0s/0s`（用户 0.8.12 实测，见 D.26）。现在允许在停止态上报——
+                // 只允许"正在播"的方块上报的话，**播放前永远不知道时长**，界面上就是
+                // `进度=0s/0s`。所以停止态也允许上报——
                 // 时长是曲目属性、不是播放状态，早报晚报都不影响推进逻辑（Ticker 只在 PLAYING 时用）。
                 String reporting = tile.currentTrack();
                 if (reporting == null) {
@@ -505,16 +505,16 @@ public class PacketSpeakerAction implements IMessage {
     /**
      * 起播：{@link #PLAY} 与「提交并播放」的一致分支共用。
      *
-     * <p><b>PLAY 为什么自带曲目列表</b>（2026-11-25 修 X1）：0.8.0 实测"勾选后点播放没声，
-     * 取消再勾一下就响了"。根因是"点播放"依赖另一条 {@code SET_TRACKS} 先落地——两条包之间
-     * 只要有一条丢了或晚了，服务端就会因为"列表为空"拒绝播放，而客户端看到 {@code playing=false}
-     * 就永远不建声源。把列表塞进 PLAY，一次原子生效。
+     * <p><b>PLAY 为什么自带曲目列表</b>：若"点播放"依赖另一条 {@code SET_TRACKS} 先落地，
+     * 两条包之间只要有一条丢了或晚了，服务端就会因为"列表为空"拒绝播放，而客户端看到
+     * {@code playing=false} 就永远不建声源（症状：勾选后点播放没声，取消再勾一下就响了）。
+     * 把列表塞进 PLAY，一次原子生效。
      *
      * <p><b>但只在服务端还没有列表时采纳</b>：列表是服务端的状态，客户端手里的副本可能滞后
      * （TE 的 NBT 同步会整份重置，D.21）。无条件覆盖会出现"玩家一点播放，别人刚配好的列表
      * 被他那份旧副本盖掉"。要**显式覆盖**请走 {@link #SET_TRACKS_AND_PLAY}。
      *
-     * <p>语义：停止态 → 从这一首开头；暂停态 → **从暂停点续播**（0.8.3，决策 Q）；
+     * <p>语义：停止态 → 从这一首开头；暂停态 → **从暂停点续播**（决策 Q）；
      * 已经在播 → 幂等（界面没有"从头播放"按钮）。
      *
      * @return false 表示没起播（方块没有可播的曲目）
@@ -526,7 +526,7 @@ public class PacketSpeakerAction implements IMessage {
         }
         if (!tile.hasTracks()) {
             // 勾选列表为空时点播放什么都不会发生。这条日志用来区分"包没到"与"到了但没曲目"：
-            // 0.7.2 之前这里是静默 return，玩家只能看到"点了没反应"。
+            // 静默 return 的话，玩家只能看到"点了没反应"。
             Log.warn("播放被拒：方块 " + pos + " 的曲目列表为空"
                 + "（勾选可能没提交成功，或曲目名被校验丢弃）");
             return false;
@@ -602,7 +602,7 @@ public class PacketSpeakerAction implements IMessage {
             return;
         }
         // 记一行：playing 的每次翻转都要能在日志里对上，否则"客户端没声音"永远说不清是谁没发。
-        // 0.13.1 起带上操作者——S3 要验"谁按的暂停"，只记时间点没法判定归属。
+        // 带上操作者——S3 要验"谁按的暂停"，只记时间点没法判定归属。
         Log.debug("playing " + pos + " → " + playing + " by=" + who);
         world.setBlockState(pos, state.withProperty(SpeakerBlock.PLAYING, Boolean.valueOf(playing)), 3);
     }

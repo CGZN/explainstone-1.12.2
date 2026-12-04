@@ -2,8 +2,16 @@ package com.ginka.explainstone.client;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.ginka.explainstone.logic.TrackNames;
 import com.ginka.explainstone.media.TrackEntry;
@@ -12,31 +20,62 @@ import com.ginka.explainstone.media.TrackId;
 /**
  * 客户端可见的曲目列表。
  *
- * <p>0.7.x 这个角色由 {@code RuntimePack} 兼任：扫 {@code music/} → 生成资源包 → 顺带把列表暴露给界面。
- * A3 之后不再需要资源包，所以这里只做"扫目录给列表"这一件事，**不再有槽位上限**
- * （64 首截断随资源包一起消失，2.3 那条限制从此不存在）。
+ * <p>只做"扫目录给列表"这一件事，**没有槽位上限**（不做 64 首截断）。
  *
- * <p>重扫按需发生（每次取列表最多每 2 秒查一次目录 mtime），不挂在 tick 上——
- * 0.7.x 在 tick 里重建资源包是"卡顿"的主要来源之一。
+ * <p><b>磁盘操作全部在客户端主线程之外</b>：目录扫描（{@code listFiles} + 每项 {@code isFile}）
+ * 与"这一首本机有没有"（每行两次 {@code isFile/length}）都排进后台单线程。主线程只读内存里的
+ * 快照，拿不到就先显示"检查中"，下一帧自然补上。
+ *
+ * <p>为什么要这样分：打开界面时主线程要在一帧里为一屏的行做几十次 {@code stat}，机械盘 / 杀软
+ * 扫描下这一帧能到几十甚至几百毫秒——音频缓冲只有几百毫秒，主线程一停就听得出"卡一下再恢复"。
+ * 界面卡几毫秒没人察觉，声音断一下人人听得见，所以宁可界面晚一帧出字。
  */
 public final class TrackLibrary {
 
     /** 目录检查的最小间隔，避免每帧开一次目录。 */
     private static final long CHECK_INTERVAL_MS = 2000L;
+    /** "本机有没有这一首"的结果保留多久；过期后先沿用旧值，同时排一次后台复查。 */
+    private static final long PLAYABLE_TTL_MS = 1000L;
 
-    private static File musicDir;
+    private static volatile File musicDir;
     /** 下载缓存目录（{@code cache/<sha1>.ogg}）；没设置时只用本地音频文件目录。 */
-    private static File cacheDir;
-    private static List<String> tracks = Collections.emptyList();
-    private static long lastCheckMs;
-    private static long lastModified = Long.MIN_VALUE;
+    private static volatile File cacheDir;
+    /** 当前曲目名单（不可变快照，只由后台扫描线程替换）。 */
+    private static volatile List<String> tracks = Collections.emptyList();
+    private static volatile long lastCheckMs;
+    private static volatile long lastModified = Long.MIN_VALUE;
+
+    /** 目录扫描线程：{@code listFiles()} 在机械盘 / 网络盘上同样会卡，不能放主线程。 */
+    private static final ExecutorService SCANNER = Executors.newSingleThreadExecutor(daemon("explainstone-scan"));
+    /** 文件存在性检查线程：与扫描分开，免得一次大目录扫描把行状态拖住。 */
+    private static final ExecutorService STATTER = Executors.newSingleThreadExecutor(daemon("explainstone-stat"));
+    private static final AtomicBoolean SCAN_QUEUED = new AtomicBoolean(false);
+    private static final AtomicBoolean CHECK_QUEUED = new AtomicBoolean(false);
+
+    /** 名字 → "能不能播"（含检查时刻）；只由后台线程写，主线程读。 */
+    private static final Map<String, Playable> PLAYABLE = new ConcurrentHashMap<String, Playable>();
+    /** 已经在排队、还没算完的名字，避免同一帧重复提交。 */
+    private static final Set<String> PENDING = Collections.newSetFromMap(
+        new ConcurrentHashMap<String, Boolean>());
 
     private TrackLibrary() {
+    }
+
+    private static ThreadFactory daemon(final String name) {
+        return new ThreadFactory() {
+            @Override
+            public Thread newThread(Runnable runnable) {
+                Thread thread = new Thread(runnable, name);
+                thread.setDaemon(true);
+                return thread;
+            }
+        };
     }
 
     public static void setMusicDir(File dir) {
         musicDir = dir;
         lastModified = Long.MIN_VALUE;
+        PLAYABLE.clear();
         rescan();
     }
 
@@ -53,10 +92,11 @@ public final class TrackLibrary {
      * 某个 id 的缓存文件路径（不一定存在）。缓存是**内容寻址**的：同一份内容换个名字也算一份。
      */
     public static File cachedFileOf(TrackId id) {
-        if (cacheDir == null || id == null) {
+        File dir = cacheDir;
+        if (dir == null || id == null) {
             return null;
         }
-        return new File(cacheDir, id.hex() + ".ogg");
+        return new File(dir, id.hex() + ".ogg");
     }
 
     /** 这个 id 的内容在本设备上已经有了（缓存里有一份非空文件）。 */
@@ -66,18 +106,61 @@ public final class TrackLibrary {
     }
 
     /**
-     * 这首**本设备现在能不能出声**（界面上的"已缓存 / 未下载"）。
+     * 这首**本设备现在能不能出声**（同步版：会立刻做两次 {@code stat}）。
      *
-     * <p>不能用 {@link #hasCached}：那只查 {@code cache/<sha1>.ogg}，而单人 / 自己上传的曲目
-     * 走的是 {@code music/<name>.ogg}，缓存目录里根本没有——于是"已经播出来了，界面还写着未下载"。
-     * 判定与引擎取文件用同一条路（{@link #fileOf}），两边不会再分叉。
+     * <p>**不要从界面每帧调它**——一帧十几行就是几十次 {@code stat}，足以把主线程按出可听的停顿。
+     * 界面用 {@link #playableStatus(String)}，
+     * 它只读内存、拿不到就排后台。这里留给"已经在后台线程里"的调用方与需要立即答案的路径。
      */
     public static boolean hasPlayable(String name) {
         File file = fileOf(name);
         return file != null && file.isFile() && file.length() > 0L;
     }
 
-    /** 当前可用曲目（不可变）。目录有变化时会自动重扫。 */
+    /**
+     * 界面用的"能不能播"：**只读内存，永不落盘**。
+     *
+     * <p>返回值三态：{@code null} = 还没查过（界面显示"检查中"，同一帧已经排了后台检查）；
+     * 其余是上次查到的答案（可能已经过期，过期时顺手排一次复查，界面先拿旧值，不闪）。
+     *
+     * <p>为什么允许"旧值"：文件刚下完最多晚一秒变字，比"每秒一次 stat 卡主线程"划算得多；
+     * 而返回 null 会让界面闪一下"检查中"，只在第一次打开时出现。
+     */
+    public static Boolean playableStatus(String name) {
+        if (name == null) {
+            return Boolean.FALSE;
+        }
+        Playable entry = PLAYABLE.get(name);
+        long now = System.currentTimeMillis();
+        if (entry == null) {
+            requestPlayable(name);
+            return null;
+        }
+        if (now - entry.checkedAtMs >= PLAYABLE_TTL_MS) {
+            requestPlayable(name);
+        }
+        return Boolean.valueOf(entry.playable);
+    }
+
+    /** 排一次后台检查（已在排队或刚查过的名字会被跳过）。 */
+    public static void requestPlayable(String name) {
+        if (name == null || !PENDING.add(name)) {
+            return;
+        }
+        STATTER.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean ok = hasPlayable(name);
+                    PLAYABLE.put(name, new Playable(ok, System.currentTimeMillis()));
+                } finally {
+                    PENDING.remove(name);
+                }
+            }
+        });
+    }
+
+    /** 当前可用曲目（不可变快照）。目录有变化时会在后台重扫，主线程不等它。 */
     public static List<String> tracks() {
         maybeRescan();
         return tracks;
@@ -97,15 +180,20 @@ public final class TrackLibrary {
      *   <li>{@code music/<name>.ogg}——玩家自己的曲源（单人/离线/上传源）。</li>
      * </ol>
      * 名字到 id 的解析走 {@link ClientCatalog}；列表还没到时只有第二项可用——
-     * 这正是单人开局那几秒的正常状态，行为与 0.9.x 一致。
+     * 这正是单人开局那几秒的正常状态。
      *
      * <p><b>本地同名文件体积对不上时返回 null</b>：说明手里那份不是列表里的那一份
      * （多人下最常见：自己目录里躺着一份旧的同名歌）。这时"回落"就会播错内容，而且永远不会自愈。
      * 返回 null 会让引擎走"本设备没有 → 按 id 去要"，下一次就命中缓存里的正确内容。
      * 只比体积、不算哈希：这条路径在 tick 里，读整文件是绝不可能接受的。
+     *
+     * <p>允许从后台线程调用（后台的"能不能播"检查就走这里）：{@code musicDir} /
+     * {@code cacheDir} 与 {@link ClientCatalog} 的索引都是 volatile 发布，读到的要么是旧快照、
+     * 要么是新快照，不会读到半个表。
      */
     public static File fileOf(String name) {
-        if (musicDir == null || name == null) {
+        File dir = musicDir;
+        if (dir == null || name == null) {
             return null;
         }
         TrackEntry entry = ClientCatalog.entry(name);
@@ -113,13 +201,14 @@ public final class TrackLibrary {
         if (cached != null && cached.isFile() && cached.length() > 0L) {
             return cached;
         }
-        File local = new File(musicDir, name);
+        File local = new File(dir, name);
         if (entry != null && local.isFile() && local.length() != entry.sizeBytes()) {
             return null;
         }
         return local;
     }
 
+    /** 最多每 {@link #CHECK_INTERVAL_MS} 让后台查一次目录 mtime；主线程只读一个时间戳。 */
     private static void maybeRescan() {
         if (musicDir == null) {
             return;
@@ -129,25 +218,62 @@ public final class TrackLibrary {
             return;
         }
         lastCheckMs = now;
-        long modified = musicDir.isDirectory() ? musicDir.lastModified() : 0L;
+        if (!SCAN_QUEUED.compareAndSet(false, true)) {
+            return;
+        }
+        SCANNER.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    checkAndScan();
+                } finally {
+                    SCAN_QUEUED.set(false);
+                }
+            }
+        });
+    }
+
+    /** 后台线程：目录 mtime 变了就重扫。 */
+    private static void checkAndScan() {
+        File dir = musicDir;
+        long modified = dir != null && dir.isDirectory() ? dir.lastModified() : 0L;
         if (modified != lastModified) {
             lastModified = modified;
-            rescan();
+            scanNow();
         }
     }
 
+    /** 立刻重扫（也走后台；界面开「添加音乐」之后调它不会卡帧）。 */
     public static void rescan() {
-        if (musicDir == null) {
-            tracks = Collections.emptyList();
+        if (!SCAN_QUEUED.compareAndSet(false, true)) {
             return;
         }
-        if (!musicDir.isDirectory()) {
+        SCANNER.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File dir = musicDir;
+                    lastModified = dir != null && dir.isDirectory() ? dir.lastModified() : 0L;
+                    scanNow();
+                } finally {
+                    SCAN_QUEUED.set(false);
+                }
+            }
+        });
+    }
+
+    /** 只在后台线程调用：整表替换，主线程看到的永远是一份完整的不可变列表。 */
+    private static void scanNow() {
+        File dir = musicDir;
+        if (dir == null || !dir.isDirectory()) {
             tracks = Collections.emptyList();
+            PLAYABLE.clear();
             return;
         }
-        File[] files = musicDir.listFiles();
+        File[] files = dir.listFiles();
         if (files == null) {
             tracks = Collections.emptyList();
+            PLAYABLE.clear();
             return;
         }
         List<String> names = new ArrayList<String>();
@@ -162,5 +288,28 @@ public final class TrackLibrary {
         }
         Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
         tracks = Collections.unmodifiableList(names);
+        // 目录变了：旧的行状态可能把"刚下好的歌"记成未下载，整表作废让界面重新查
+        PLAYABLE.clear();
+    }
+
+    /** 后台复查一份名单（上传页那种"一次要看很多行"的场景用）。 */
+    public static void requestPlayable(Collection<String> names) {
+        if (names == null) {
+            return;
+        }
+        for (String name : names) {
+            requestPlayable(name);
+        }
+    }
+
+    /** 一次"能不能播"的结果。 */
+    private static final class Playable {
+        final boolean playable;
+        final long checkedAtMs;
+
+        Playable(boolean playable, long checkedAtMs) {
+            this.playable = playable;
+            this.checkedAtMs = checkedAtMs;
+        }
     }
 }

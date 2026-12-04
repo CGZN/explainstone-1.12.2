@@ -28,6 +28,7 @@ gui.explainstone.simple.need_one=先勾至少一首：空列表点「提交并�
 gui.explainstone.status.cached=已缓存
 gui.explainstone.status.pending=未下载
 gui.explainstone.status.gone=已不在目录
+gui.explainstone.status.checking=检查中
 gui.explainstone.waiting_catalog=正在等待服务器下发音频文件列表…
 
 # ---- 聊天与提示（/es、方块右键、服务端回话；文案由客户端按自己的语言渲染） ----
@@ -125,7 +126,7 @@ msg.explainstone.server_status=§7[Explainstone·服务端] %1$s 状态=%2$s pla
 gui.explainstone.ui.upload=上传…
 gui.explainstone.ui.back=返回
 # 1.1.9：底部按钮改成"打开本机 music 目录"，不再关闭界面（关闭只有 ESC）
-gui.explainstone.ui.add_local=新增本地音乐
+gui.explainstone.ui.add_local=添加音乐
 gui.explainstone.ui.rescan=重扫本地文件
 # 窗口小到放不下界面时唯一显示的一句（1.1.7 起：低于下限不再往外挤）
 gui.explainstone.window_too_small=窗口太小，请调大窗口或调小 GUI 缩放

@@ -8,7 +8,7 @@ import java.io.IOException;
 import java.util.Locale;
 
 /**
- * 在系统的文件管理器里打开一个目录（1.1.9 的「新增本地音乐」按钮）。
+ * 在系统的文件管理器里打开一个目录（界面底部的「添加音乐」按钮）。
  *
  * <p><b>为什么不在 GUI 里教玩家路径</b>：{@code .minecraft/config/explainstone/music} 在不同启动器
  * （PCL2 / HMCL / 官方启动器）、不同版本隔离设置下不是一个样子，让玩家自己去翻是常态性的劝退点。

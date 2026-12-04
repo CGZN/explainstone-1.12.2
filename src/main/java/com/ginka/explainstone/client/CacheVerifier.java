@@ -57,8 +57,8 @@ public final class CacheVerifier {
     /**
      * 同一份文件已经被别处算着时，把后来的回调排在这里，算完一起通知。
      *
-     * <p>以前这里是直接 {@code return}——调用方（{@code CacheAll}）永远等不到回调，只能靠
-     * 10 秒超时把这一首判失败。回调堆在队列里就不会有人白等，也不会重复算一遍文件。
+     * <p>后来的请求若直接 {@code return}，调用方（{@code CacheAll}）永远等不到回调，只能靠
+     * 10 秒超时把这一首判失败；堆进队列就不会有人白等，也不会重复算一遍文件。
      */
     private static final Map<TrackId, List<Result>> WAITERS = new HashMap<TrackId, List<Result>>();
 

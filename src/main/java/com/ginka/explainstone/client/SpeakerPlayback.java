@@ -57,13 +57,14 @@ import net.minecraft.util.math.BlockPos;
  * <p><b>增益</b>（决策 Z）：
  * <pre>
  *   Aᵢ      = (volᵢ/100)² · clamp(1 − dᵢ/Rᵢ, 0, 1)
- *   P_track = Σ Aᵢ²
- *   g_t     = GainBudget(√P_track · RECORDS音量, 各曲峰值)
+ *   Pᵢ      = Aᵢ²（一块算一份，同曲多块各算各的）
+ *   gᵢ      = GainBudget(√Pᵢ · RECORDS音量, 各曲峰值)
  * </pre>
- * 方块音量走平方曲线（等响度近似）；距离衰减线性；多曲叠加由 {@link GainBudget} 按素材峰值压。
+ * 方块音量走平方曲线（等响度近似）；距离衰减线性；多块叠加由 {@link GainBudget} 按素材峰值压。
  *
- * <p><b>同一曲目只开一个源</b>：两块方块播同一首时共享一路 {@link AudioTrack}，增益按功率和算；
- * 各开一个会变成"两个独立的歌"——0.7.0 的踩坑（相位抵消 + 响度翻倍）。
+ * <p><b>一块一路流</b>：每块各开一个 {@link AudioTrack}，进度与方位都按自己的方块算。同曲的两块
+ * 若共享一路流，任一方的对账都会把另一方的位置一起拽走，表现是"进度反复跳变"。响度仍由
+ * {@link GainBudget} 跨组归一（它把各组的功率加起来算总增益）。
  *
  * <p><b>晚到 / 走近 / 重连</b>：建源时直接 seek 到方块实体给出的已播毫秒
  * （{@code tile.elapsedTicks(now) × 50}），所以从正确的位置出声，而不是曲首。
@@ -96,7 +97,8 @@ public final class SpeakerPlayback {
 
     private static int scanCooldown;
     private static final List<BlockPos> SPEAKERS = new ArrayList<BlockPos>();
-    private static final Map<String, Group> GROUPS = new LinkedHashMap<String, Group>();
+    /** 在播方块 → 它自己那一路流。**一块一个组**：进度、位置、对账都按方块各走各的。 */
+    private static final Map<BlockPos, Group> GROUPS = new LinkedHashMap<BlockPos, Group>();
     private static boolean escSuspended;
     /**
      * Esc 恢复后"等快照"的截止 tick：pos → 截止 tick（决策 AC）。
@@ -159,7 +161,7 @@ public final class SpeakerPlayback {
     /**
      * 方块在本设备不出声的**具体**原因。
      *
-     * <p>0.7.2 只有一句"本设备未加入本文件"，把"站太远""音量为 0""文件不存在""刚起播"混成一个
+     * <p>只回一句"本设备未加入本文件"的话，"站太远""音量为 0""文件不存在""刚起播"会混成一个
      * 无法自查的提示。这里每种给一个值，界面翻译成人话（E.7 的 G14 就是这条）。
      */
     public enum Audible {
@@ -167,7 +169,7 @@ public final class SpeakerPlayback {
         AUDIBLE,
         /** 方块实体不在（区块没加载 / 已被移除）。 */
         NOT_FOUND,
-        /** 音频文件不在本设备（以前是"没上传"，之后是"没下载"）。 */
+        /** 音频文件不在本设备。 */
         FILE_MISSING,
         /** 这一块的音量为 0。 */
         VOLUME_ZERO,
@@ -184,8 +186,8 @@ public final class SpeakerPlayback {
     /**
      * 这一块"现在该播哪一首"：**优先服务端快照**（D.28），没有快照才退回方块实体。
      *
-     * <p>为什么要统一走这里：{@link #tickGroups} 建源用的是快照里的曲目，而查询类接口以前直接读
-     * 方块实体。TE 的 NBT 同步会整份重置 / 晚到（D.21），两块一对不上就会出现"引擎明明在响、
+     * <p>为什么要统一走这里：{@link #tickGroups} 建源用的是快照里的曲目，查询类接口若直接读
+     * 方块实体，两处就会对不上——TE 的 NBT 同步会整份重置 / 晚到（D.21），表现为"引擎明明在响、
      * 状态行却说正在起播"，而且 {@link #positionMsOf} 拿不到声源。取曲目只留这一个入口。
      */
     private static String currentTrackOf(BlockPos pos, SpeakerTileEntity tile) {
@@ -207,8 +209,8 @@ public final class SpeakerPlayback {
         int volume = snapshot != null ? snapshot.volume : tile.getVolume();
         double range = snapshot != null ? snapshot.audibleRange : tile.getAudibleRange();
         String track = currentTrackOf(pos, tile);
-        Group group = GROUPS.get(track);
-        if (group != null && group.audio != null && group.members.contains(pos)) {
+        Group group = GROUPS.get(pos);
+        if (group != null && track != null && group.track.equals(track) && group.audio != null) {
             return Audible.AUDIBLE;
         }
         if (group != null && group.isFinished()) {
@@ -238,11 +240,12 @@ public final class SpeakerPlayback {
             return -1L;
         }
         // 曲目同样以快照为准：用 TE 的副本会在换歌瞬间查不到组，进度条就"消失"一次
-        Group group = GROUPS.get(currentTrackOf(pos, (SpeakerTileEntity) tile));
+        Group group = GROUPS.get(pos);
         if (group == null || group.audio == null) {
             return -1L;
         }
-        return group.audio.positionMs();
+        return group.track.equals(currentTrackOf(pos, (SpeakerTileEntity) tile))
+            ? group.audio.positionMs() : -1L;
     }
 
     public static int activeCount() {
@@ -315,7 +318,7 @@ public final class SpeakerPlayback {
 
         // 挂起只从"暂停菜单"开始；**恢复必须等真的回到游戏（没有界面）**。
         // 否则在暂停菜单里点"选项/统计信息"，currentScreen 从 GuiIngameMenu 换成别的界面，
-        // 会被误判成"回来了"，声音就在菜单里自己响起来（0.8.24 实测）。
+        // 会被误判成"回来了"，声音就在菜单里自己响起来。
         if (!escSuspended) {
             if (minecraft.currentScreen instanceof GuiIngameMenu) {
                 escSuspended = true;
@@ -347,9 +350,7 @@ public final class SpeakerPlayback {
         for (Group group : GROUPS.values()) {
             if (group.audio != null) {
                 group.audio.pause();
-                for (BlockPos pos : group.members) {
-                    ClientSuspension.suspend(pos);
-                }
+                ClientSuspension.suspend(group.pos);
             }
         }
     }
@@ -398,7 +399,7 @@ public final class SpeakerPlayback {
     }
 
     private static void tickGroups(Minecraft minecraft, float category) {
-        Map<String, Group> fresh = new HashMap<String, Group>();
+        Map<BlockPos, Group> fresh = new HashMap<BlockPos, Group>();
         EntityPlayer player = minecraft.player;
         long now = minecraft.world.getTotalWorldTime();
         int playingSeen = 0;
@@ -440,9 +441,8 @@ public final class SpeakerPlayback {
             } else {
                 // 刚进服 / 中途走进来 / 从存档重进：手上没有快照，**先不出声**，等它（最多 60 tick）。
                 //
-                // 以前这里是"先按方块实体的列表从 0 起播，位置由快照纠正"——但根本没有东西会纠正：
-                // 组建好源之后只按本地时钟往前跑，快照晚到也不会 seek。实测（H2）重进时有几率
-                // 打出 `建源 … from=0ms`，然后就一直从头发声到这首放完；暂停再播才对齐。
+                // 若先按方块实体的列表从 0 起播、指望快照晚到再纠正，结果没人纠正：建源之后只按
+                // 本地时钟往前跑，快照晚到也不会 seek，于是有几率从 0 一直放到曲末，暂停再播才对齐。
                 // 宁可晚 1 秒出声，也不要错位一整首。
                 armSnapshotWait(pos, now);
                 requestStateThrottled(pos, now);
@@ -473,38 +473,35 @@ public final class SpeakerPlayback {
                 skippedStarting++;
                 continue;
             }
-            Group group = fresh.get(track);
-            if (group == null) {
-                group = new Group(track);
-                fresh.put(track, group);
-            }
             // 已播位置：**只认快照**（快照 + 本设备时钟累加）。没有快照就从 0 起，等它到达再纠正。
             long elapsedMs = snapshot != null ? snapshot.elapsedMs(now) : 0L;
             long serverDurationMs = snapshot != null ? snapshot.durationMs : 0L;
             PlayMode mode = snapshot != null ? snapshot.mode : speaker.getMode();
-            group.collect(pos, amplitude, elapsedMs, serverDurationMs, mode == PlayMode.REPEAT_ONE);
+            Group group = GROUPS.get(pos);
+            if (group != null && !group.track.equals(track)) {
+                // 方块换歌了：旧的流与旧的位置都不再有意义
+                group.dispose();
+                group = null;
+            }
+            if (group == null) {
+                group = new Group(pos, track);
+                GROUPS.put(pos, group);
+            }
+            group.elapsedMs = elapsedMs;
+            group.serverDurationMs = serverDurationMs;
+            group.repeatOne = mode == PlayMode.REPEAT_ONE;
+            group.amplitude = amplitude;
+            fresh.put(pos, group);
             requestSync(pos, now);
             spawnNotes(minecraft, pos);
         }
 
-        List<Group> live = new ArrayList<Group>(fresh.size());
-        for (Group incoming : fresh.values()) {
-            Group existing = GROUPS.get(incoming.track);
-            if (existing == null) {
-                existing = incoming;
-                GROUPS.put(incoming.track, existing);
-            } else {
-                // 复用上一 tick 的组：已经建好的源必须保住，否则每次扫描都从头播
-                existing.adopt(incoming);
-            }
-            ensurePeak(existing);
-            live.add(existing);
-        }
-
+        List<Group> live = new ArrayList<Group>(fresh.values());
         double[] powers = new double[live.size()];
         float[] peaks = new float[live.size()];
         for (int i = 0; i < live.size(); i++) {
-            powers[i] = live.get(i).power;
+            ensurePeak(live.get(i));
+            powers[i] = (double) live.get(i).amplitude * live.get(i).amplitude;
             peaks[i] = live.get(i).peak();
         }
         float[] gains = GainBudget.gains(powers, peaks, category, HEADROOM);
@@ -512,10 +509,10 @@ public final class SpeakerPlayback {
             drive(live.get(i), gains[i]);
         }
 
-        Iterator<Map.Entry<String, Group>> iterator = GROUPS.entrySet().iterator();
+        Iterator<Map.Entry<BlockPos, Group>> iterator = GROUPS.entrySet().iterator();
         while (iterator.hasNext()) {
             Group stale = iterator.next().getValue();
-            if (!fresh.containsKey(stale.track)) {
+            if (!fresh.containsKey(stale.pos)) {
                 stale.dispose();
                 iterator.remove();
             }
@@ -536,14 +533,9 @@ public final class SpeakerPlayback {
 
     // ------------------------------------------------------------------ 5 秒对账
 
-    /** 找到包含这个方块的组。 */
+    /** 这个方块自己那一路流；不在播返回 null。 */
     private static Group groupAt(BlockPos pos) {
-        for (Group group : GROUPS.values()) {
-            if (group.members.contains(pos)) {
-                return group;
-            }
-        }
-        return null;
+        return GROUPS.get(pos);
     }
 
     /** 每 5 秒问一次服务端"这首该在播到哪"（决策 W 的兜底那条腿）。 */
@@ -606,7 +598,7 @@ public final class SpeakerPlayback {
         group.pendingSkipMs = 0L;
     }
 
-    /** 让一个分组在音频层里有一路在播的流，并跟上当前增益与位置。 */
+    /** 让这个方块的那一路流在音频层里跑起来，并跟上当前增益与位置。 */
     private static void drive(Group group, float gain) {
         reportDurationIfNeeded(group);
         group.gain = gain;
@@ -640,8 +632,8 @@ public final class SpeakerPlayback {
 
         group.audio.pump();
         group.audio.setGain(gain);
-        group.audio.setPosition(group.dominant.getX() + 0.5D, group.dominant.getY() + 0.5D,
-            group.dominant.getZ() + 0.5D);
+        group.audio.setPosition(group.pos.getX() + 0.5D, group.pos.getY() + 0.5D,
+            group.pos.getZ() + 0.5D);
         if (!escSuspended) {
             group.audio.play();
         }
@@ -656,7 +648,7 @@ public final class SpeakerPlayback {
             group.finishedTicks++;
             if (group.finishedTicks > FINISHED_GRACE_TICKS && !group.restartedOnce) {
                 // 服务端还在播、本设备却已经放完：多半是时长对不上。从头重来一次兜住，
-                // 否则这里会静音到玩家去列表里点一下（0.8.0 实测到的那条 X1 症状）
+                // 否则这里会一直静音到玩家去列表里点一下
                 group.restartedOnce = true;
                 group.finishedTicks = 0;
                 Log.warn("曲目「" + group.track
@@ -685,7 +677,7 @@ public final class SpeakerPlayback {
             group.audio = backend.openTrack(group.file, startMs);
             group.audio.pump();
             Log.debug("建源 曲目「" + group.track + "」from=" + startMs
-                + "ms 成员=" + group.members.size());
+                + "ms pos=" + group.pos);
             return true;
         } catch (IOException e) {
             blocked(group, "打不开音频文件：" + describe(e));
@@ -715,7 +707,7 @@ public final class SpeakerPlayback {
      * 记录并打印"这一组为什么不出声"。
      *
      * <p>只在原因**变化**时打一行。所以 reason 里**不要带随 tick 变化的数字**——
-     * 0.7.3 把"晚加入 908 tick"写进原因文本，一首歌刷了 900 多行。
+     * 把"晚加入 908 tick"写进原因文本，一首歌就能刷几百行。
      */
     private static void blocked(Group group, String reason) {
         if (reason.equals(group.blockedReason)) {
@@ -724,12 +716,12 @@ public final class SpeakerPlayback {
         group.blockedReason = reason;
         Log.warn("曲目「" + group.track + "」本设备不出声：" + reason
             + "（gain=" + group.gain + " elapsed=" + group.elapsedMs
-            + " 成员=" + group.members.size() + "）");
+            + " pos=" + group.pos + "）");
     }
 
     /** 时长上报：服务端手上没有文件，曲末推进需要它（现由 index.json 提供）。 */
     private static void reportDurationIfNeeded(Group group) {
-        if (group.reported || group.analysis == null || group.anchor == null) {
+        if (group.reported || group.analysis == null) {
             return;
         }
         int ticks = Math.round(group.analysis.seconds() * 20.0F);
@@ -737,7 +729,7 @@ public final class SpeakerPlayback {
             return;
         }
         group.reported = true;
-        ModNetwork.sendToServer(PacketSpeakerAction.duration(group.anchor, ticks));
+        ModNetwork.sendToServer(PacketSpeakerAction.duration(group.pos, ticks));
     }
 
     private static void ensurePeak(Group group) {
@@ -832,8 +824,7 @@ public final class SpeakerPlayback {
      * 曲目名 → 本设备文件；文件不存在返回 null。
      *
      * <p>解析统一走 {@link TrackLibrary#fileOf}：缓存（{@code cache/<sha1>.ogg}）优先、本地曲源回落。
-     * 引擎不再自己拼 {@code music/<name>}——两处各拼一份的话，下载到缓存里的歌引擎就看不见
-     * （以前这里有一份自己的拼法，见 0.9.x）。
+     * 引擎不再自己拼 {@code music/<name>}——两处各拼一份的话，下载到缓存里的歌引擎就看不见。
      */
     private static File trackFile(String track) {
         File file = TrackLibrary.fileOf(track);
@@ -861,17 +852,15 @@ public final class SpeakerPlayback {
 
     // ------------------------------------------------------------------ 内部类型
 
-    /** 同一曲目的所有在播方块共享一路音频流。 */
+    /** 一个在播方块自己那一路流：位置、进度、对账都只归它。 */
     private static final class Group {
+        final BlockPos pos;
         final String track;
         /** 音频文件；**可以为 null（后到）**：多人下这首是刚下载回来的，组可能比文件先存在。 */
         File file;
-        final List<BlockPos> members = new ArrayList<BlockPos>();
+        /** 本块的振幅（音量² × 距离衰减），算跨组增益预算用。 */
+        float amplitude;
 
-        double power;
-        BlockPos dominant;
-        float dominantAmplitude = -1f;
-        BlockPos anchor;
         long elapsedMs;
         /** 建源时的起播点（毫秒）：真实位置 = startOffsetMs + 音频流的已播位置。 */
         long startOffsetMs;
@@ -891,42 +880,10 @@ public final class SpeakerPlayback {
         TrackAnalysis analysis;
         AudioTrack audio;
 
-        Group(String track) {
+        Group(BlockPos pos, String track) {
+            this.pos = pos;
             this.track = track;
             this.file = trackFile(track);
-        }
-
-        void collect(BlockPos pos, float amplitude, long blockElapsedMs, long blockDurationMs,
-                     boolean blockRepeatOne) {
-            members.add(pos);
-            power += (double) amplitude * amplitude;
-            if (blockDurationMs > 0L) {
-                serverDurationMs = blockDurationMs;
-            }
-            if (amplitude > dominantAmplitude) {
-                dominantAmplitude = amplitude;
-                dominant = pos;
-            }
-            // 定序最小：稳定、与玩家位置无关；只用来挑代表上报时长
-            if (anchor == null || pos.compareTo(anchor) < 0) {
-                anchor = pos;
-                elapsedMs = Math.max(0L, blockElapsedMs);
-            }
-            if (pos.equals(anchor)) {
-                repeatOne = blockRepeatOne;
-            }
-        }
-
-        void adopt(Group other) {
-            this.power = other.power;
-            this.dominant = other.dominant;
-            this.dominantAmplitude = other.dominantAmplitude;
-            this.anchor = other.anchor;
-            this.elapsedMs = other.elapsedMs;
-            this.serverDurationMs = other.serverDurationMs;
-            this.repeatOne = other.repeatOne;
-            this.members.clear();
-            this.members.addAll(other.members);
         }
 
         /** 真实播放位置（毫秒）：起播点 + 音频流自己走过多远（含跳过的部分）。 */

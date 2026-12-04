@@ -25,18 +25,18 @@ import net.minecraft.world.World;
 /**
  * 客户端保存的**服务端状态快照**（由 {@link PacketSpeakerState} 推送，不经过方块实体的 NBT 同步）。
  *
- * <p>为什么另起一份：0.8.7 实测到"服务端刚说列表 73 首，一秒后两端都变成 0 首"，
- * 说明方块实体那条同步链路在某些时序下会把整份状态重置。播放是否出声、播哪首、播到哪，
+ * <p>为什么另起一份：方块实体那条同步链路在某些时序下会把整份状态重置（服务端刚说
+ * 列表 73 首，一秒后两端都变成 0 首"），不能当唯一依据。播放是否出声、播哪首、播到哪，
  * 这些**必须可信**，所以由服务端主动推一份到我们自己的缓存里。
  *
- * <p><b>名单单独拉</b>（3.0.6）：快照只带 {@code listVersion} + 条数，名单由
+ * <p><b>名单单独拉</b>：快照只带 {@code listVersion} + 条数，名单由
  * {@link PacketSpeakerList} 分批送来。版本对不上时这里发一条 {@code REQUEST_LIST}，
  * 同一版本在 {@link #LIST_RETRY_MS} 内不重复请求。
  *
  * <p>时间语义：快照里带的是"服务端发包那一刻的已播毫秒"。客户端拿到后以本设备时钟继续累加
  * （{@link #elapsedMs}），**不拿本设备时间去减服务端的锚点**（踩坑 37）。
  *
- * <p>0.12.7 起包还带"发包瞬间的服务端世界时间"（{@code serverTick}）。它与"收到时的本设备 tick"
+ * <p>包还带"发包瞬间的服务端世界时间"（{@code serverTick}）。它与"收到时的本设备 tick"
  * 的差就是**这一包在路上花了多久**，起播时把这一段补上——否则客户端总比服务端晚出发，
  * 曲末永远是服务端先到（实测的"没播完就切"）。补偿**限幅 0..20 tick**：两端世界时间可能差
  * 几百 tick（"晚加入 908 tick"），无限制相减会让进度一次跳几十秒；只采信像正常网络延迟的那一段。
@@ -114,6 +114,16 @@ public final class ClientSpeakerCache {
             }
             long passed = Math.max(0L, nowTick - receivedAtTick) * 50L;
             return Math.max(0L, msUntilStartAtReceive - passed);
+        }
+
+        /**
+         * 这份快照是多久以前收到的（tick）。
+         *
+         * <p>界面打开时用它决定"要不要再问一次"：几十 tick 内的快照足够新，进度本来就是本机时钟
+         * 累加出来的，再问一次只是多一次往返。
+         */
+        public long ageTicks(long nowTick) {
+            return Math.max(0L, nowTick - receivedAtTick);
         }
 
         /** 服务端正在播的那首；列表为空返回 null。 */

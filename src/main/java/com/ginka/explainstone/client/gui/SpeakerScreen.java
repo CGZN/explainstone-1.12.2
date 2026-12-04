@@ -25,9 +25,9 @@ import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
 /**
- * **简单界面（0.12.0）**：一页到底，服务端权威。
+ * **简单界面**：一页到底，服务端权威。
  *
- * <p>和 0.10.x 那套三模式界面的区别只有三条，但这三条消掉了当时绝大多数问题：
+ * <p>三条规则撑起整页：
  * <ol>
  *   <li>**列表只显示服务端目录里的曲目**（{@link ClientCatalog#names()}）。本机独有的文件不占这里的行，
  *       它们只在上传界面里出现——所以"提交后列表没变""这一页该不该跟目录同步"这类问题不存在；</li>
@@ -47,10 +47,10 @@ public class SpeakerScreen extends GuiScreen {
     private static final int BTN_SEND = 4;
     private static final int BTN_UPLOAD = 5;
     /**
-     * 底部那个按钮：1.1.9 起是「新增本地音乐」（打开本机 {@code music/} 目录），
-     * **不再关闭界面**——关闭交给 ESC，界面里不再有第二个出口。
+     * 底部那个按钮：{@code gui.explainstone.ui.add_local}（「添加音乐」），打开本机
+     * {@code music/} 目录，**不关闭界面**——关闭交给 ESC，界面里不再有第二个出口。
      *
-     * <p>id 仍留 6（动作号/按钮 id 是身份，不复用成别的键）。
+     * <p>id 留 6：按钮 id 是身份，不复用成别的键。
      */
     private static final int BTN_ADD_LOCAL = 6;
     /** 右上角的播放模式切换（顺序 / 单曲循环）。 */
@@ -66,7 +66,7 @@ public class SpeakerScreen extends GuiScreen {
     private static final int BTN_H = 20;
     private static final int BTN_STEP = 24;
     private static final int BTN_GAP = 32;
-    /** 折行后行与行的间距（状态行折成多行时用；单行时布局与以前逐像素相同）。 */
+    /** 折行后行与行的间距（状态行折成多行时用；单行时行距与既有布局一致）。 */
     private static final int LINE_H = StatusLayout.LINE_H;
     /** 模式按钮宽（右上角）。 */
     private static final int MODE_W = 78;
@@ -74,13 +74,13 @@ public class SpeakerScreen extends GuiScreen {
     private static final int SUBMIT_TIMEOUT_TICKS = 100;
     /** 重建列表行的间隔（tick）：20 = 1 秒。 */
     private static final int REFRESH_TICKS = 20;
-    /** 行尾"可播"状态的重算间隔（tick）：也是一秒。 */
-    private static final int PLAYABLE_CACHE_TICKS = 20;
+    /** 快照超过这么久没更新，打开界面时才补问一次状态（tick）：2 秒。 */
+    private static final int STATE_REFRESH_AGE_TICKS = 40;
     /**
      * 低于这个尺寸不再排版，只画一句「窗口太小」。
      *
      * <p>下限取 222 高度：左侧按钮列到 196，音量输入框从 {@code height-26} 起，
-     * 高度再小两者就开始叠（§2.3 记的就是这件事）。以前叠着画，现在改成**停止显示**——
+     * 高度再小两者就开始叠（§2.3 记的就是这件事）。这里的口径是**停止显示**——
      * 与 {@code UploadScreen} 同一口径：放不下就只留提示，不往外挤。
      */
     private static final int MIN_W = 190;
@@ -95,7 +95,7 @@ public class SpeakerScreen extends GuiScreen {
     /** 勾选：就是草稿，保序。 */
     private final Set<String> checked = new LinkedHashSet<String>();
     /**
-     * "勾着、但服务端目录里已经没有"的名字（3.0.6）。
+     * "勾着、但服务端目录里已经没有"的名字。
      *
      * <p>{@link #rows} 里会给它们留一行并标出来：**不静默丢掉**——那样一次刷新就把玩家的勾选
      * 悄悄改了，和服务端 {@code /es add} 保留缺失项的口径正好相反。玩家看得见、点一下就能取消；
@@ -138,9 +138,6 @@ public class SpeakerScreen extends GuiScreen {
     private long submitDeadline;
     private long nextRefresh;
     private List<String> lastServerNames = new ArrayList<String>();
-    /** 每行"可播"状态的短命缓存（见 {@link #playable}）。 */
-    private final java.util.Map<String, Boolean> playableCache = new java.util.HashMap<String, Boolean>();
-    private long playableExpireTick;
 
     private GuiTextField volumeField;
     private GuiTextField rangeField;
@@ -175,7 +172,7 @@ public class SpeakerScreen extends GuiScreen {
         int left = PAD;
         // 按钮列的竖直步进：24 / 24 / 24 / 32 / 24 / 24 / 24，7 个按钮的下沿 = 196。
         // 这个 196 在 StatusLayout.BUTTON_COLUMN_BOTTOM 里也写着（状态行要靠它决定是否让位），
-        // 两处必须同步：改这里的步进就得改那里，否则 1.1.9 修掉的"状态行压按钮"会回来。
+        // 两处必须同步：改这里的步进就得改那里，否则状态行会压到按钮上。
         int y = StatusLayout.BUTTON_TOP;
         buttonList.add(new GuiButton(BTN_PLAY, left, y, LEFT_W, BTN_H, I18n.format("gui.explainstone.play")));
         y += BTN_STEP;
@@ -201,10 +198,15 @@ public class SpeakerScreen extends GuiScreen {
         modeButton = new GuiButton(BTN_MODE, width - PAD - MODE_W, 2, MODE_W, 20, modeLabel());
         buttonList.add(modeButton);
 
-        // 打开界面就要一份状态（0.13.1）。服务端只在"状态变化"时推快照，方块静止时永远不推——
-        // 于是刚进服、或者一块停着的方块，界面会一直写着"还没收到方块的状态"。
-        // 这里主动要一次，代价是一个几十字节的包，换来界面一定有位子显示列表与进度。
-        ModNetwork.sendToServer(PacketSpeakerAction.requestState(pos));
+        // 打开界面时补一份状态：服务端只在"状态变化"时推快照，方块静止时永远不推，于是刚进服、
+        // 或者一块停着的方块，界面会一直写着"还没收到方块的状态"。
+        //
+        // **只在手上没有、或者太旧时才问**：刚播过的快照（2 秒内）进度本来就靠本机时钟累加，
+        // 再问一次只是多一次往返。界面打开这一下不该让服务端白干一遍。
+        ClientSpeakerCache.Snapshot existing = ClientSpeakerCache.get(pos);
+        if (existing == null || existing.ageTicks(currentTick()) > STATE_REFRESH_AGE_TICKS) {
+            ModNetwork.sendToServer(PacketSpeakerAction.requestState(pos));
+        }
 
         int fieldY = height - 26;
         volumeField = new GuiTextField(0, fontRenderer, left + 30, fieldY, FIELD_W, 16);
@@ -220,7 +222,10 @@ public class SpeakerScreen extends GuiScreen {
         // 首帧就可能被画出来（updateScreen 晚一帧），所以这里先算一次；
         // 之后每 tick 由 updateScreen 跟着勾选刷新
         sendPlayButton.enabled = !checked.isEmpty();
-        ClientCatalog.requestRefresh();
+        // 目录：服务端变化会主动 ANNOUNCE，这里只在"未知 / 答案太旧"时兜底问一次
+        ClientCatalog.requestRefreshIfStale();
+        // 行尾状态交给后台线程算（界面只读内存，见 TrackLibrary#playableStatus）
+        TrackLibrary.requestPlayable(rows);
     }
 
     /**
@@ -274,7 +279,7 @@ public class SpeakerScreen extends GuiScreen {
     }
 
     /**
-     * 服务端**整包拒收**了这次操作（1.0.2）：把"提交中"停掉，状态行直接写原因。
+     * 服务端**整包拒收**了这次操作：把"提交中"停掉，状态行直接写原因。
      *
      * <p>聊天栏已经有一条同样的提示，这里再落到状态行是因为玩家的视线在界面上：
      * 只弹聊天的话，界面会停在"提交中…"直到超时，看起来像"服务端没反应"。
@@ -311,7 +316,7 @@ public class SpeakerScreen extends GuiScreen {
         lastServerNames = new ArrayList<String>(names);
         rows.clear();
         rows.addAll(names);
-        // 3.0.6：勾选里"服务端目录已没有"的**不删**（以前用 checked.retainAll(rows) 静默丢），
+        // 勾选里"服务端目录已没有"的**不删**（用 checked.retainAll(rows) 会静默丢掉），
         // 而是补在末尾、标成"已不在目录"——玩家看得见、点一下能取消，提交时仍原样带上。
         // 与 /es add 保留缺失项同一口径。
         missing.clear();
@@ -326,8 +331,9 @@ public class SpeakerScreen extends GuiScreen {
         if (scroll > maxScroll) {
             scroll = maxScroll;
         }
-        // 目录变了，行尾状态跟着作废（新曲目可能刚下好/刚被删）
-        playableCache.clear();
+        // 目录变了，行尾状态跟着作废（新曲目可能刚下好/刚被删）。
+        // 作废是 TrackLibrary 那边做的（后台），这里只把新名单排进去查一遍。
+        TrackLibrary.requestPlayable(rows);
     }
 
     private int listTop() {
@@ -335,24 +341,16 @@ public class SpeakerScreen extends GuiScreen {
     }
 
     /**
-     * 行右端那个"已缓存 / 未下载"（每帧每行一次）。
+     * 行右端那个"已缓存 / 未下载 / 检查中"（每帧每行一次）。
      *
-     * <p>{@code TrackLibrary.hasPlayable} 会做两次 {@code isFile()/length()}（缓存与本地各一次），
-     * 一帧十几行就是几十次 stat；这里按秒缓存，播放中文件刚下完最多晚一秒变字。
-     * 目录刷新时清表（见 {@link #refreshRows}）。
+     * <p><b>不落盘</b>：每帧调 {@code TrackLibrary.hasPlayable} 的话，一帧十几行就是几十次
+     * {@code stat}，机械盘 / 杀软下能把主线程按几十毫秒，听感就是"卡一下"。这里只读
+     * {@link TrackLibrary#playableStatus} 的内存快照，没有就让后台去查、这一帧显示"检查中"。
+     *
+     * @return {@code null} = 还没查出来（界面显示"检查中"）
      */
-    private boolean playable(String name) {
-        long tick = currentTick();
-        if (tick >= playableExpireTick) {
-            playableCache.clear();
-            playableExpireTick = tick + PLAYABLE_CACHE_TICKS;
-        }
-        Boolean cached = playableCache.get(name);
-        if (cached == null) {
-            cached = Boolean.valueOf(TrackLibrary.hasPlayable(name));
-            playableCache.put(name, cached);
-        }
-        return cached.booleanValue();
+    private Boolean playable(String name) {
+        return TrackLibrary.playableStatus(name);
     }
 
     private int listLeft() {
@@ -454,9 +452,9 @@ public class SpeakerScreen extends GuiScreen {
     }
 
     /**
-     * 「新增本地音乐」：调起系统的文件管理器，直接停在 {@code config/explainstone/music}。
+     * 「添加音乐」：调起系统的文件管理器，直接停在 {@code config/explainstone/music}。
      *
-     * <p>**界面不关**（1.1.9 起这个按钮不再当"关闭"用，退出只有 ESC）：玩家拖完文件回来，
+     * <p>**界面不关**（这个按钮不当"关闭"用，退出只有 ESC）：玩家拖完文件回来，
      * 点「上传…」页看列表即可——那一页每次打开都会重扫，而 {@code TrackLibrary.maybeRescan}
      * 本来就按目录 mtime 自动重扫，所以这里只顺手补一次、不为它加任何轮询。
      */
@@ -681,8 +679,8 @@ public class SpeakerScreen extends GuiScreen {
     /**
      * 底部状态行：按宽度折行，宽度或文案变了就重算。
      *
-     * <p>原先是 {@code trimStringToWidth} 截断——"找不到相应音频文件：999（先 /es list 看编号）"
-     * 在窄窗口里会被砍成半句，玩家看不到括号里的补救办法，也没有任何别的途径能看到。
+     * <p>**折行，不截断**：{@code trimStringToWidth} 会把"找不到相应音频文件：999（先 /es list
+     * 看编号）"在窄窗口里砍成半句，玩家看不到括号里的补救办法，也没有任何别的途径能看到。
      */
     private List<String> statusLines() {
         String text = status != null ? status : currentLine();
@@ -691,8 +689,8 @@ public class SpeakerScreen extends GuiScreen {
             statusKey = key;
             List<String> lines = TextWrap.wrap(text, width - 2 * PAD, measure());
             statusRight = false;
-            // 折行会让状态行往上长，长到进入左侧按钮列的高度区间时就压住按钮（1.1.9 修的就是这个：
-            // GUI 高 222 时单行状态行的 y 是 184，而最下面那个按钮占 176–196）。
+            // 折行会让状态行往上长，长到进入左侧按钮列的高度区间时就压住按钮
+            // （GUI 高 222 时单行状态行的 y 是 184，而最下面那个按钮占 176–196）。
             // 处理办法是**换栏**而不是砍字：挪到按钮列右侧那一栏（与列表同宽同左边界），从列表下方起画。
             if (StatusLayout.hitsButtons(height, lines.size())) {
                 int rightWidth = listWidth() - 3;
@@ -757,10 +755,12 @@ public class SpeakerScreen extends GuiScreen {
                 drawRect(listLeft() + 2, y + 2, listLeft() + 8, y + 8, 0xFF7BE07B);
             }
             boolean gone = missing.contains(name);
-            boolean cached = !gone && playable(name);
+            Boolean cached = gone ? Boolean.TRUE : playable(name);
             String state = I18n.format(gone
                 ? "gui.explainstone.status.gone"
-                : cached ? "gui.explainstone.status.cached" : "gui.explainstone.status.pending");
+                : cached == null ? "gui.explainstone.status.checking"
+                : cached.booleanValue() ? "gui.explainstone.status.cached"
+                : "gui.explainstone.status.pending");
             int stateW = fontRenderer.getStringWidth(state);
             // 名字放不下就省略号收尾：行高固定 12，折行会顶掉下一行；硬画则会盖住右边的状态字
             int nameMaxW = listWidth() - 14 - stateW - 3;
@@ -785,7 +785,7 @@ public class SpeakerScreen extends GuiScreen {
         rangeField.drawTextBox();
 
         List<String> lines = statusLines();
-        // 撞上按钮列时已换到右栏（与列表同左边界），否则仍是原来那条横跨底部的单栏
+        // 撞上按钮列时已换到右栏（与列表同左边界），否则仍是那条横跨底部的单栏
         int statusX = statusRight ? listLeft() : PAD;
         for (int i = 0; i < lines.size(); i++) {
             int y = height - 38 - (lines.size() - 1 - i) * LINE_H;
@@ -796,8 +796,8 @@ public class SpeakerScreen extends GuiScreen {
     /**
      * 标题：用方块自己的名字（颂美铃 / 讲解石），拿不到才用通用标题。
      *
-     * <p>以前固定写 {@code gui.explainstone.title}（"讲解石"），右键颂美铃也显示"讲解石"——
-     * 两种方块共用一个界面，标题必须跟着方块走。
+     * <p>标题不能固定写 {@code gui.explainstone.title}（"讲解石"）：两种方块共用一个界面，
+     * 右键颂美铃也显示"讲解石"就错了，标题必须跟着方块走。
      */
     private String blockTitle() {
         if (mc != null && mc.world != null) {
@@ -831,6 +831,7 @@ public class SpeakerScreen extends GuiScreen {
 
     /** 上传界面关闭时回来，列表可能已经有新曲目了。 */
     void onUploadScreenClosed() {
+        // 刚传完文件：目录确实变了，这里值得强制问一次（与"打开界面"的按需刷新不同）
         ClientCatalog.requestRefresh();
         nextRefresh = 0L;
         refreshRows(true);

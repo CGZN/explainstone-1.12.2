@@ -9,8 +9,8 @@ import org.junit.Test;
 /**
  * 时间轴的不变量。核心那条：**暂停多久都不丢进度，续播回到同一位置**。
  *
- * <p>0.7.x 做不到这条（A1 不能 seek，暂停=停止），于是"暂停后再播回到曲首"被写进决策 M 当规则。
- * 0.8.0 改 A3 之后它变成必须守住的行为，所以用测试钉住，而不是靠验收时人肉听。
+ * <p>暂停若等于停止（不能 seek），"暂停后再播回到曲首"就只能是规则（决策 M）；换成可 seek 的
+ * 解码层之后它变成必须守住的行为，用测试钉住，不靠验收时人肉听。
  */
 public class PlaybackTimelineTest {
 
@@ -123,7 +123,7 @@ public class PlaybackTimelineTest {
         assertEquals(0L, timeline.elapsedAt(T0 - 500L));
     }
 
-    /** 进度不能超过时长（进度条越界是 0.7.0 的老 bug）。 */
+    /** 进度不能超过时长（进度条越界）。 */
     @Test
     public void elapsedNeverExceedsDuration() {
         PlaybackTimeline timeline = playing(T0, 10_000L);
@@ -217,8 +217,8 @@ public class PlaybackTimelineTest {
     /**
      * 恢复时进度超过已知时长 → 归零。
      *
-     * <p>0.8.19 的实测：删掉一首再塞一首，方块把上一首的进度带过来了，新歌一开口就是 1:00。
-     * 服务端修了来源（列表变更作废进度），这里再兜一次结果：**从结尾起播等于没声音**。
+     * <p>删掉一首再塞一首时，方块可能把上一首的进度带过来，新歌一开口就是 1:00。
+     * 服务端在来源上作废进度（列表变更），这里再兜一次结果：**从结尾起播等于没声音**。
      */
     @Test
     public void restoreDropsProgressBeyondDuration() {

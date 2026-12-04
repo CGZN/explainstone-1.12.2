@@ -1,20 +1,17 @@
-package com.ginka.explainstone.client.gui;
+package com.ginka.explainstone.logic;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
-import com.ginka.explainstone.logic.TrackNames;
-import com.ginka.explainstone.logic.TransferLimits;
-
 /**
- * 「本机这一首能不能传、传到哪一步了」——纯逻辑，不碰渲染。
+ * 「本机这一首能不能传、传到哪一步了」——纯逻辑，不碰渲染，**也不碰磁盘**。
  *
- * <p>上传界面每帧问一次 {@link #build}，所以这里只做判断、不读文件内容（大小取自
- * {@link File#length()}，名字走 {@link TrackNames#sanitize}）。五态就是界面上那五个词：
+ * <p>输入是 {@link LocalFile} 快照（由 {@code LocalMusicIndex} 在后台扫好），所以这里只做判断：
+ * 不 {@code isFile()}、不 {@code length()}。上传界面每 0.5 秒重建一次，这条路径上不该有任何系统调用。
  *
+ * <p>五态就是界面上那五个词：
  * <ul>
  *   <li>{@link State#UPLOADED} 已上传：**服务端目录里已经有这个名字**（服务端权威，不猜内容）；</li>
  *   <li>{@link State#UPLOADING} 上传中：正在传的就是这一首；</li>
@@ -40,7 +37,7 @@ public final class LocalTrackStatus {
         READY
     }
 
-    /** 一行：名字、字节数、状态、状态原因（BLOCKED 时是 {@code bad_name}/{@code empty}/{@code too_large}）。 */
+    /** 一行：名字、字节数、状态、状态原因（BLOCKED 时是 {@code not_ogg}/{@code bad_name}/{@code empty}/{@code too_large}）。 */
     public static final class Row {
 
         public final String name;
@@ -65,25 +62,25 @@ public final class LocalTrackStatus {
     }
 
     /**
-     * 把本机目录里的文件分成五行状态。
+     * 把本机目录的文件快照分成五行状态。
      *
-     * @param files        本机 {@code music/} 下的文件（可含非 .ogg，会被判 BLOCKED）
+     * @param files        本机 {@code music/} 的文件快照（可含非 .ogg，会被判 BLOCKED）
      * @param serverNames  服务端音频文件列表里的名字（{@code null} 视为"还不知道"，一律不判已上传）
      * @param uploadingName 正在上传的名字，没有就传 {@code null}
      * @param failedNames  本次会话里失败过的名字（用来区分"上传中"与"重传中"）
      */
-    public static List<Row> build(List<File> files, Set<String> serverNames,
+    public static List<Row> build(List<LocalFile> files, Set<String> serverNames,
                                   String uploadingName, Set<String> failedNames) {
         if (files == null || files.isEmpty()) {
             return Collections.emptyList();
         }
         List<Row> rows = new ArrayList<Row>(files.size());
-        for (File file : files) {
-            if (file == null || !file.isFile()) {
+        for (LocalFile file : files) {
+            if (file == null) {
                 continue;
             }
-            String raw = file.getName();
-            long size = file.length();
+            String raw = file.name();
+            long size = file.sizeBytes();
             if (raw == null || !raw.toLowerCase(java.util.Locale.ROOT).endsWith(".ogg")) {
                 rows.add(new Row(raw == null ? "?" : raw, size, State.BLOCKED, "not_ogg"));
                 continue;

@@ -23,7 +23,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  *       （决策 AQ）；"这一版不支持"或读盘失败都不能删玩家的歌。</li>
  * </ol>
  *
- * <p>名字保留 {@code Cache}：对使用者来说它就是"一张曲目摘要表"，取法与以前一样。
+ * <p>名字叫 {@code Cache}：对使用者来说它就是"一张曲目摘要表"。
  */
 @SideOnly(Side.CLIENT)
 public final class TrackAnalysisCache {

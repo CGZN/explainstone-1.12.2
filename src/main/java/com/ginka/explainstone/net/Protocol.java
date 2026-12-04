@@ -9,7 +9,7 @@ package com.ginka.explainstone.net;
  *
  * <p><b>版本号怎么用</b>：只在握手包里出现（{@link PacketClientHello} / {@link PacketServerHello}）。
  * 由它判定的"差异"只打日志、不主动断开——真正跨代联机在更早一步就被 FML 的
- * `acceptableRemoteVersions`（3.0.6 起 `[3.0.6,4.0.0)`）拒掉，根本到不了这里；能走到这里的，
+ * `acceptableRemoteVersions`（当前 `[3.1.9,4.0.0)`）拒掉，根本到不了这里；能走到这里的，
  * 已经是同一代内、字段都能读的客户端。
  */
 public final class Protocol {
@@ -21,9 +21,9 @@ public final class Protocol {
      * （读端一律用 {@code isReadable} 兜底，见 {@link PacketSpeakerState#fromBytes}）。
      * 握手包之前没有版本号，这个值从 1 起算。
      *
-     * <p><b>2</b>（3.0.6）：{@link PacketSpeakerState} 去掉整份名单，改为 {@code listVersion}
+     * <p><b>2</b>：{@link PacketSpeakerState} 去掉整份名单，改为 {@code listVersion}
      * + {@code trackCount}（名单走 {@link PacketSpeakerList}）；{@link PacketSpeakerAction}
-     * 的文本字段从 short 前缀改为 int 前缀。两者都让 3.0.5 及更早的读端错位。
+     * 的文本字段从 short 前缀改为 int 前缀。这两处都会让旧读端错位，所以升到 2。
      */
     public static final int PROTOCOL_VERSION = 2;
 

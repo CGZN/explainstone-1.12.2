@@ -9,7 +9,7 @@ import org.junit.Test;
 /**
  * {@link SpeakerShape}：讲解石判定盒的数据与旋转方向。
  *
- * <p>这组用例锁的是 3.1.1 之后的口径：讲解石只有**一个**外形——
+ * <p>这组用例锁的口径：讲解石只有**一个**外形——
  * 能包住整个方块的最小轴对齐包围盒（朝北 x 3–13、y 0–12、z 4–13，单位 1/16 格）。
  *
  * <p>盒子由朝北那一份旋转出来，所以**旋转方向**是这里最要紧的不变量——
@@ -129,12 +129,12 @@ public class SpeakerShapeTest {
         assertNotSame(SpeakerShape.bounds(0), SpeakerShape.bounds(0));
     }
 
-    // ---- 朝向 → 圈数的映射（2.1.2 起的回归用例，一直有效） ----
+    // ---- 朝向 → 圈数的映射 ----
 
     /**
      * 朝向名 → 圈数，次序必须与 {@code blockstate} 的 {@code y} 一致（北 0 / 东 90 / 南 180 / 西 270）。
      *
-     * <p>这条是 2.1.2 的回归用例：2.1.1 拿 {@code EnumFacing#getHorizontalIndex()} 当下标，
+     * <p>不能用 {@code EnumFacing#getHorizontalIndex()} 当下标：
      * 而它的次序是「南 0 / 西 1 / 北 2 / 东 3」，于是朝北的方块被套上 180° 的盒子，
      * 看上去"框整体往后退出去一截"。
      */

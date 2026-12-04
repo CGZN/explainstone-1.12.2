@@ -2,18 +2,18 @@ package com.ginka.explainstone.client.gui;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 import com.ginka.explainstone.client.ClientCatalog;
 import com.ginka.explainstone.client.ClientSetup;
+import com.ginka.explainstone.client.LocalMusicIndex;
 import com.ginka.explainstone.client.Uploader;
+import com.ginka.explainstone.logic.LocalFile;
+import com.ginka.explainstone.logic.LocalTrackStatus;
 import com.ginka.explainstone.media.Codec;
-import com.ginka.explainstone.media.OggCodec;
 
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -23,7 +23,7 @@ import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
 /**
- * **上传界面（0.12.0）**：本机 {@code music/} 里每一首的去向，一行一个状态。
+ * **上传界面**：本机 {@code music/} 里每一首的去向，一行一个状态。
  *
  * <p>五个状态（判定全在 {@link LocalTrackStatus}，这里只画）：
  * <b>已上传</b>（服务端目录里已有这个名字）/ <b>上传中</b> / <b>重传中</b> / <b>不可上传</b>（附原因）/
@@ -35,7 +35,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * 目录里 → 也不传（防止 10 tick 的刷新间隔里点中刚传完的那一行）。
  *
  * <p>它单独成一页（而不是塞进主界面），因为主界面只该出现"服务端有的曲目"——两个列表混在一页里，
- * 又回到了 0.10.x「一页承担两种事实」的老路。
+ * 就成了「一页承担两种事实」。
  */
 @SideOnly(Side.CLIENT)
 public class UploadScreen extends GuiScreen {
@@ -47,13 +47,13 @@ public class UploadScreen extends GuiScreen {
     private static final int REFRESH_TICKS = 10;
     /** 顶部提示文字的第一行基线（标题在 8）。 */
     private static final int HINT_TOP = 20;
-    /** 折行后行与行的间距：与原来"hint 20 / 进度行 31"一致，所以单行时布局分毫不动。 */
+    /** 折行后行与行的间距：取 11 使 hint 一行时列表上沿 44、进度行 31，与既有布局一致。 */
     private static final int LINE_H = 11;
     /**
      * 低于这个尺寸就不再排版，只画一句「窗口太小」。
      *
-     * <p>1.1.6 只解决了"一行放不下就截断"，没解决"窗口小到什么都放不下"：GUI 窄下去时
-     * 折出来的行**更多**，高度又不够，于是提示直接画到标题与按钮上（实测 227×105 整页叠字）。
+     * <p>"一行放不下折行"只解决了横向：GUI 窄下去时折出来的行**更多**，高度又不够，于是提示
+     * 直接画到标题与按钮上（实测 227×105 整页叠字）。
      * 这里的口径是**停止显示**，不是继续挤：宽度不足两颗按钮、或 hint + 进度 + 至少一行列表 +
      * 状态行装不下，就只留一句提示。判定用当帧的文案（英文比中文长，可能同尺寸下中文放得下、英文放不下）。
      */
@@ -63,17 +63,12 @@ public class UploadScreen extends GuiScreen {
     private final SpeakerScreen parent;
     private final BlockPos pos;
     private final List<LocalTrackStatus.Row> rows = new ArrayList<LocalTrackStatus.Row>();
-    /** 名字 → 编码：列表刷新时读一次页头（8KB），不在每帧渲染里读盘。 */
-    private final java.util.Map<String, Codec> codecs = new java.util.HashMap<String, Codec>();
     /**
-     * 页头判定结果的跨刷新缓存（3.0.6）：名字 → 上次的（体积 + 修改时间 + 编码）。
+     * 名字 → 编码：**来自后台索引的快照**（{@link LocalMusicIndex}），这里只用来画「· Opus」。
      *
-     * <p>{@link #reload()} 每 0.5 秒跑一次，以前每次都把所有 .ogg 的页头重读一遍——
-     * 一页几十首就是几十次开文件。只有体积或修改时间变了的才重读；玩家拖进新文件、
-     * 或替换同名文件都会改这两项，所以判定不会滞后。
+     * <p>页头读取与编码缓存都在索引线程里做，这一页不碰磁盘。
      */
-    private final java.util.Map<String, CodecInfo> codecCache =
-        new java.util.HashMap<String, CodecInfo>();
+    private final java.util.Map<String, Codec> codecs = new java.util.HashMap<String, Codec>();
     private final Set<String> failed = new HashSet<String>();
     private int scroll;
     private String status;
@@ -108,7 +103,8 @@ public class UploadScreen extends GuiScreen {
             I18n.format("gui.explainstone.ui.rescan")));
         buttonList.add(new GuiButton(BTN_BACK, width - PAD - 80, height - 26, 80, 20,
             I18n.format("gui.explainstone.ui.back")));
-        reload();
+        LocalMusicIndex.requestRefresh();
+        rebuildRows();
     }
 
     /**
@@ -146,37 +142,28 @@ public class UploadScreen extends GuiScreen {
         if (button.id == BTN_BACK) {
             mc.displayGuiScreen(parent);
         } else if (button.id == BTN_RESCAN) {
-            reload();
+            // 重扫在后台跑，这里立刻按手上这份快照重排一次；结果到了下一 tick 自然换掉
+            LocalMusicIndex.requestRefresh();
+            rebuildRows();
             setStatus(I18n.format("gui.explainstone.upload.rescanned",
                 String.valueOf(rows.size())));
         }
     }
 
-    private void reload() {
-        File dir = ClientSetup.musicDir;
-        File[] files = dir == null ? null : dir.listFiles();
-        List<File> list = new ArrayList<File>();
-        if (files != null) {
-            list.addAll(Arrays.asList(files));
-            Collections.sort(list, new Comparator<File>() {
-                @Override
-                public int compare(File left, File right) {
-                    return left.getName().compareTo(right.getName());
-                }
-            });
-        }
+    /**
+     * 按后台索引的最新快照重排列表（**不落盘**）。
+     *
+     * <p>目录扫描与编码判定在 {@link LocalMusicIndex} 的线程里做；这里只是把快照拼成五行状态，
+     * 几十行也只是一次内存遍历。所以 0.5 秒重建一次不再有任何系统调用。
+     */
+    private void rebuildRows() {
+        List<LocalFile> entries = LocalMusicIndex.entries();
         codecs.clear();
-        for (File file : list) {
-            // 只认 .ogg：判编码要读文件头，没必要为 .mp3 这类（注定被判 BLOCKED）也读一遍
-            String name = file.getName();
-            if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".ogg")) {
-                codecs.put(name, codecOf(file));
-            }
+        for (LocalFile entry : entries) {
+            codecs.put(entry.name(), entry.codec());
         }
-        // 已经不在目录里的名字别一直占着缓存（玩家删歌/改名会把条目留下来）
-        codecCache.keySet().retainAll(codecs.keySet());
         rows.clear();
-        rows.addAll(LocalTrackStatus.build(list,
+        rows.addAll(LocalTrackStatus.build(entries,
             ClientCatalog.isKnown() ? new HashSet<String>(ClientCatalog.names()) : null,
             Uploader.currentName(), failed));
         int maxScroll = Math.max(0, rows.size() - visibleRows());
@@ -186,48 +173,16 @@ public class UploadScreen extends GuiScreen {
     }
 
     /**
-     * 读这一首的编码，带缓存（见 {@link #codecCache}）。
-     *
-     * <p>键里带体积与修改时间：同名文件被替换时这两项一定变，判定跟着更新；
-     * 内容没变的文件不必每 0.5 秒重开一次。
-     */
-    private Codec codecOf(File file) {
-        String name = file.getName();
-        long size = file.length();
-        long modified = file.lastModified();
-        CodecInfo cached = codecCache.get(name);
-        if (cached != null && cached.size == size && cached.modified == modified) {
-            return cached.codec;
-        }
-        Codec detected = OggCodec.detect(file);
-        codecCache.put(name, new CodecInfo(size, modified, detected));
-        return detected;
-    }
-
-    /** 页头判定的一条缓存记录。 */
-    private static final class CodecInfo {
-        final long size;
-        final long modified;
-        final Codec codec;
-
-        CodecInfo(long size, long modified, Codec codec) {
-            this.size = size;
-            this.modified = modified;
-            this.codec = codec;
-        }
-    }
-
-    /**
      * 列表上沿：标题(8) + 折行后的 hint + 进度/排队行，再留 13 像素。
      *
-     * <p>**跟着 hint 的行数走**：hint 一行时是 44（与原布局逐像素相同），两行时是 55，三行 66。
-     * 以前这里是写死的 44，hint 被截断就是因为"只肯给它一行"——宽度不够时只能砍字。
+     * <p>**跟着 hint 的行数走**：hint 一行时是 44，两行时是 55，三行 66。写死成 44 的话，
+     * hint 折成两行就会压到列表上。
      */
     private int listTop() {
         return progressY() + 13;
     }
 
-    /** 进度 / 排队行：紧接在 hint 最后一行下面（hint 一行时正好是 31，与旧布局一致）。 */
+    /** 进度 / 排队行：紧接在 hint 最后一行下面（hint 一行时正好是 31）。 */
     private int progressY() {
         int lines = Math.max(1, hintLines().size());
         return HINT_TOP + lines * LINE_H;
@@ -237,8 +192,8 @@ public class UploadScreen extends GuiScreen {
      * 列表下沿：状态行在 {@code height-38}（占 9 像素）、按钮在 {@code height-26}，所以列表必须停在
      * {@code height-46} 之前；状态行折成多行时**整体向上长**，列表再让出对应的行高。
      *
-     * <p>以前列表一直画到 {@code height-34}、状态行画在 {@code height-12}——正好压在底部两个按钮上，
-     * 提示文字和按钮字叠在一起，谁也看不清（实测 H6 时就卡在这：点了不知道有没有生效）。
+     * <p>列表画到 {@code height-34}、状态行画在 {@code height-12} 就会正好压在底部两个按钮上，
+     * 提示文字和按钮字叠在一起，谁也看不清。
      */
     private int listBottom() {
         int lines = Math.max(1, statusLines().size());
@@ -297,7 +252,8 @@ public class UploadScreen extends GuiScreen {
         long now = mc.world == null ? 0L : mc.world.getTotalWorldTime();
         if (now >= nextRefresh) {
             nextRefresh = now + REFRESH_TICKS;
-            reload();
+            LocalMusicIndex.requestRefresh();
+            rebuildRows();
         }
     }
 
@@ -324,7 +280,8 @@ public class UploadScreen extends GuiScreen {
         // 目录已知但这一首已经在里面（行是 10 tick 前建的）：同样不发包
         if (ClientCatalog.contains(row.name)) {
             setStatus(I18n.format("gui.explainstone.upload.already", row.name));
-            reload();
+            LocalMusicIndex.requestRefresh();
+            rebuildRows();
             return;
         }
         File dir = ClientSetup.musicDir;
@@ -386,7 +343,7 @@ public class UploadScreen extends GuiScreen {
             return;
         }
         drawCenteredString(fontRenderer, I18n.format("gui.explainstone.upload.title"), width / 2, 8, 0xFFFFFF);
-        // 提示文字按宽度折行，**不再截断**：窄窗口下以前后半句直接消失（"已上传的行不重传"那半段），
+        // 提示文字按宽度折行，**不截断**：截断会让后半句（"已上传的行不重传"那半段）直接消失，
         // 玩家既看不到也没有别的途径知道。左边距与宽度都留 PAD，和状态行同一套口径
         List<String> hint = hintLines();
         for (int i = 0; i < hint.size(); i++) {
@@ -450,7 +407,7 @@ public class UploadScreen extends GuiScreen {
             int y = listTop() + i * ROW_H;
             fontRenderer.drawString(stateText(row), PAD + 2, y + 2, stateColor(row.state));
             String size = mib(row.size);
-            // 3.0.2：标出 Opus——2.1.2 及更早的客户端看不到这类曲目，上传者有权知道
+            // 标出 Opus：不会解码 Opus 的客户端看不到这类曲目，上传者有权知道
             if (codecs.get(row.name) == Codec.OPUS) {
                 size = size + " · Opus";
             }

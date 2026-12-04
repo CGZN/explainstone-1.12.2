@@ -30,7 +30,7 @@ public class TrackNamesTest {
         assertEquals("My Song (live) [1]'s.ogg", TrackNames.sanitize("My Song (live) [1]'s.ogg"));
     }
 
-    /** 0.7.0 用 ASCII 白名单，中文曲名会被静默丢弃（勾了不播、也不报错）。 */
+    /** 中文曲名必须放行：白名单式过滤会把它静默丢弃（勾了不播、也不报错）。 */
     @Test
     public void acceptsNonAsciiName() {
         assertEquals("中文歌名.ogg", TrackNames.sanitize("中文歌名.ogg"));

@@ -15,11 +15,11 @@ public final class Capability {
 
     /** 什么都不会（老客户端、或包太短读不到能力）。 */
     public static final int NONE = 0;
-    /** 能解 Opus（3.0.1 起）。**唯一会影响目录内容的能力位**。 */
+    /** 能解 Opus。**唯一会影响目录内容的能力位**。 */
     public static final int OPUS = 1;
 
     /**
-     * 3.0.2 客户端的自报值。
+     * 客户端的自报值。
      *
      * <p>解码能力是编译期就定死的（Concentus 摊在 jar 里，没有"运行时缺库"这回事），
      * 所以不需要再去问后端"你能解吗"——那只会让能力位随环境漂移，服务端更难判断。

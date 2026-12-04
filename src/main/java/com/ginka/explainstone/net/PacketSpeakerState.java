@@ -18,7 +18,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 /**
  * 服务端 → 客户端的**状态快照**。
  *
- * <p><b>为什么不用方块实体的 NBT 同步</b>（2026-11-26 实测）：0.8.7 的日志里出现过这样一幕——
+ * <p><b>为什么不用方块实体的 NBT 同步</b>：日志里出现过这样一幕——
  * 服务端刚打印完「播放 … 列表 73 首」，同一秒 Ticker 就看到 `state=STOPPED`，随后客户端也变成
  * 0 首。也就是说 `notifyBlockUpdate` → `getUpdateTag` → 客户端 `readFromNBT` 这条链路在某些时序下
  * 会把整份状态**重置**（列表、状态、时长一起没）。我们查不到那条链路内部到底被谁动了手，
@@ -31,16 +31,16 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  * 以及列表的**版本号与条数**。音量/范围/模式也放进来，是因为方块实体的 NBT 同步本身不可靠
  * （见下）——多人下每个客户端都读自己那份 TE 副本时，音量可能各端不同。
  *
- * <p><b>3.0.6 起列表不再随快照走</b>（{@link PacketSpeakerList}）：快照每次状态变化都广播，
+ * <p><b>列表不随快照走</b>（{@link PacketSpeakerList}）：快照每次状态变化都广播，
  * 而列表几乎不变；满编 256 首 × 128 字符能到 ~100 KB，跟着每一份快照重发既没有预算
  * （超过 32767 的包在 1.12.2 上就是"客户端列表缺一截"），也没必要。现在只带
  * {@code listVersion} + {@code trackCount}，客户端发现版本不同再单独拉。
  *
- * <p>0.8.18 补了 {@code current}：以前客户端只拿得到整份列表，只能假设"播的是第一首"，
- * 于是第 2 首以后 `/es status` 显示的曲名、以及 Esc 恢复时选的曲目都会错（决策 AC 要求
+ * <p>{@code current}：没有它的话，客户端只能假设"播的是第一首"，于是第 2 首以后
+ * `/es status` 显示的曲名、以及 Esc 恢复时选的曲目都会错（决策 AC 要求"连曲目名一起要"）。
  * "连曲目名一起要"）。
  *
- * <p>0.12.7 补了 {@code serverTick}（**发包瞬间的服务端世界时间**）。客户端拿它与"收到时的本设备
+ * <p>{@code serverTick}（**发包瞬间的服务端世界时间**）。
  * tick"相减，得到**这一包在路上花了多久**，再把起播点往前补这一段——否则客户端总是比服务端"晚出发"，
  * 曲末也就总是服务端先到（实测的"没播完就切"）。
  * 注意只做**限幅补偿**（0..20 tick）：两端世界时间可能差几百 tick（踩坑 37 的"晚加入 908 tick"），
@@ -66,7 +66,7 @@ public class PacketSpeakerState implements IMessage {
     /** 最后一个操作者（玩家名）。空串 = 不知道。**只用于显示**，不参与权限判定。 */
     private String operator = "";
     /**
-     * 列表版本（3.0.6）：列表每变一次由方块实体递增。客户端手上版本不同就去要
+     * 列表版本：列表每变一次由方块实体递增。客户端手上版本不同就去要
      * {@link PacketSpeakerList}，不再让快照兜着一整份名单。
      */
     private int listVersion;

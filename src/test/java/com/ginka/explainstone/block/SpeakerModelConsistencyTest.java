@@ -21,7 +21,7 @@ import org.junit.Test;
  *   <li>讲解石：四个变体共用几何母版 {@code models/block/speaker_base.json}，判定盒来自
  *       {@link SpeakerShape#singleBox(int)}。</li>
  *   <li>颂美铃：模型是 {@code models/block/songmelyn_block.json}，判定盒来自
- *       {@link SpeakerShape#wallBounds(int)}（3.1.5 收窄 10%、3.1.6 删铭牌时两者一起改，这里是那道闸）。</li>
+ *       {@link SpeakerShape#wallBounds(int)}（改颂美铃的宽 / 高 / 贴墙深度时两者一起改，这里是那道闸）。</li>
  * </ul>
  *
  * <p>做法是把**资源文件**里所有 element 的 {@code from}/{@code to} 解析出来求并集，
@@ -54,7 +54,7 @@ public class SpeakerModelConsistencyTest {
         assertBox("songmelyn_block", union(readResource(WALL_MODEL)), SpeakerShape.wallBounds(0));
     }
 
-    /** 颂美铃模型是两个 element（后板 / 前面板）——3.1.6 起正面那块凸出的铭牌已删。 */
+    /** 颂美铃模型是两个 element（后板 / 前面板）——正面凸出的铭牌已删。 */
     @Test
     public void songmelynModelHasTwoElements() throws IOException {
         assertEquals(2, countElements(readResource(WALL_MODEL)));
@@ -101,7 +101,7 @@ public class SpeakerModelConsistencyTest {
 
     private static String readResource(String path) throws IOException {
         InputStream in = SpeakerModelConsistencyTest.class.getClassLoader().getResourceAsStream(path);
-        // 找不到就当场失败。以前这里是 return null，调用方拿 null 去 matcher() 会抛 NPE，
+        // 找不到就当场失败：return null 的话，调用方拿 null 去 matcher() 只会抛 NPE，
         // 报错里只有一行 "NullPointerException"、没有路径，看着像解析逻辑坏了而不是资源没进 classpath。
         assertNotNull("测试 classpath 上找不到 " + path
             + "（processResources 是否漏掉了 src/main/resources？）", in);

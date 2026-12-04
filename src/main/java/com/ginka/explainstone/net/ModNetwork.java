@@ -28,7 +28,7 @@ public final class ModNetwork {
     private static final String CHANNEL_NAME = Explainstone.MODID;
     /** 客户端 → 服务端：界面上的所有操作。 */
     private static final int ID_SPEAKER_ACTION = 0;
-    /** 服务端 → 客户端的状态快照（0.8.8）。id 1 退役不复用，新通道从 2 开始。 */
+    /** 服务端 → 客户端的状态快照。id 1 已退役、不复用，所以从 2 开始。 */
     private static final int ID_SPEAKER_STATE = 2;
     /**
      * 客户端 → 服务端：要**按 id** 的文件的一片（b2）。id 7 是旧的"按名字要"，**已退役、不复用**。
@@ -37,7 +37,7 @@ public final class ModNetwork {
     /** 服务端 → 客户端：按 id 的文件的一片（b2）。id 8 同上，已退役。 */
     private static final int ID_FILE_CHUNK = 13;
     /**
-     * 9/10/11：上传三步（b3）。id 从 0.9.8 起占用，**不要再拿去干别的**。
+     * 9/10/11：上传三步（b3）。**这几个 id 已被占用，不要再拿去干别的**。
      * 语义分别是"收不收"、第 N 片、收尾；方向全是 C→S，回话另用 14。
      */
     private static final int ID_UPLOAD_QUERY = 9;
@@ -80,17 +80,17 @@ public final class ModNetwork {
      */
     private static final int ID_REJECTED = 23;
     /**
-     * 24：服务端 → 客户端的**方块曲目名单**（{@link PacketSpeakerList}，3.0.6）。
+     * 24：服务端 → 客户端的**方块曲目名单**（{@link PacketSpeakerList}）。
      *
-     * <p>为什么单独开一条：名单以前跟着状态快照走，而快照每次状态变化都广播，
-     * 满编能到 ~100 KB。现在快照只带版本号，名单按版本拉一次、按 24 KB 分批。
+     * <p>为什么单独开一条：名单若跟着状态快照走，每次状态变化都要重发一遍，满编能到 ~100 KB。
+     * 所以快照只带版本号，名单按版本拉一次、按 24 KB 分批。
      * 22 仍留给 §4.4「规划中」的 {@code NearbySnapshot}。
      */
     private static final int ID_SPEAKER_LIST = 24;
     /** 服务端 → 客户端：请打开讲解石界面。 */
     /**
-     * id 1 曾是 {@code PacketOpenSpeaker}（旧界面）。**已退役，不要复用**——
-     * 复用会让"旧客户端 + 新服务端"的错配从崩溃变成灵异（0.8.7 删除旧界面时保留这条注释）。
+     * id 1 是旧界面的 {@code PacketOpenSpeaker}，**已退役、不要复用**——
+     * 复用会让"旧客户端 + 新服务端"的错配从崩溃变成灵异。
      */
 
     private static SimpleNetworkWrapper channel;
@@ -104,14 +104,14 @@ public final class ModNetwork {
             ID_SPEAKER_ACTION, Side.SERVER);
         net.registerMessage(PacketSpeakerState.Handler.class, PacketSpeakerState.class,
             ID_SPEAKER_STATE, Side.CLIENT);
-        // 24：方块曲目名单（3.0.6）。与状态快照分开，按版本拉、按 24 KB 分批
+        // 24：方块曲目名单。与状态快照分开，按版本拉、按 24 KB 分批
         net.registerMessage(PacketSpeakerList.Handler.class, PacketSpeakerList.class,
             ID_SPEAKER_LIST, Side.CLIENT);
         net.registerMessage(PacketFileRequest.Handler.class, PacketFileRequest.class,
             ID_FILE_REQUEST, Side.SERVER);
         net.registerMessage(PacketFileChunk.Handler.class, PacketFileChunk.class,
             ID_FILE_CHUNK, Side.CLIENT);
-        // 音频文件列表的热更新。id 5/6 自 0.9.0 起占用，不要复用
+        // 音频文件列表的热更新。id 5/6 已被占用，不要复用
         net.registerMessage(PacketCatalogDigest.Handler.class, PacketCatalogDigest.class,
             ID_CATALOG_DIGEST, Side.CLIENT);
         net.registerMessage(PacketCatalogRequest.Handler.class, PacketCatalogRequest.class,
@@ -122,7 +122,7 @@ public final class ModNetwork {
             ID_OPEN_SPEAKER, Side.CLIENT);
         net.registerMessage(PacketPlaylistCommitted.Handler.class, PacketPlaylistCommitted.class,
             ID_PLAYLIST_COMMITTED, Side.CLIENT);
-        // b3：上传三步（C→S）+ 唯一一句回话（S→C）。9/10/11/14 自 0.9.8 起占用
+        // b3：上传三步（C→S）+ 唯一一句回话（S→C）。9/10/11/14 已被占用
         net.registerMessage(PacketUploadQuery.Handler.class, PacketUploadQuery.class,
             ID_UPLOAD_QUERY, Side.SERVER);
         net.registerMessage(PacketUploadChunk.Handler.class, PacketUploadChunk.class,

@@ -146,7 +146,7 @@ public final class CacheAll {
         if (verifying) {
             if (now - stageStart > VERIFY_TIMEOUT_TICKS) {
                 // 真卡住了（读盘/线程异常）：这一首既不算成功也不算失败，重排一次；
-                // 以前这里只 failed++ 就把名字丢了 —— 统计上是"失败"，实际是"没做"。
+                // 不能只 failed++ 就把名字丢掉：那样统计上是"失败"，实际是"没做"。
                 Log.warn("全部缓存：校验超时 name=" + current);
                 String stalled = current;
                 current = null;

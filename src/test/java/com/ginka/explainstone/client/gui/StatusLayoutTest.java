@@ -9,7 +9,7 @@ import org.junit.Test;
 /**
  * {@link StatusLayout} 的两件纯算术：状态行第一行落在哪、会不会压到左侧按钮列。
  *
- * <p>这组用例锁的是 1.1.9 修掉的那个 bug：GUI 高 222（也就是 {@code SpeakerScreen.MIN_H}，
+ * <p>这组用例锁的那个 bug：GUI 高 222（也就是 {@code SpeakerScreen.MIN_H}，
  * 界面能显示的最小高度）时，单行状态行的 y 是 184，而最下面那个按钮占 176–196——两段重合，
  * 表现为「正在播放…」压在按钮文字上。判据不是"看起来挤"，而是"顶边是否低于按钮下沿加余量"。
  */
@@ -40,7 +40,7 @@ public class StatusLayoutTest {
 
     @Test
     public void minimumHeightSingleLineHitsButtons() {
-        // 这就是 1.1.6 之后一直存在、1.1.9 修掉的那一档
+        // 最小高度下状态行会撞上按钮列的那一档
         assertTrue(StatusLayout.hitsButtons(222, 1));
     }
 
