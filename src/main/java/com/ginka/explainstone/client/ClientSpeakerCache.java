@@ -13,6 +13,7 @@ import com.ginka.explainstone.net.PacketSpeakerAction;
 import com.ginka.explainstone.net.PacketSpeakerList;
 import com.ginka.explainstone.net.PacketSpeakerState;
 import com.ginka.explainstone.playback.PlaybackState;
+import com.ginka.explainstone.playback.SnapshotClock;
 import com.ginka.explainstone.speaker.PlayMode;
 
 import com.ginka.explainstone.tile.SpeakerTileEntity;
@@ -34,7 +35,9 @@ import net.minecraft.world.World;
  * 同一版本在 {@link #LIST_RETRY_MS} 内不重复请求。
  *
  * <p>时间语义：快照里带的是"服务端发包那一刻的已播毫秒"。客户端拿到后以本设备时钟继续累加
- * （{@link #elapsedMs}），**不拿本设备时间去减服务端的锚点**（踩坑 37）。
+ * （{@link #elapsedMs}），**不拿本设备时间去减服务端的锚点**（踩坑 37）。累加从**锚点**起算，
+ * 不是从收到那一刻起算：起播前的准备期曲目还没出声，算进去就等于每首歌开头被吞掉一段
+ * （见 {@link SnapshotClock}）。
  *
  * <p>包还带"发包瞬间的服务端世界时间"（{@code serverTick}）。它与"收到时的本设备 tick"
  * 的差就是**这一包在路上花了多久**，起播时把这一段补上——否则客户端总比服务端晚出发，
@@ -62,8 +65,13 @@ public final class ClientSpeakerCache {
         private final long receivedAtTick;
         /** 这一包在路上的时间（tick），限幅 0..{@link #MAX_PACKET_AGE_TICKS}。 */
         private final long packetAgeTicks;
-        /** 收到这一刻离起播锚点还有多久（毫秒）；0 = 立刻可以建源（决策 BI ②）。 */
-        private final long msUntilStartAtReceive;
+        /**
+         * 这一轮起播的准备期（毫秒）：锚点比发包时刻晚多久；0 = 发的时候就已经在播（决策 BI ②）。
+         *
+         * <p>准备期**不算已播**：那段时间曲目还没出声。进度要等过了锚点才开始走，
+         * 详见 {@link SnapshotClock}。
+         */
+        private final long startDelayMs;
         /** 收到时的墙上时间，只用于淘汰。 */
         private final long receivedAtWallClock;
 
@@ -77,28 +85,34 @@ public final class ClientSpeakerCache {
             this.volume = volume;
             this.audibleRange = audibleRange;
             this.mode = mode == null ? PlayMode.SEQUENCE : mode;
-            this.current = tracks == null || tracks.isEmpty()
-                ? 0 : Math.max(0, Math.min(current, tracks.size() - 1));
-            this.tracks = Collections.unmodifiableList(tracks);
+            List<String> safe = tracks == null ? Collections.<String>emptyList() : tracks;
+            this.current = safe.isEmpty()
+                ? 0 : Math.max(0, Math.min(current, safe.size() - 1));
+            // **拷一份**，不是引用：名单缓存里那张表在重拉 / 换版本时会先清空再逐批填回来，
+            // 直接引用的话，界面与引擎会看到"名单突然空了"（状态行显示「正在播放：—」），
+            // 引擎还会当成"没有可播曲目"把声源拆掉——听感就是卡一下再恢复。
+            this.tracks = Collections.unmodifiableList(new ArrayList<String>(safe));
             this.operator = operator == null ? "" : operator;
             this.receivedAtTick = receivedAtTick;
             long age = serverTick > 0L ? receivedAtTick - serverTick : 0L;
             this.packetAgeTicks = Math.max(0L, Math.min(MAX_PACKET_AGE_TICKS, age));
-            // 服务端把锚点放在"发包时刻 + 起播延迟"，减去包在路上那段，就是本设备还要等多久。
-            long untilAnchorTicks = anchorTick > 0L && serverTick > 0L ? anchorTick - serverTick : 0L;
-            long remainTicks = Math.max(0L,
-                Math.min(MAX_START_DELAY_TICKS, untilAnchorTicks - this.packetAgeTicks));
-            this.msUntilStartAtReceive = remainTicks * 50L;
+            this.startDelayMs = SnapshotClock.startDelayMs(anchorTick, serverTick,
+                MAX_START_DELAY_TICKS);
             this.receivedAtWallClock = System.currentTimeMillis();
         }
 
-        /** 现在播到哪（毫秒）：播放态在本设备时钟上继续走，其余状态冻结。 */
+        /**
+         * 现在播到哪（毫秒）：播放态在本设备时钟上继续走，其余状态冻结。
+         *
+         * <p>起播准备期（锚点在未来）那一段**不算已播**：曲目还没出声。少了这层扣除，
+         * 每首歌的起播点都会凭空多出准备期那么长，开头就被吞掉一段。
+         */
         public long elapsedMs(long nowTick) {
             if (state != PlaybackState.PLAYING) {
                 return elapsedMs;
             }
-            long deltaTicks = Math.max(0L, nowTick - receivedAtTick) + packetAgeTicks;
-            long value = elapsedMs + deltaTicks * 50L;
+            long sinceSend = (Math.max(0L, nowTick - receivedAtTick) + packetAgeTicks) * 50L;
+            long value = SnapshotClock.elapsedMs(elapsedMs, sinceSend, startDelayMs);
             return durationMs > 0L ? Math.min(value, durationMs) : value;
         }
 
@@ -109,11 +123,11 @@ public final class ClientSpeakerCache {
          * 谁先建好谁就先出声——所以统一按锚点排队，而不是"收到快照就播"。
          */
         public long msUntilStart(long nowTick) {
-            if (msUntilStartAtReceive <= 0L) {
+            if (startDelayMs <= 0L) {
                 return 0L;
             }
-            long passed = Math.max(0L, nowTick - receivedAtTick) * 50L;
-            return Math.max(0L, msUntilStartAtReceive - passed);
+            long sinceSend = (Math.max(0L, nowTick - receivedAtTick) + packetAgeTicks) * 50L;
+            return SnapshotClock.untilStartMs(startDelayMs, sinceSend);
         }
 
         /**
@@ -157,7 +171,7 @@ public final class ClientSpeakerCache {
             this.operator = base.operator;
             this.receivedAtTick = base.receivedAtTick;
             this.packetAgeTicks = base.packetAgeTicks;
-            this.msUntilStartAtReceive = base.msUntilStartAtReceive;
+            this.startDelayMs = base.startDelayMs;
             this.receivedAtWallClock = base.receivedAtWallClock;
         }
     }
@@ -167,13 +181,27 @@ public final class ClientSpeakerCache {
         int version;
         /** 服务端说一共有几首；-1 = 还没收到任何一批（此时不算"完整"，也就不会挡住请求）。 */
         int total = -1;
+        /** 正在拼的这一份（换版本 / 丢批时会整份清掉重来）。 */
         final List<String> names = new ArrayList<String>();
+        /**
+         * 最近一份**拼完整**的名单（这一版或上一版）。
+         *
+         * <p>为什么要留一份：一份名单是分批到的，重拉与换版本都会把 {@link #names} 先清空。
+         * 清空的这一小段里若把 {@link #names} 当名单用，界面会显示「正在播放：—」，
+         * 引擎拿不到曲目名就会把声源拆掉——等名单拼回来再重建，听感是"卡一下"。
+         */
+        List<String> lastComplete = Collections.<String>emptyList();
         /** 已经为哪个版本发过请求；{@code -1} = 没发过。 */
         int requestedVersion = -1;
         long requestedAtMs;
 
         boolean complete() {
             return total >= 0 && names.size() >= total;
+        }
+
+        /** 现在能拿来当"名单"用的那一份：拼完了就是新的，否则沿用上一份拼完整的。 */
+        List<String> usable() {
+            return complete() ? names : lastComplete;
         }
     }
 
@@ -230,9 +258,13 @@ public final class ClientSpeakerCache {
         BlockPos key = message.getPos().toImmutable();
         TrackList list = LISTS.get(key);
         if (list == null || list.version != message.version()) {
+            // 换版本时把上一份"能用的名单"带过来：新版本正在分批到达，这期间对外仍是旧名字。
+            // 不带的话，这一小段里快照就没有名单——界面「正在播放：—」，引擎也会拆源。
+            List<String> previous = list == null ? Collections.<String>emptyList() : list.usable();
             list = new TrackList();
             list.version = message.version();
             list.total = message.total();
+            list.lastComplete = previous;
             LISTS.put(key, list);
         }
         // 拼装规则在 TrackListAssembly（纯逻辑 + 单测）：offset 必须接在尾部，否则整份作废
@@ -249,9 +281,12 @@ public final class ClientSpeakerCache {
         list.names.clear();
         list.names.addAll(result.names());
         if (result.complete()) {
+            // 拼完整了才成为"可以对外用的那一份"：半份名单会把 current 夹到错误的序号上，
+            // 于是界面显示错名字、引擎以为换歌而重建声源
+            list.lastComplete = Collections.unmodifiableList(new ArrayList<String>(list.names));
             Snapshot current = CACHE.get(key);
             if (current != null) {
-                CACHE.put(key, current.withTracks(list.names));
+                CACHE.put(key, current.withTracks(list.lastComplete));
             }
         }
     }
@@ -259,14 +294,16 @@ public final class ClientSpeakerCache {
     /**
      * 手上这份名单能不能用。
      *
-     * <p>版本对上用新的；版本没对上但手上有旧的，**先沿用旧的**——换成空表会让
-     * {@code Snapshot.currentTrack()} 立刻变成 null，播放引擎会当成"没有可播曲目"而中断。
-     * 旧名单最多错一个网络来回（下一次 {@link PacketSpeakerList} 就到）。
+     * <p>**只给拼完整的那一份**：版本对不上、或者这一版还在分批到达时，沿用上一份拼完整的——
+     * 半份名单比没有更糟：{@code current} 会被夹进半份表里，播第 3 首却被算成第 1 首，
+     * 引擎据此判"换歌"、重建声源，听感就是每拉一次名单卡一下。
+     *
+     * <p>一份都没有（刚进服）时返回空表，界面显示"还没收到方块的状态"，引擎不进声源——
+     * 这正是"等第一份名单"的正常状态。
      */
     private static List<String> namesFor(BlockPos pos) {
         TrackList list = LISTS.get(pos);
-        // 版本对不上也先沿用旧名单（见上面的说明）：宁可显示错一个名字，也不让播放中断
-        return list == null ? Collections.<String>emptyList() : list.names;
+        return list == null ? Collections.<String>emptyList() : list.usable();
     }
 
     /** 版本不对就发一条 {@code REQUEST_LIST}；同一版本 2 秒内不重复发。 */

@@ -59,15 +59,15 @@ public final class ModNetwork {
     /**
      * 5 秒对账：20 = 客户端问"该在哪"，21 = 服务端回答权威进度。
      *
-     * <p>**20/21 自 0.13.0 起占用**，原规划给 `NearbySnapshot` 的 id 顺延到 22 起。
-     * 17 已退役、18/19 留给 1.0 之后的 `ClearDeleted` / `Blacklist`，都不要动。
+     * <p>**20/21 已被 5 秒对账占用**，原规划给 `NearbySnapshot` 的 id 因此顺延到 22 起。
+     * 17 已退役、18 不再使用、19 留给 1.0 之后的 `Blacklist`、27/28 是删除账本，都不要动。
      */
     private static final int ID_SYNC_REQUEST = 20;
     private static final int ID_SYNC_STATE = 21;
     /**
      * 登录握手：3 = 客户端报协议版本（C→S），4 = 服务端回协议版本 + OP 位 + 会话 id（S→C）。
      *
-     * <p>这两个 id 是 1.0 规划里最早预留的两个（见 PLAN §4.4「规划中」），**自 0.13.0 起占用**。
+     * <p>这两个 id 原本是 1.0 规划里最早预留的两个（见 PLAN §4.4「规划中」），现在归登录握手。
      * 它们只交换"我们是不是同一代"和"谁是管理员"，不参与任何数据同步。
      */
     private static final int ID_CLIENT_HELLO = 3;
@@ -87,6 +87,26 @@ public final class ModNetwork {
      * 22 仍留给 §4.4「规划中」的 {@code NearbySnapshot}。
      */
     private static final int ID_SPEAKER_LIST = 24;
+    /**
+     * 25：客户端 → 服务端的**管理动作**（{@link PacketAdminAction}）。
+     *
+     * <p>4.0 起权限骨架的唯一入口：包里只有"想做什么"与确认短码，等级由服务端按发送者现查。
+     * 26 留给同一条线里"服务端把管理结果推回界面"（现在的回话直接走聊天，不需要包）。
+     */
+    private static final int ID_ADMIN_ACTION = 25;
+    /**
+     * 27：服务端 → 客户端的**删除账本简表**（{@link PacketDeletedList}，只有 sha1）。
+     *
+     * <p>28：客户端 → 服务端"再给我一份"（{@link PacketDeletedRequest}）。
+     * 取 27/28 是因为 26 留给"管理结果推回界面"（同一条线，还没用上）、17/18/19 已退役或预留。
+     *
+     * <p>**这两条不能"纯追加了就不管"**：FML 收到没注册过的判别器会 {@code rejectHandshake}
+     * 直接断开（不是丢包）。所以它们只发给握手时确认支持的对面——客户端看
+     * {@link Protocol#FEATURE_DELETED_LIST} 才发 28，服务端只把 27 推给发过 28 的人。
+     * 协议号因此仍然不动（3）。
+     */
+    private static final int ID_DELETED_LIST = 27;
+    private static final int ID_DELETED_REQUEST = 28;
     /** 服务端 → 客户端：请打开讲解石界面。 */
     /**
      * id 1 是旧界面的 {@code PacketOpenSpeaker}，**已退役、不要复用**——
@@ -144,6 +164,14 @@ public final class ModNetwork {
         // 23：整包拒收的报告（动作包不合格时回一条，服务端什么都不改）
         net.registerMessage(PacketRejected.Handler.class, PacketRejected.class,
             ID_REJECTED, Side.CLIENT);
+        // 25：管理动作（C→S）。等级、二次确认、审计全在服务端 AdminService 里
+        net.registerMessage(PacketAdminAction.Handler.class, PacketAdminAction.class,
+            ID_ADMIN_ACTION, Side.SERVER);
+        // 27/28：删除账本简表（S→C）与"再给我一份"（C→S）。只有 sha1，10 秒一拍
+        net.registerMessage(PacketDeletedList.Handler.class, PacketDeletedList.class,
+            ID_DELETED_LIST, Side.CLIENT);
+        net.registerMessage(PacketDeletedRequest.Handler.class, PacketDeletedRequest.class,
+            ID_DELETED_REQUEST, Side.SERVER);
         channel = net;
     }
 

@@ -22,8 +22,8 @@ import net.minecraft.util.text.TextComponentString;
  *   <li>**每 2 秒看一眼目录快照**（{@link LocalMusicIndex} 在后台扫，这里只读内存）；
  *       不做文件监听——Windows 的目录监听在中文路径与网络盘上不可靠；</li>
  *   <li>**一轮只处理一个**：上传本来就只允许一个任务，多挑也只是排队，反而让"现在在传哪首"变模糊；</li>
- *   <li>**不判删除记录**：删除账本整体推迟到 1.0 之后，只要文件合格就传——
- *       "只要文件对，随便上传"（用户口径）。</li>
+ *   <li>**不预判删除账本**：命中账本的那首由 {@link Uploader} 的自动通道直接跳过、也不弹确认框
+ *       （决策 AV）——这里只负责"挑一个合格的文件交出去"。</li>
  *   <li>**本会话处理过的不再重试**（键 = 名字 + 大小 + mtime）：配额满、名字被占这类失败重试多少遍都一样，
  *       而反复重试会把聊天栏刷满。</li>
  * </ul>
@@ -41,7 +41,7 @@ public final class AutoUploader {
 
     private static long nextScanTick;
     /**
-     * 自己的 tick 计数，**不用 `world.getTotalWorldTime()`**（0.13.6 修）。
+     * 自己的 tick 计数，**不用 `world.getTotalWorldTime()`**。
      *
      * <p>原因是踩坑 38 的同一类：世界 tick 每换一个存档/维度就从 0 重来，而 {@link #nextScanTick}
      * 是静态的、跨世界不清。在旧存档玩到几万 tick 再进新存档，`now < nextScanTick` 会一直成立，
@@ -51,6 +51,20 @@ public final class AutoUploader {
     private static long tick;
 
     private AutoUploader() {
+    }
+
+    /**
+     * 把某个文件记成"本会话处理过"：手动上传（命令 / 上传页）在开始时调它。
+     *
+     * <p>不记的话，手动传完到客户端列表刷新之间有一小段空档，自动上传这轮扫描仍会把它挑中，
+     * 于是同一首被传第二遍——聊天栏多一条"开始上传"，服务端回一句"已经有这份内容"。
+     * 键与 {@link LocalFile#sessionKey()} 一致：名字 + 大小 + mtime。
+     */
+    static void markHandled(java.io.File file) {
+        if (file == null) {
+            return;
+        }
+        HANDLED.add(file.getName() + "|" + file.length() + "|" + file.lastModified());
     }
 
     /** 客户端每 tick 调一次（在 {@link Uploader#tick()} 之后）。 */
@@ -91,9 +105,10 @@ public final class AutoUploader {
                 HANDLED.add(key);
                 continue;
             }
-            // 直接交给 Uploader：校验、读盘、算哈希、分片都在那里（这里不预判删除账本）
+            // 直接交给 Uploader：校验、读盘、算哈希、分片都在那里（这里不预判账本，命中由它跳过）。
+            // 走 startAuto：自动挑中的不往聊天栏发话，失败原因进上传页的提示行
             HANDLED.add(key);
-            Uploader.start(file.file(), file.name());
+            Uploader.startAuto(file.file(), file.name());
             return;     // 一轮只处理一个
         }
     }

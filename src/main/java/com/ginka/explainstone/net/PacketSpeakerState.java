@@ -61,7 +61,7 @@ public class PacketSpeakerState implements IMessage {
     private byte mode;
     /** 发包瞬间的服务端世界时间（tick）。0 = 没带（旧包）。 */
     private long serverTick;
-    /** 时间轴锚点（服务端世界时间）。0.13 起带：客户端据此算"还要等多久才出声"（决策 BI ②）。 */
+    /** 时间轴锚点（服务端世界时间）：客户端据此算"还要等多久才出声"（决策 BI ②）。 */
     private long anchorTick;
     /** 最后一个操作者（玩家名）。空串 = 不知道。**只用于显示**，不参与权限判定。 */
     private String operator = "";

@@ -9,14 +9,18 @@ import java.util.Locale;
 
 import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.block.SpeakerBlock;
+import com.ginka.explainstone.client.ClientCatalog;
 import com.ginka.explainstone.client.TrackAnalysisCache;
 import com.ginka.explainstone.audio.TrackAnalysis;
 import com.ginka.explainstone.client.SpeakerPlayback;
+import com.ginka.explainstone.logic.AdminAction;
 import com.ginka.explainstone.logic.TrackNames;
+import com.ginka.explainstone.logic.TrackRef;
 import com.ginka.explainstone.media.CatalogFilter;
 import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.net.PacketAdminAction;
 import com.ginka.explainstone.net.PacketSpeakerAction;
 import com.ginka.explainstone.playback.PlaybackState;
 import com.ginka.explainstone.speaker.PlayMode;
@@ -52,8 +56,9 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
  *   /es target x y z      直接指定坐标
  *   /es list [页码]       音频文件列表（带编号）
  *   /es add 1 3           把编号 1、3 加进目标方块
+ *   /es add all           把全部音频文件加进目标方块（4.3.3 起；原 /es all）
  *   /es del 2             从列表里去掉编号 2
- *   /es all | /es none    全选 / 清空
+ *   /es none              清空目标方块的列表
  *   /es show              目标方块的列表（* = 当前）
  *   /es play | pause | stop
  *   /es vol 80 | range 32 | mode repeat
@@ -62,8 +67,14 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
  *   /es near              附近所有讲解石一览
  *   /es test C418.ogg     调试：本设备直放一个文件（不经过方块）
  *   /es upload C418.ogg   把本设备 music/ 里的文件上传到服务端（b3）
+ *   /es upload C418.ogg confirm  服务端删过这首时，确认后重传
+ *   /es server del <名字|sha1>   下架一首（仅管理员；sha1 可以是完整串或前 8 位）
  *   /es reload            重扫音频文件目录
  * </pre>
+ *
+ * <p><b>下架只有 {@code /es server del} 一条路</b>：它删的是服务端的两处文件 + 条目（谁那儿都
+ * 播不了），与 {@code /es del}（只改这块方块的列表）是两件事。顶级不再有 {@code /es delete}——
+ * 那条只差三个字母的别名曾让人以为"下架"与"移出方块"是同一件事。
  */
 public class CommandExplainstone implements ICommand {
 
@@ -114,14 +125,16 @@ public class CommandExplainstone implements ICommand {
                 cmdList(player, args);
                 return;
             case "add":
-                cmdEdit(player, args, true);
+                // 「全部加入」是 add 的一种实参（4.3.3 起）：/es add all，不再有顶级的 /es all
+                if (isAllArg(args)) {
+                    cmdSelectAll(player, true);
+                } else {
+                    cmdEdit(player, args, true);
+                }
                 return;
             case "del":
             case "remove":
                 cmdEdit(player, args, false);
-                return;
-            case "all":
-                cmdSelectAll(player, true);
                 return;
             case "none":
             case "clear":
@@ -172,16 +185,14 @@ public class CommandExplainstone implements ICommand {
             case "upload":
                 cmdUpload(player, args);
                 return;
+            case "server":
+            case "admin":
+                cmdServer(args);
+                return;
             case "reload":
-                TrackAnalysisCache.clear();
-                // 也清掉"服务端没有 / 失败冷却"这类记忆：服务端补了歌之后要能立刻重试
-                FileFetcher.clearState();
-                // 玩家可能刚手工换过缓存里的文件，允许再校验一遍（决策 AQ）
-                CacheVerifier.reset();
-                TrackLibrary.rescan();
-                // 也重新问一次服务端列表：管理员刚补的歌要能立刻看见
-                ClientCatalog.requestRefresh();
-                SpeakerPlayback.requestScan();
+                // 与界面的「全局同步」同一个动作（4.3.0）：命令与按钮都只调动作层，
+                // 免得两个入口给出不同的"刷新"含义（见 ClientRefresh）
+                ClientRefresh.forceAll();
                 reply(player, "msg.explainstone.reload.done",
                     String.valueOf(availableTracks().size()));
                 return;
@@ -191,6 +202,42 @@ public class CommandExplainstone implements ICommand {
     }
 
     // ------------------------------------------------------------------ 子命令
+
+    /**
+     * {@code /es server <动作> [短码]}：管理动作的玩家侧入口。
+     *
+     * <p>客户端**不判权限、不判动作做不做得了**，只把"想做什么"发出去：等级、二次确认、审计都在
+     * 服务端 {@code AdminService}。客户端能做的那点预检（动作名认不出来）只是省一个来回，不构成裁决。
+     */
+    private void cmdServer(String[] args) {
+        EntityPlayer player = Minecraft.getMinecraft().player;
+        if (args.length < 2) {
+            if (player != null) {
+                reply(player, "msg.explainstone.admin.usage_hint");
+            }
+            return;
+        }
+        AdminAction action = AdminAction.byId(args[1]);
+        if (action == null) {
+            if (player != null) {
+                // 带上认不出的那个词：只说"没有这个动作"而不说是什么，等于让玩家自己猜
+                reply(player, "msg.explainstone.admin.unknown_action", args[1]);
+            }
+            return;
+        }
+        // 动作名之后的词拼成一个参数：曲目名里可以有空格，按空格拆开会把 `my song.ogg` 截断
+        String target = args.length > 2
+            ? String.join(" ", Arrays.copyOfRange(args, 2, args.length))
+            : "";
+        // 缺参数的 delete 在本地就回用法：省一个来回，也不会让服务端把它当成"删空名字"
+        if (action == AdminAction.DELETE_TRACK && target.isEmpty()) {
+            if (player != null) {
+                reply(player, "msg.explainstone.admin.delete_usage");
+            }
+            return;
+        }
+        ModNetwork.sendToServer(new PacketAdminAction(action.id(), target));
+    }
 
     private void cmdTarget(EntityPlayer player, String[] args) {
         if (args.length >= 4) {
@@ -234,11 +281,19 @@ public class CommandExplainstone implements ICommand {
         int pages = (tracks.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE;
         int page = 1;
         if (args.length >= 2) {
+            int requested = 1;
             try {
-                page = Math.max(1, Math.min(pages, Integer.parseInt(args[1])));
+                requested = Integer.parseInt(args[1]);
             } catch (NumberFormatException ignored) {
-                page = 1;
+                requested = 1;
             }
+            if (requested > pages) {
+                // 越界不静默夹住：这是"必须知道一共几页"最要命的场合——敲大了既看不到内容，
+                // 又不知道为什么。先说清楚总页数，再显示最后一页
+                reply(player, "msg.explainstone.list.page_out_of_range",
+                    String.valueOf(pages), String.valueOf(requested));
+            }
+            page = Math.max(1, Math.min(pages, requested));
         }
         StringBuilder builder = new StringBuilder(ClientCatalog.isKnown()
             // 收到过服务端列表就把版本号亮出来：**这是判断"热重扫有没有生效"最快的一眼**
@@ -259,6 +314,11 @@ public class CommandExplainstone implements ICommand {
             }
             builder.append(name);
         }
+        if (pages > 1) {
+            // 页脚再报一次总页数：头一行会随聊天栏往上滚，翻页的人看到的常常只有末尾
+            builder.append('\n').append(I18n.format("msg.explainstone.list.footer",
+                String.valueOf(pages)));
+        }
         replyRaw(player, builder.toString());
     }
 
@@ -277,7 +337,12 @@ public class CommandExplainstone implements ICommand {
         for (int i = 1; i < args.length; i++) {
             String name = resolveName(library, args[i]);
             if (name == null) {
-                reply(player, "msg.explainstone.edit.not_found", args[i]);
+                // 一串 sha1 / `xxx.ogg` 走到这里，几乎一定是把 `del` 当成了"下架"：
+                // 回话要点明 del 只改方块，别让人以为服务端列表里真的没有这首
+                TrackRef ref = TrackRef.parse(args[i]);
+                reply(player, !add && ref != null && ref.isId()
+                    ? "msg.explainstone.edit.not_found_id"
+                    : "msg.explainstone.edit.not_found", args[i]);
                 continue;
             }
             if (add) {
@@ -310,6 +375,11 @@ public class CommandExplainstone implements ICommand {
         send(player, "tracks", PacketSpeakerAction.tracks(pos, ordered));
         reply(player, "msg.explainstone.edit.now", String.valueOf(ordered.size()));
         printShow(player, pos);
+    }
+
+    /** `/es add all` 的第二种实参：只有 add 认它，`/es del all` 照旧当名字查。 */
+    private static boolean isAllArg(String[] args) {
+        return args.length >= 2 && "all".equalsIgnoreCase(args[1]);
     }
 
     private void cmdSelectAll(EntityPlayer player, boolean selectAll) {
@@ -433,6 +503,9 @@ public class CommandExplainstone implements ICommand {
             reply(player, "msg.explainstone.upload.usage");
             return;
         }
+        // 末尾的 confirm 是"服务端删过这首，我确认要传回去"：由确认提示里那条可点的命令带过来。
+        // 不带它时先按删除账本比对，命中了只问一句、不发包（见 Uploader 的确认流程）。
+        boolean confirmed = args.length >= 3 && "confirm".equalsIgnoreCase(args[args.length - 1]);
         // 允许 `/es upload 歌名`（自动补 .ogg）与 `/es upload 歌名.ogg` 两种写法
         String name = args[1].toLowerCase(Locale.ROOT).endsWith(".ogg") ? args[1] : args[1] + ".ogg";
         // **先用同一套名字规则过一遍再拼路径**：`..` 与路径分隔符在这里就必须挡住，
@@ -442,7 +515,14 @@ public class CommandExplainstone implements ICommand {
             reply(player, "msg.explainstone.upload.bad_name", name);
             return;
         }
-        Uploader.start(new File(musicDir, name), name);
+        // 命令通道也用同一份账本镜像：起手先让它在后台更新一次，免得用的是十分钟前那份
+        DeletedMirror.request(false);
+        File file = new File(musicDir, name);
+        if (confirmed) {
+            Uploader.startConfirmed(file, name);
+        } else {
+            Uploader.start(file, name);
+        }
     }
 
     /**
@@ -817,9 +897,9 @@ public class CommandExplainstone implements ICommand {
     public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender,
                                           String[] args, BlockPos pos) {
         if (args.length == 1) {
-            return Arrays.asList("target", "list", "add", "del", "all", "none", "show", "play",
+            return Arrays.asList("target", "list", "add", "del", "none", "show", "play",
                 "pause", "stop", "vol", "range", "mode", "status", "query", "near",
-                "upload", "reload");
+                "upload", "reload", "server");
         }
         if (args.length == 2 && "upload".equalsIgnoreCase(args[0])) {
             // 补全本设备 music/ 里的 .ogg：文件名是上传时唯一要填的东西
@@ -835,8 +915,23 @@ public class CommandExplainstone implements ICommand {
             }
             return out;
         }
+        if (args.length == 2 && ("server".equalsIgnoreCase(args[0])
+            || "admin".equalsIgnoreCase(args[0]))) {
+            return Arrays.asList("whoami", "usage", "purge", "del", "delete");
+        }
+        if (args.length == 3 && ("server".equalsIgnoreCase(args[0])
+            || "admin".equalsIgnoreCase(args[0]))
+            && ("delete".equalsIgnoreCase(args[1]) || "del".equalsIgnoreCase(args[1]))) {
+            List<String> out = new ArrayList<String>(ClientCatalog.names());
+            Collections.sort(out, String.CASE_INSENSITIVE_ORDER);
+            return out;
+        }
         if (args.length >= 2 && ("add".equalsIgnoreCase(args[0]) || "del".equalsIgnoreCase(args[0]))) {
             List<String> out = new ArrayList<String>();
+            // 只有 add 认 "all"（4.3.3）——del 的 "all" 是一个曲目名，不该被当成关键字补全
+            if (args.length == 2 && "add".equalsIgnoreCase(args[0])) {
+                out.add("all");
+            }
             for (int i = 1; i <= availableTracks().size(); i++) {
                 out.add(String.valueOf(i));
             }

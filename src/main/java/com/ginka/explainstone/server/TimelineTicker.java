@@ -29,7 +29,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * 用 {@code getTotalWorldTime()} 而不是 {@code getWorldTime()}——后者会被 {@code /time set} 改。
  *
  * <p><b>时长从哪来</b>：客户端上报（它是唯一有音频文件的一端）。现在它落在
- * **`index.json` 的 `durationMs`**（曲目属性，重启不丢）而不是内存表——同曲多块时只有一块
+ * **`index.ndjson` 的 `durationMs`**（曲目属性，重启不丢）而不是内存表——同曲多块时只有一块
  * 收到过上报，其余方块靠这里从索引补齐，否则它们永远不换歌。
  */
 @Mod.EventBusSubscriber(modid = Explainstone.MODID)

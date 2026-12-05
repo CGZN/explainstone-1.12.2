@@ -9,7 +9,7 @@ package com.ginka.explainstone.net;
  *
  * <p><b>版本号怎么用</b>：只在握手包里出现（{@link PacketClientHello} / {@link PacketServerHello}）。
  * 由它判定的"差异"只打日志、不主动断开——真正跨代联机在更早一步就被 FML 的
- * `acceptableRemoteVersions`（当前 `[3.1.9,4.0.0)`）拒掉，根本到不了这里；能走到这里的，
+ * `acceptableRemoteVersions`（当前 `[4.0.0,5.0.0)`）拒掉，根本到不了这里；能走到这里的，
  * 已经是同一代内、字段都能读的客户端。
  */
 public final class Protocol {
@@ -19,13 +19,11 @@ public final class Protocol {
      *
      * <p>改动判据：**字段语义变了**才 +1（删字段、改单位、改枚举含义），纯追加字段不升
      * （读端一律用 {@code isReadable} 兜底，见 {@link PacketSpeakerState#fromBytes}）。
-     * 握手包之前没有版本号，这个值从 1 起算。
      *
-     * <p><b>2</b>：{@link PacketSpeakerState} 去掉整份名单，改为 {@code listVersion}
-     * + {@code trackCount}（名单走 {@link PacketSpeakerList}）；{@link PacketSpeakerAction}
-     * 的文本字段从 short 前缀改为 int 前缀。这两处都会让旧读端错位，所以升到 2。
+     * <p><b>3</b>：4.0 另起兼容线的标记（决策 BT）。字段语义本身没有变——升它是因为两代之间
+     * **不承诺互通**，需要一个能被握手日志区分开的界线；4.x 内不再升。
      */
-    public static final int PROTOCOL_VERSION = 2;
+    public static final int PROTOCOL_VERSION = 3;
 
     /** 没有全局会话：状态跟着方块走（当前唯一形态）。 */
     public static final int SESSION_NONE = 0;
@@ -36,6 +34,21 @@ public final class Protocol {
      * 这不是某一块方块。
      */
     public static final int SESSION_GLOBAL = -1;
+
+    /**
+     * 服务端能力位：**能下发删除账本简表**（id 27）并应答 id 28。
+     *
+     * <p>为什么要这么一位、而不是"纯追加所以老客户端只会丢包"：FML 收到**没有注册过**的判别器
+     * 不是丢包——{@code FMLIndexedMessageToMessageCodec} 抛异常，{@code FMLProxyPacket} 接住后
+     * 直接 {@code rejectHandshake}，对面看到的是
+     * "A fatal error has occurred, this connection is terminated"。所以 27/28
+     * **只许发给握手时确认支持的对面**：客户端看到这一位才发 28，服务端只把 27 推给要过的人。
+     * 于是老客户端进新服、新客户端进老服都只是"没有删过提示"，不会断线。
+     */
+    public static final int FEATURE_DELETED_LIST = 1;
+
+    /** 本服务端支持的全部能力位（写进 {@link PacketServerHello}）。 */
+    public static final int SERVER_FEATURES = FEATURE_DELETED_LIST;
 
     /** 入口来源：右键方块。 */
     public static final byte SOURCE_BLOCK = 0;

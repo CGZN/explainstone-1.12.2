@@ -25,14 +25,50 @@ public class PacketUploadQuery implements IMessage {
     private String id = "";
     private String name = "";
     private long totalBytes;
+    /**
+     * 客户端已经问过玩家"这首服务端删过，还传吗"，玩家说"传"。
+     *
+     * <p><b>追加字段</b>：老客户端的包里没有它，读不到就按 {@code false} 处理——
+     * 正是想要的保守默认（宁可多问一次，也不悄悄复活被删的歌）。反过来，新客户端发给
+     * 老服务端时多一个字节在包尾，老服务端的 {@code fromBytes} 读完三个字段就结束，不受影响。
+     */
+    private boolean confirmed;
+    /**
+     * 这一次询问的**关联标识**：服务端把它原样放进 {@link PacketUploadReply} 回来，客户端据此判断
+     * "这句回话是不是在说我现在这一首"。
+     *
+     * <p><b>为什么要有</b>（4.2.11）：回执原先没有任何关联字段，客户端只判"通道里有没有任务"。
+     * 于是 A 在等服务端受理时压过 10 秒被判超时、队列在同一 tick 接上 B 之后，A 的迟到回执会被
+     * 当成 B 的：{@code DONE} 把 B 记成"传成功"（一片都没发），{@code NAME_TAKEN} / {@code TOO_LARGE}
+     * 直接把 B 判死并显示 A 的理由。服务端会话是按玩家开的、超时 30 秒，迟到回执在结构上是常态。
+     *
+     * <p><b>0 的含义</b>：不认这个字段的对端。老客户端发的包没有它 → 0；新客户端发不出 0（从 1 起）。
+     * 客户端见到 0 就退回旧行为（只认当前任务）——跨版本互通时宁可偶发错配，也不能把老服务端的
+     * 所有回执全丢掉。
+     *
+     * <p><b>追加字段</b>，与 {@link #confirmed} 同一套：老服务端读完 {@code totalBytes} /
+     * {@code confirmed} 就结束，包尾多 4 个字节不影响它。
+     */
+    private int token;
 
     public PacketUploadQuery() {
     }
 
+    /** 老写法：未确认（服务端会按删除账本拦一次），也没有关联标识。 */
     public PacketUploadQuery(TrackId id, String name, long totalBytes) {
+        this(id, name, totalBytes, false, 0);
+    }
+
+    public PacketUploadQuery(TrackId id, String name, long totalBytes, boolean confirmed) {
+        this(id, name, totalBytes, confirmed, 0);
+    }
+
+    public PacketUploadQuery(TrackId id, String name, long totalBytes, boolean confirmed, int token) {
         this.id = id == null ? "" : id.hex();
         this.name = name == null ? "" : name;
         this.totalBytes = totalBytes;
+        this.confirmed = confirmed;
+        this.token = token;
     }
 
     /** 解析后的 id；形状不合法返回 null。 */
@@ -52,11 +88,26 @@ public class PacketUploadQuery implements IMessage {
         return totalBytes;
     }
 
+    /** 玩家是否已确认"删过也要传"。 */
+    public boolean confirmed() {
+        return confirmed;
+    }
+
+    /** 这条询问的关联标识；0 = 发这条包的对端不认这个字段（老客户端）。 */
+    public int token() {
+        return token;
+    }
+
     @Override
     public void fromBytes(ByteBuf buffer) {
         id = ByteBufUtils.readUTF8String(buffer);
         name = ByteBufUtils.readUTF8String(buffer);
         totalBytes = buffer.readLong();
+        // 追加字段：老客户端的请求没有它，读不到就当"没确认"
+        confirmed = buffer.isReadable(1) && buffer.readBoolean();
+        // 再一个追加字段：**读不满 4 字节就当 0**（老的 confirmed 之后就没有了）。只读一部分
+        // 长整型会让整个包解析失败——那比"没有关联标识"严重得多
+        token = buffer.isReadable(4) ? buffer.readInt() : 0;
     }
 
     @Override
@@ -64,6 +115,8 @@ public class PacketUploadQuery implements IMessage {
         ByteBufUtils.writeUTF8String(buffer, id);
         ByteBufUtils.writeUTF8String(buffer, name);
         buffer.writeLong(totalBytes);
+        buffer.writeBoolean(confirmed);
+        buffer.writeInt(token);
     }
 
     public static class Handler implements IMessageHandler<PacketUploadQuery, IMessage> {

@@ -5,10 +5,12 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.ginka.explainstone.audio.AudioBackend;
@@ -154,6 +156,20 @@ public final class SpeakerPlayback {
     /** 玩家在界面上点了按钮之后调一次：立刻重扫，不等 5 tick。 */
     public static void requestScan() {
         scanCooldown = 0;
+        // 新文件可能刚落进缓存或目录：那份"名字 → 文件"的记忆必须重算，
+        // 否则刚下完的歌要等到下一次目录重扫才被看见（最多 2 秒的空档）
+        clearFileMemo();
+    }
+
+    /**
+     * 立刻对账：把每个在播方块的"下一次对账"清零，下一 tick 就发 {@code PacketSyncRequest}。
+     *
+     * <p>平时靠 {@link #SYNC_INTERVAL_TICKS} 那个 5 秒周期（决策 W）；这里给「全局同步」一个
+     * 不用等的入口。只清排期——**不动流、不动进度**，要不要纠偏仍由 {@link #acceptSync} 按
+     * {@code SeekPlan} 判。没有在播的方块时什么也不会发。
+     */
+    public static void requestSyncNow() {
+        SYNC_NEXT_AT.clear();
     }
 
     // ------------------------------------------------------------------ 对外查询
@@ -270,6 +286,8 @@ public final class SpeakerPlayback {
         RESUME_PENDING.clear();
         SYNC_SEQ.clear();
         SYNC_NEXT_AT.clear();
+        // 断开/换服：曲目列表与缓存目录都可能换一套，"名字 → 文件"的记忆没有跨会话的意义
+        clearFileMemo();
         lastSyncWorld = new WeakReference<WorldClient>(null);
     }
 
@@ -453,9 +471,16 @@ public final class SpeakerPlayback {
             }
             String track = currentTrackOf(pos, speaker);
             if (track == null) {
-                // 快照和方块实体都没给出曲目：这是"没有可播的东西"，明确计数后跳过
-                skippedNoTrack++;
-                continue;
+                // 名字一时查不到（名单正在重拉、方块实体那份被重置）**不等于歌没了**：
+                // 这一块还在播，就把手上这一路留着。拆掉的话要等下一份名单回来才能重建，
+                // 中间那一段就是可听的空档。
+                Group playing = GROUPS.get(pos);
+                if (playing == null) {
+                    // 本来就没有声源，也确实没有可播的东西：明确计数后跳过
+                    skippedNoTrack++;
+                    continue;
+                }
+                track = playing.track;
             }
             if (trackFile(track) == null) {
                 // 本设备没有这首：向服务端要一份（多人下这首可能是别人放的）
@@ -719,7 +744,7 @@ public final class SpeakerPlayback {
             + " pos=" + group.pos + "）");
     }
 
-    /** 时长上报：服务端手上没有文件，曲末推进需要它（现由 index.json 提供）。 */
+    /** 时长上报：服务端手上没有文件，曲末推进需要它（现由 index.ndjson 提供）。 */
     private static void reportDurationIfNeeded(Group group) {
         if (group.reported || group.analysis == null) {
             return;
@@ -825,10 +850,48 @@ public final class SpeakerPlayback {
      *
      * <p>解析统一走 {@link TrackLibrary#fileOf}：缓存（{@code cache/<sha1>.ogg}）优先、本地曲源回落。
      * 引擎不再自己拼 {@code music/<name>}——两处各拼一份的话，下载到缓存里的歌引擎就看不见。
+     *
+     * <p><b>结果按曲目名记忆</b>：这条路径每 5 tick 对每块在播方块都要问一次，而
+     * {@code fileOf} 一次最多做四次 {@code isFile/length}。几十块方块一起播时那是每秒上百次
+     * stat，全压在客户端主线程上——机械盘或杀软扫描下足以变成听得到的顿挫。文件在哪不会
+     * 在一秒内变来变去，所以按 {@link TrackLibrary#resolution()} 作废：目录重扫、下载完成、
+     * {@code /es reload} 都会让它 +1，答案变了记忆自然重算。
      */
     private static File trackFile(String track) {
+        if (track == null) {
+            return null;
+        }
+        long resolution = TrackLibrary.resolution();
+        if (resolution != fileMemoResolution) {
+            clearFileMemo();
+            fileMemoResolution = resolution;
+        }
+        if (FILE_MEMO_MISSING.contains(track)) {
+            return null;
+        }
+        if (FILE_MEMO.containsKey(track)) {
+            return FILE_MEMO.get(track);
+        }
         File file = TrackLibrary.fileOf(track);
-        return file != null && file.isFile() ? file : null;
+        File resolved = file != null && file.isFile() ? file : null;
+        if (resolved == null) {
+            FILE_MEMO_MISSING.add(track);
+        } else {
+            FILE_MEMO.put(track, resolved);
+        }
+        return resolved;
+    }
+
+    /** 曲目名 → 文件 的记忆（只放"确认存在"的；不存在的另记一张集合，免得用 null 当值）。 */
+    private static final Map<String, File> FILE_MEMO = new HashMap<String, File>();
+    private static final Set<String> FILE_MEMO_MISSING = new HashSet<String>();
+    /** 建表时 {@link TrackLibrary#resolution()} 的值。 */
+    private static long fileMemoResolution = Long.MIN_VALUE;
+
+    private static void clearFileMemo() {
+        FILE_MEMO.clear();
+        FILE_MEMO_MISSING.clear();
+        fileMemoResolution = Long.MIN_VALUE;
     }
 
     // ------------------------------------------------------------------ 粒子

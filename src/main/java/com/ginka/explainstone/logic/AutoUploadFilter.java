@@ -3,7 +3,7 @@ package com.ginka.explainstone.logic;
 import java.util.Set;
 
 /**
- * **自动上传的入选判定**（0.10.12，纯逻辑、可单测）。
+ * **自动上传的入选判定**（纯逻辑、可单测）。
  *
  * <p>客户端投放口（`config/explainstone/music/`）出现新文件时，是否要自动传给服务端？判据只有四条，
  * 与 `/es upload` 手工上传时那道校验**同一套规则**（别让自动通道比手动通道宽松）：

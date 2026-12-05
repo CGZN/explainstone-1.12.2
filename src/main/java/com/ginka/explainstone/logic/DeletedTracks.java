@@ -7,7 +7,7 @@ import java.util.List;
 import com.ginka.explainstone.media.TrackId;
 
 /**
- * **被服务端删掉过的曲目记录**（决策 AJ 的补充，0.10.10）。
+ * **被服务端删掉过的曲目记录**（决策 AR）。
  *
  * <p>为什么要有：条目被摘掉之后，客户端手里那份草稿仍然指着那个名字（草稿只增不删，决策 AE）。
  * 玩家再提交时，服务端只会把这些名字当成"没这个文件"而已，界面上却看不出"它是被删的"还是
@@ -23,7 +23,7 @@ import com.ginka.explainstone.media.TrackId;
  * 名字只用来给人看（日志、排查），不参与任何判定。
  *
  * <p>上限 {@link #MAX_RECORDS}：这是**只增不减**的账本（重新登记时才会抹掉一条），不封顶的话
- * 反复删/传会把 `deleted.json` 与每客户端的同步包越养越大。超了丢最早的——记录只是提示，
+ * 反复删/传会把 `deleted.ndjson` 与每客户端的同步包越养越大。超了丢最早的——记录只是提示，
  * 不是法律档案。
  *
  * <p>纯逻辑（无 `net.minecraft`、无文件 IO），存盘在 {@code server.DeletedIndex}，单测见

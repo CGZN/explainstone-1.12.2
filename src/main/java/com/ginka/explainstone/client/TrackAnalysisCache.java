@@ -79,6 +79,18 @@ public final class TrackAnalysisCache {
         }
     }
 
+    /**
+     * 只作废一个曲目（**这一首的文件换了**，比如刚下载完、或刚判坏删掉）。
+     *
+     * <p>不要在这里用 {@link #clear()}：那是"整个目录都重扫了"的口径。批量下载时每下完一首
+     * 清一次全表，等于让所有在播曲目反复重新解码——峰值扫描是整首过一遍，很贵。
+     */
+    public static void invalidate(String track) {
+        if (analyzer != null) {
+            analyzer.invalidate(track);
+        }
+    }
+
     /** 只清失败标记（目录新增了曲目时允许重试），保留已有结果。 */
     public static void clearFailures() {
         if (analyzer != null) {

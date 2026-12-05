@@ -65,7 +65,7 @@ public class PacketSpeakerAction implements IMessage {
      * 服务端不解码（专用服不一定有 JOrbis），算不出播放长度。服务端拿到它就自己推进曲末（决策 N），
      * 不再听客户端说"该换歌了"。
      *
-     * <p>收到后先写进 {@code index.json} 的 {@code durationMs}（b4：曲目属性、重启不丢），
+     * <p>收到后先写进 {@code index.ndjson} 的 {@code durationMs}（b4：曲目属性、重启不丢），
      * 再由 {@code TimelineTicker} 分发给同一首曲目的每个方块——只写上报的那一个方块是不够的，
      * 其余方块永远不换歌。
      */
@@ -472,14 +472,14 @@ public class PacketSpeakerAction implements IMessage {
                     return;
                 }
                 // value 是客户端给的任意 int：`value * 50` 用 int 会溢出，溢出后的"看起来合法"的
-                // 数会被写进 index.json（重启不丢、还会广播给所有人）。先按 TE 的同一区间夹，再乘。
+                // 数会被写进 index.ndjson（重启不丢、还会广播给所有人）。先按 TE 的同一区间夹，再乘。
                 if (value < SpeakerTileEntity.DURATION_MIN_TICKS
                     || value > SpeakerTileEntity.DURATION_MAX_TICKS) {
                     Log.warn("时长被拒 pos=" + pos + " ticks=" + value
                         + " name=" + reporting);
                     break;
                 }
-                // 时长是曲目级属性：**写进 index.json**（b4，重启不丢），同曲的其它方块由
+                // 时长是曲目级属性：**写进 index.ndjson**（b4，重启不丢），同曲的其它方块由
                 // TimelineTicker 从索引补齐（否则只有被上报的那一块会换歌）。
                 // 本方块仍然直接写入时间轴：索引那条路要等下一次广播，而玩家现在就看着界面。
                 CatalogStore.reportDuration(reporting,

@@ -2,6 +2,7 @@ package com.ginka.explainstone.net;
 
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.server.AudioStore;
+import com.ginka.explainstone.server.ChunkBudget;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -73,7 +74,13 @@ public class PacketFileRequest implements IMessage {
                         ModNetwork.sendTo(player, PacketFileChunk.missing(message.rawId()));
                         return;
                     }
-                    // 读文件是阻塞 IO，但一次只读 28KB（且只在该玩家第一次需要这首时发生几次）
+                    // 读文件是阻塞 IO，而且**每一片都要读一次**（不是"只在该玩家第一次需要这首时"）。
+                    // 正常客户端一片一回、一台设备一个在途请求；改过的客户端可以按网络速度刷包，
+                    // 所以这里按玩家每 tick 限个数（见 ChunkBudget）。超额**静默丢弃**：
+                    // 回一句"没有"会让客户端把这首记成 60 秒内不存在，那是误伤
+                    if (!ChunkBudget.allowDownload(player.getUniqueID())) {
+                        return;
+                    }
                     AudioStore.send(player, id, message.index());
                 }
             });

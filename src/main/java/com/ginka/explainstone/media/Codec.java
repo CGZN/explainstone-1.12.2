@@ -33,7 +33,7 @@ public enum Codec {
     /**
      * 从持久化/日志里的名字解析，认不出返回 {@link #VORBIS}。
      *
-     * <p>缺省给 Vorbis 是刻意的：`index.json` 里没有 `codec` 字段的旧行全是 Vorbis 时代留下的，
+     * <p>缺省给 Vorbis 是刻意的：`index.ndjson` 里没有 `codec` 字段的旧行全是 Vorbis 时代留下的，
      * 而 Vorbis 是"谁都能播"的那一边——认错成 UNKNOWN 会让老曲目在日志里显得可疑，
      * 认错成 OPUS 则会把它们从 2.x 客户端眼前藏起来，那才是真事故。
      */

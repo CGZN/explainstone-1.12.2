@@ -1,0 +1,505 @@
+package com.ginka.explainstone.server;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import com.ginka.explainstone.Explainstone;
+import com.ginka.explainstone.logic.DropCapacity;
+import com.ginka.explainstone.logic.DropFormats;
+import com.ginka.explainstone.util.Log;
+
+/**
+ * 投放口（{@code config/explainstone/music/}）的容量：**统计、淘汰、拒收不合格文件、清空**。
+ *
+ * <p>边界写死在这里，理由见 PLAN §4.13 的 U3/U4/U6：
+ * <ul>
+ *   <li>统计与删除只认 {@code .ogg} 与它的半成品 {@code .ogg.copy}；别的文件（说明、备份、误放的
+ *       {@code .mp3}）**不计入投放口用量**——它们马上会被挪进 {@code rejected/}（见下一条）；</li>
+ *   <li>**格式错误的一律挪进 {@code rejected/}**（4.2.8）：投放口只收 `limit.json` 里
+ *       {@code dropFormats} 列出的扩展名（默认 {@code ogg}），别的文件（mp3 / flac / wav / 说明书 / 录像）
+ *       在下一轮扫描时挪走并记一行 WARN。判据是 {@code logic/DropFormats}，**不读文件头**——
+ *       每 2 秒给整个目录读一遍头是 IO 风暴，而"格式"这一层正是管理员在配置里看得见的东西；</li>
+ *   <li>**绝不碰 {@code store/}**：列表的真身在那里，删掉 {@code store/<sha1>.ogg} 等于悄悄下架
+ *       一首歌；投放口只是"还能重建实体"的原件副本（PLAN 决策 AF / AI）；</li>
+ *   <li>淘汰**只发生在超总量时**，且按 {@code index.ndjson} 的加入时间从最老的开始（判据在
+ *       {@link DropCapacity}，那里有单测）；</li>
+ *   <li>拒收区 {@code rejected/} 也有总量上限（默认 512 MiB）：它收"超过单文件上限"和"格式不对"
+ *       的两类失败品，不影响播放，但会一直涨。超了就把**最久以前被拒的**删掉——留下最近那几份，
+ *       人回头要找的多半是刚拷错的那一版（判据在 {@link DropCapacity#planReject}）。</li>
+ *   <li>**清空（{@link #purge()}）是两处一起**：{@code music/} 的受管原件 + {@code rejected/} 的全部
+ *       普通文件。失败品不影响播放、却会占着拒收区上限，管理员想腾地方时这两件事本来就是一件。
+ *       两处都不是列表真身，{@code store/} 一概不碰。</li>
+ * </ul>
+ *
+ * <p>为什么占用要现算而不是读索引：索引里的条目可能指向已经被删掉的原件，用它算出来的是
+ * "列表有多大"而不是"这个目录占了多大"。管理员问的是后者。
+ *
+ * <p><b>投放口是文件系统，拦不住写入</b>：管理员往目录里拷东西时模组收不到任何事件，只能在下一次
+ * 扫描（2 秒后）发现。所以这里的"拒收"一律是**事后处理**：超单文件的、格式不对的挪进 {@code rejected/}，
+ * 超总量的删掉最老的。
+ */
+public final class DropStore {
+
+    /** 被挪走的超大文件的落脚处：与 `music/` 并排，不会被扫描。 */
+    private static final String REJECT_DIR = "rejected";
+
+    /**
+     * 拒收区的检查间隔（次重扫）。150 × 2 秒 = 5 分钟。
+     *
+     * <p>拒收区只会在"有文件被拒收"时变大，而那条路已经在挪完之后当场收口；这个节拍只是兜住
+     * "管理员自己往 `rejected/` 里塞东西"这种我们收不到通知的情况。所以它慢一点没关系——
+     * 快起来的代价是每 2 秒对目录做一次 `listFiles()`。
+     */
+    private static final int REJECT_AUDIT_EVERY_SCANS = 150;
+
+    /** 距上次检查过了几次重扫（{@link #maybeEnforceRejectLimit()} 自己数）。 */
+    private static int rejectAuditCount;
+
+    /**
+     * "这个文件可能还在被拷贝"的判定窗口：mtime 在这么多毫秒以内，就这一轮不碰它。
+     *
+     * <p>为什么要这道闸：管理员往 `music/` 里拖一个 40 MiB 的歌时，文件是**逐渐长大**的——
+     * 中间某一刻它已经超过单文件上限，若当场挪走，拷贝会写到一个消失的路径上（Linux）或直接失败
+     * （Windows），表现是"我拷进去的文件不见了"。
+     *
+     * <p>为什么不担心误保护：资源管理器拷贝会**保留源文件的修改时间**，拷完的文件 mtime 往往是
+     * 几天前，不会落在这个窗口里；刚生成的文件最多晚 5 秒被处理，不会有别的后果。
+     */
+    private static final long SETTLE_MS = 5000L;
+
+    /** 一次统计的结果。 */
+    public static final class Usage {
+        /** 文件数（{@code .ogg} + {@code .ogg.copy}）。 */
+        public final int files;
+        /** 总字节。 */
+        public final long bytes;
+        /** 总上限（字节），来自 {@link DropLimit}。 */
+        public final long limitBytes;
+
+        Usage(int files, long bytes, long limitBytes) {
+            this.files = files;
+            this.bytes = bytes;
+            this.limitBytes = limitBytes;
+        }
+
+        /** 已用 MiB，向下取整；提示语用。 */
+        public long mib() {
+            return bytes / (1024L * 1024L);
+        }
+
+        /** 上限 MiB，**向上取整**：1024 MiB 的配置显示成 1023 会让人以为被改过。 */
+        public long limitMib() {
+            return (limitBytes + (1024L * 1024L) - 1L) / (1024L * 1024L);
+        }
+
+        /** 还能用多少 MiB，向下取整；已超上限时是 0（不显示负数）。 */
+        public long freeMib() {
+            long left = limitBytes - bytes;
+            return left <= 0L ? 0L : left / (1024L * 1024L);
+        }
+    }
+
+    /** 一次淘汰的结果。 */
+    public static final class Eviction {
+        public static final Eviction NONE = new Eviction(0, 0L);
+
+        /** 删掉的文件数。 */
+        public final int files;
+        /** 释放的字节数。 */
+        public final long bytes;
+
+        Eviction(int files, long bytes) {
+            this.files = files;
+            this.bytes = bytes;
+        }
+    }
+
+    private DropStore() {
+    }
+
+    /** 现算占用；目录不存在或不可读时返回 0/0（不抛异常，命令不该因此失败）。 */
+    public static Usage usage() {
+        long limit = DropLimit.bytes();
+        File[] files = CatalogStore.musicDir().listFiles();
+        int count = 0;
+        long bytes = 0L;
+        if (files != null) {
+            for (File file : files) {
+                if (file.isFile() && isManaged(file.getName())) {
+                    count++;
+                    bytes += file.length();
+                }
+            }
+        }
+        return new Usage(count, bytes, limit);
+    }
+
+    /** 拒收区（`rejected/`）的落脚处；与 `music/`、`store/` 并排。 */
+    public static File rejectDir() {
+        return new File(modDir(), REJECT_DIR);
+    }
+
+    /**
+     * 拒收区占用（现算）。**所有普通文件都算**：4.2.8 起这里不只收 `.ogg`，
+     * 「格式不对」的 mp3 / flac / wav 也会被挪进来，只统计 `.ogg` 会让上限形同虚设。
+     *
+     * <p>目录不存在时返回 0/0（跟 {@link #usage()} 一样不抛异常）。
+     */
+    public static Usage rejectUsage() {
+        long limit = DropLimit.rejectBytes();
+        File[] files = rejectDir().listFiles();
+        int count = 0;
+        long bytes = 0L;
+        if (files != null) {
+            for (File file : files) {
+                if (file.isFile()) {
+                    count++;
+                    bytes += file.length();
+                }
+            }
+        }
+        return new Usage(count, bytes, limit);
+    }
+
+    /**
+     * 按自己的节拍检查拒收区上限（{@link #REJECT_AUDIT_EVERY_SCANS}）。由扫描节拍调用。
+     *
+     * <p>不直接每 2 秒查：那个目录里可能躺着几百份文件，`listFiles()` 不是免费的，而它**99% 的时间
+     * 都不变**。真的变了（又拒收了一份）时，{@link #rejectInvalid} 那边会当场收口。
+     */
+    public static void maybeEnforceRejectLimit() {
+        if (++rejectAuditCount % REJECT_AUDIT_EVERY_SCANS != 0) {
+            return;
+        }
+        enforceRejectLimit();
+    }
+
+    /** 服务端关停：把节拍归零（下一个世界从头数，行为固定）。 */
+    public static void reset() {
+        rejectAuditCount = 0;
+    }
+
+    /**
+     * 拒收区超上限时把**最久以前被拒的**挤掉。
+     *
+     * <p>与投放口淘汰用同一套 `plan`，但"老"的定义不同：拒收区的 `mtime` 被
+     * {@link #rejectInvalid} 盖成了"被拒收的时刻"，所以按它排序 = 按拒收先后。
+     * 留下的永远是最近拒的那几份——人回头要找的多半是刚拷错的那一版。
+     *
+     * <p>**只按"普通文件"筛选，不按扩展名**：4.2.8 起格式不对的 mp3 / flac 也在这里，
+     * 若还只认 `.ogg`，它们既不计入上限也不会被淘汰，`rejected/` 就会无限长。
+     * 代价是管理员自己塞进这个目录的文件同样计入上限、同样会被从旧的删起——这个目录本身
+     * 就是"隔离区"，不是给人存东西的。
+     *
+     * @return 删掉的文件数与释放的字节
+     */
+    public static synchronized Eviction enforceRejectLimit() {
+        long limit = DropLimit.rejectBytes();
+        File[] files = rejectDir().listFiles();
+        if (files == null) {
+            return Eviction.NONE;
+        }
+        List<DropCapacity.Item> items = new ArrayList<DropCapacity.Item>();
+        Map<String, File> byName = new HashMap<String, File>();
+        long total = 0L;
+        for (File file : files) {
+            if (!file.isFile()) {
+                continue;
+            }
+            long size = file.length();
+            items.add(new DropCapacity.Item(file.getName(), size, file.lastModified()));
+            byName.put(file.getName(), file);
+            total += size;
+        }
+        List<String> doomed = DropCapacity.planReject(items, limit);
+        if (doomed.isEmpty()) {
+            if (total > limit) {
+                Log.warn("reject over limit but nothing evictable files=" + items.size()
+                    + " limit=" + limit);
+            }
+            return Eviction.NONE;
+        }
+        int removed = 0;
+        long freed = 0L;
+        for (String name : doomed) {
+            File file = byName.get(name);
+            if (file == null) {
+                continue;
+            }
+            long size = file.length();
+            if (file.delete()) {
+                removed++;
+                freed += size;
+                Log.warn("reject evict name=" + name + " bytes=" + size
+                    + " limit=" + limit + " (oldest rejection first)");
+            } else {
+                // 删不掉（权限 / 被杀毒软件占着）：不假装成功，下一轮再试
+                Log.warn("reject evict failed name=" + name + " bytes=" + size);
+            }
+        }
+        return new Eviction(removed, freed);
+    }
+
+    /**
+     * 把**不合格**的文件挪进 {@code rejected/}：格式不在名单里的（4.2.8）与超过单文件上限的（U4）。
+     *
+     * <p>**为什么不直接删**：这些文件不是"老"，是"不合格"——管理员可能只是拷错了码率或格式，
+     * 挪走之后还能自己看一眼；直接删掉就没人知道刚才那份哪去了。挪走同样能腾出容量。
+     *
+     * <p>两类判据一次遍历：格式先判（不看体积），再看是不是超过单文件上限。**正在拷贝的不动**
+     * （{@link #SETTLE_MS}）：否则会把半截文件挪走，留下一个写不进去的句柄。
+     *
+     * <p>`*.ogg.copy` 一律跳过：那是实体复制/上传的中间文件，不是投放内容；它通常只存在几十毫秒，
+     * 按"格式"判会把它当成一个没有扩展名的怪文件挪走。
+     *
+     * @param singleFileLimit 本服单文件上限（{@link DropCapacity#singleFileLimit}）
+     * @param formats         投放口认的格式（{@link DropLimit#formats}，已归一化）
+     * @return 挪走的文件数（0 = 没有不合格的）
+     */
+    public static int rejectInvalid(long singleFileLimit, List<String> formats) {
+        File[] files = CatalogStore.musicDir().listFiles();
+        if (files == null) {
+            return 0;
+        }
+        int moved = 0;
+        for (File file : files) {
+            if (!file.isFile()) {
+                continue;
+            }
+            String name = file.getName();
+            if (name.toLowerCase(Locale.ROOT).endsWith(CatalogStore.COPY_SUFFIX)) {
+                continue;
+            }
+            String reason;
+            long size = file.length();
+            if (!DropFormats.accepts(name, formats)) {
+                reason = "format";
+            } else if (size > singleFileLimit) {
+                reason = "oversize";
+            } else {
+                continue;
+            }
+            if (isSettling(file)) {
+                // 正在拷：这一轮不动它，拷完再看（否则会把半截文件挪走，留下一个写不进去的句柄）
+                continue;
+            }
+            // 字段名 ASCII、内容可读：这一行是管理员唯一能对上"我刚拷的那首去哪了"的线索
+            File target = rejectTarget(name);
+            File parent = target.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                Log.warn("drop reject dir create failed: " + parent);
+                continue;
+            }
+            try {
+                Files.move(file.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                // 把 mtime 盖成"被拒收的时刻"：拒收区的淘汰按它从旧到新（见 planReject）。
+                // 原件自带的 mtime 是"这首歌多老"，对"哪份失败品该先删"没有意义
+                target.setLastModified(System.currentTimeMillis());
+                moved++;
+                Log.warn("drop reject name=" + name + " bytes=" + size + " reason=" + reason
+                    + (reason.equals("oversize") ? " limit=" + singleFileLimit : "")
+                    + " moved-to=" + target.getAbsolutePath());
+            } catch (IOException e) {
+                // 挪不走（被占用）就留在原地：下次扫描再试，但一定要说出来
+                Log.error("drop reject move failed name=" + name + " reason=" + reason, e);
+            }
+        }
+        // 挪完当场收口：不这么做的话，一堆 40MiB 的失败品要等到 5 分钟后的节拍才被压回去
+        if (moved > 0) {
+            enforceRejectLimit();
+        }
+        return moved;
+    }
+
+    /**
+     * 超总量时把最老的挤掉（U3）。
+     *
+     * <p>顺序由 {@link DropCapacity#plan} 决定（加入时间，最老先走）。**只删 {@code .ogg}**：
+     * {@code .ogg.copy} 是正在写的半成品，删它等于把一次复制搞坏，而它通常只存在几十毫秒。
+     * 所以统计包含它（{@link #usage()}），淘汰不选它——真被半成品撑爆时日志会说"没有可淘汰的"。
+     *
+     * @return 删掉的文件数与释放的字节
+     */
+    public static synchronized Eviction enforceLimit() {
+        long limit = DropLimit.bytes();
+        File[] files = CatalogStore.musicDir().listFiles();
+        if (files == null) {
+            return Eviction.NONE;
+        }
+        List<DropCapacity.Item> items = new ArrayList<DropCapacity.Item>();
+        Map<String, File> byName = new HashMap<String, File>();
+        for (File file : files) {
+            if (!file.isFile() || !isOgg(file.getName())) {
+                continue;
+            }
+            if (isSettling(file)) {
+                // 同上：正在拷贝的文件大小还在变，此刻淘汰它等于把一次拷贝搞坏
+                continue;
+            }
+            long addedAt = CatalogStore.addedAtOfName(file.getName());
+            // -1 = 还没登记（刚拷进来、哈希还没轮到）：当它是最新的，不然"刚放进来就被挤掉"
+            items.add(new DropCapacity.Item(file.getName(), file.length(),
+                addedAt < 0L ? Long.MAX_VALUE : addedAt));
+            byName.put(file.getName(), file);
+        }
+        List<String> doomed = DropCapacity.plan(items, limit);
+        if (doomed.isEmpty()) {
+            if (DropCapacity.overLimit(items, limit)) {
+                Log.warn("drop over limit but nothing evictable files=" + items.size()
+                    + " limit=" + limit);
+            }
+            return Eviction.NONE;
+        }
+        int removed = 0;
+        long freed = 0L;
+        for (String name : doomed) {
+            File file = byName.get(name);
+            if (file == null) {
+                continue;
+            }
+            long size = file.length();
+            if (file.delete()) {
+                removed++;
+                freed += size;
+                Log.warn("drop evict name=" + name + " bytes=" + size
+                    + " limit=" + limit + " (oldest first; store/ untouched)");
+            } else {
+                // 删不掉（被播放器占着 / 权限）：不假装成功，下一轮还会再试
+                Log.warn("drop evict failed name=" + name + " bytes=" + size);
+            }
+        }
+        return new Eviction(removed, freed);
+    }
+
+    /** 一次清空的结果：两处分开记账，回话与审计都说得出"各删了几份"。 */
+    public static final class PurgeResult {
+        public static final PurgeResult NONE = new PurgeResult(0, 0L, 0, 0L);
+
+        /** 投放口删掉的文件数（受管的 `.ogg` / `.ogg.copy`）。 */
+        public final int files;
+        public final long bytes;
+        /** 拒收区删掉的文件数（全部普通文件）。 */
+        public final int rejectFiles;
+        public final long rejectBytes;
+
+        PurgeResult(int files, long bytes, int rejectFiles, long rejectBytes) {
+            this.files = files;
+            this.bytes = bytes;
+            this.rejectFiles = rejectFiles;
+            this.rejectBytes = rejectBytes;
+        }
+
+        /** 两处一份都没删掉（目录本来就空，或全都删不动）。 */
+        public boolean clearedNothing() {
+            return files <= 0 && rejectFiles <= 0;
+        }
+    }
+
+    /**
+     * 清空投放口**与拒收区**：{@code music/} 里受管的原件 + {@code rejected/} 里所有普通文件。
+     *
+     * <p><b>为什么拒收区也一起清</b>：{@code rejected/} 里放的全是"不合格"的失败品——超单文件上限的、
+     * 格式不在 {@code dropFormats} 里的（4.2.8）。它们不影响播放，但会一直占到拒收区上限（默认 512 MiB）
+     * 才被挤掉；管理员真正想腾地方时，"清投放口"与"清失败品"是同一个念头。
+     *
+     * <p>两处都不碰 {@code store/}，也都不是列表的真身：删掉之后重新拷一份原件就能重建，所以这条命令
+     * 仍然不需要二次确认码。
+     *
+     * <p>**拒收区删的是全部普通文件，不按扩展名筛**——4.2.8 起那里本就收 mp3 / flac / 说明书，
+     * 上限也按全部文件算（见 {@link #enforceRejectLimit}）。同理，管理员自己塞进去的文件也会被清掉：
+     * 那个目录是隔离区，不是给人存东西的。子目录不递归删除（不是我们放的东西，也不在统计口径里）。
+     *
+     * @return 两处各删掉多少；删不掉的各自留一行 WARN——"清空了"与"删了一半"必须能从返回值和日志里分开
+     */
+    public static synchronized PurgeResult purge() {
+        int files = 0;
+        long bytes = 0L;
+        File[] drop = CatalogStore.musicDir().listFiles();
+        if (drop != null) {
+            for (File file : drop) {
+                if (!file.isFile() || !isManaged(file.getName())) {
+                    continue;
+                }
+                long size = file.length();
+                if (file.delete()) {
+                    files++;
+                    bytes += size;
+                } else {
+                    Log.warn("drop purge failed name=" + file.getName() + " size=" + size);
+                }
+            }
+        }
+        int rejectFiles = 0;
+        long rejectBytes = 0L;
+        File[] rejects = rejectDir().listFiles();
+        if (rejects != null) {
+            for (File file : rejects) {
+                if (!file.isFile()) {
+                    continue;
+                }
+                long size = file.length();
+                if (file.delete()) {
+                    rejectFiles++;
+                    rejectBytes += size;
+                } else {
+                    Log.warn("reject purge failed name=" + file.getName() + " size=" + size);
+                }
+            }
+        }
+        if (files > 0 || rejectFiles > 0) {
+            // 字段名 ASCII：latest.log 是平台编码，中文 grep 不到
+            Log.info("purge done drop-files=" + files + " drop-bytes=" + bytes
+                + " reject-files=" + rejectFiles + " reject-bytes=" + rejectBytes
+                + " (store/ untouched)");
+        }
+        return new PurgeResult(files, bytes, rejectFiles, rejectBytes);
+    }
+
+    /** 这个文件最近还在被写吗（`mtime` 落在 {@link #SETTLE_MS} 窗口内）。 */
+    private static boolean isSettling(File file) {
+        long mtime = file.lastModified();
+        return mtime > 0L && System.currentTimeMillis() - mtime < SETTLE_MS;
+    }
+
+    /** 受管文件：{@code .ogg} 与上传/复制的半成品 {@code .ogg.copy}。 */
+    private static boolean isManaged(String name) {
+        if (name == null) {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".ogg") || lower.endsWith(".ogg.copy");
+    }
+
+    private static boolean isOgg(String name) {
+        return name != null && name.toLowerCase(Locale.ROOT).endsWith(".ogg");
+    }
+
+    /**
+     * 在 {@code rejected/} 里给这个名字找个落脚处；重名时加时间戳后缀。
+     *
+     * <p>不加后缀会覆盖上一次被拒的那份——管理员回头找时只剩一份，反而更难对上。
+     */
+    private static File rejectTarget(String name) {
+        File dir = rejectDir();
+        File target = new File(dir, name);
+        if (!target.exists()) {
+            return target;
+        }
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        return new File(dir, base + "-" + System.currentTimeMillis() + ext);
+    }
+
+    /** {@code config/explainstone/}；`music/`、`store/`、`rejected/` 都挂在它下面。 */
+    private static File modDir() {
+        return new File(Explainstone.configDir, Explainstone.MODID);
+    }
+}

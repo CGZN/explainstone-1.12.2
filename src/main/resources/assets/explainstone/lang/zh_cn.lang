@@ -5,7 +5,7 @@ tile.explainstone.diorite_speaker_block.name=闪长岩讲解石
 tile.explainstone.andesite_speaker_block.name=安山岩讲解石
 tile.explainstone.songmelyn_block.name=颂美铃
 
-# ---- 界面（服务端让开界面时客户端读这些；当前没有界面，键先留着） ----
+# ---- 界面（第一部分） ----
 gui.explainstone.title=讲解石
 gui.explainstone.status.playing=播放中
 gui.explainstone.status.paused=已暂停
@@ -29,7 +29,7 @@ gui.explainstone.status.cached=已缓存
 gui.explainstone.status.pending=未下载
 gui.explainstone.status.gone=已不在目录
 gui.explainstone.status.checking=检查中
-gui.explainstone.waiting_catalog=正在等待服务器下发音频文件列表…
+gui.explainstone.waiting_catalog=正在等待服务器下发音频文件列表……
 
 # ---- 聊天与提示（/es、方块右键、服务端回话；文案由客户端按自己的语言渲染） ----
 msg.explainstone.target.not_speaker=那里不是讲解石：%1$s
@@ -41,17 +41,20 @@ msg.explainstone.target.gone=目标方块不在了，重新 /es target
 msg.explainstone.target.gone_at=目标方块不在了：%1$s
 
 msg.explainstone.list.empty=音频文件列表是空的：%1$s
-msg.explainstone.list.header=音频文件列表 %1$s/%2$s（共 %3$s 首）：
-msg.explainstone.list.header_server=音频文件列表 %1$s/%2$s（共 %3$s 首 · 版本 %4$s）：
+msg.explainstone.list.header=音频文件列表 第 %1$s/%2$s 页（共 %3$s 首）：
+msg.explainstone.list.header_server=音频文件列表 第 %1$s/%2$s 页（共 %3$s 首 · 版本 %4$s）：
+msg.explainstone.list.footer=§8共 %1$s 页 · 翻页：/es list <页码>
+msg.explainstone.list.page_out_of_range=§e这份列表只有 %1$s 页（你要的是第 %2$s 页），已显示最后一页
 msg.explainstone.list.empty_server=音频文件列表是空的（服务端 config/explainstone/music/ 里还没有 .ogg）
 
-msg.explainstone.edit.usage_add=用法：/es add <编号|文件名> …
+msg.explainstone.edit.usage_add=用法：/es add <编号|文件名|all> …
 msg.explainstone.edit.usage_del=用法：/es del <编号|文件名> …
 msg.explainstone.edit.not_found=找不到相应音频文件：%1$s（先 /es list 看编号）
+msg.explainstone.edit.not_found_id=找不到相应音频文件：%1$s（/es del 只改方块的列表；要从服务端下架请用 /es server del）
 msg.explainstone.edit.unchanged=列表没有变化
 msg.explainstone.edit.now=列表现在 %1$s 首
 
-msg.explainstone.select.all=已全选 %1$s 首
+msg.explainstone.select.all=已把全部 %1$s 首加进列表
 msg.explainstone.select.cleared=已清空列表
 
 msg.explainstone.number.usage_volume=用法：/es vol <0-100>
@@ -59,14 +62,14 @@ msg.explainstone.number.usage_range=用法：/es range <8-48>
 msg.explainstone.number.not_int=要一个整数
 msg.explainstone.mode.usage=用法：/es mode <seq|repeat>
 
-msg.explainstone.show.empty=列表为空。用 /es add <编号> 添加，/es all 全选
+msg.explainstone.show.empty=列表为空。用 /es add <编号> 添加，/es add all 全部加入
 msg.explainstone.show.header=列表 %1$s 首（当前 = 「%2$s」）：
 
 msg.explainstone.status.line=%1$s 状态=%2$s 方块=%3$s 列表=%4$s 曲目=「%5$s」 进度=%6$s/%7$s 音量=%8$s 范围=%9$s 模式=%10$s 距离=%11$s
 msg.explainstone.status.device=本设备：%1$s（活动源 %2$s）
 msg.explainstone.status.device_position=本设备：%1$s，声源位置 %2$s（活动源 %3$s）
 msg.explainstone.status.snapshot_pending=§7[快照] 还没收到，已向服务端请求一次；再敲一次 /es status 即可
-msg.explainstone.status.list_empty=§e列表为空：先用 /es add <编号> 或 /es all 配几首
+msg.explainstone.status.list_empty=§e列表为空：先用 /es add <编号> 或 /es add all 配几首
 msg.explainstone.status.too_far=§e距离超过 %1$s 格，无法操作，走近一点
 msg.explainstone.status.duration_measured=§7时长已测出：%1$s，完整状态如下
 
@@ -77,7 +80,7 @@ msg.explainstone.near.line=%1$s %2$s 「%3$s」 音量 %4$s 本设备：%5$s
 
 msg.explainstone.send.sent=已发送 %1$s；两秒后 /es status 复核
 msg.explainstone.query.sent=已向服务端查询 %1$s；回复在聊天栏
-msg.explainstone.reload.done=已重新扫描音频文件目录（%1$s 首），缺失的音频文件会重新向服务端请求
+msg.explainstone.reload.done=已同步：重扫音频文件目录（%1$s 首）、重取列表与删除账本，在播的方块会立即对账
 
 msg.explainstone.audible.audible=出声
 msg.explainstone.audible.file_missing=本设备没有当前音频文件
@@ -92,15 +95,13 @@ msg.explainstone.audible.starting=正在起播
 
 
 # ---- 上传（/es upload） ----
-msg.explainstone.usage=/explainstone <target|list|add|del|all|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload>（可简写 /es）
-msg.explainstone.upload.usage=用法：/es upload <文件名>（从本设备的 config/explainstone/music/ 上传到服务端）
+msg.explainstone.usage=/explainstone <target|list|add|del|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload|server>（别名 /es）
+msg.explainstone.upload.usage=用法：/es upload <文件名> [confirm]（从本设备的 config/explainstone/music/ 上传到服务端；服务端删过的内容要带 confirm）
 msg.explainstone.upload.busy=已经有一份在上传：%1$s（等它结束再传下一首）
 msg.explainstone.upload.not_found=本设备没有这个音频文件：%1$s
 msg.explainstone.upload.bad_name=文件名无法使用：%1$s（只能是单层文件名、以 .ogg 结尾、不超过 128 字）
 msg.explainstone.upload.empty=这是个空文件，服务端不接收：%1$s
 msg.explainstone.upload.too_large=文件太大：%1$s，上限 %2$s MiB
-msg.explainstone.upload.started=开始上传：%1$s
-msg.explainstone.upload.done=上传完成：%1$s
 msg.explainstone.upload.read_failed=读不了这个文件：%1$s
 msg.explainstone.upload.timeout=上传超时：服务端未回应（看服务端日志 [Explainstone]）
 msg.explainstone.upload.duplicate=服务端已经有这份内容：%1$s（无需再传）
@@ -109,7 +110,7 @@ msg.explainstone.upload.name_taken=这个名字已被另一份内容占用（id 
 msg.explainstone.upload.quota_bytes=上传配额不足：传完会有 %1$s MiB，上限 %2$s MiB
 msg.explainstone.upload.quota_tracks=上传的音频文件数量已达上限：已有 %1$s 首，上限 %2$s 首
 msg.explainstone.upload.hash_mismatch=服务端复算的内容标识对不上：文件在上传过程中被改过？重新传一次
-msg.explainstone.upload.short=服务端只收到 %1$s/%2$s 字节（有片丢了），重新传一次
+msg.explainstone.upload.short=服务端只收到 %1$s/%2$s 字节。文件不完整，重新传一次
 msg.explainstone.upload.no_session=服务端没有这次上传（超时或已被新的一次顶掉）；重新 /es upload
 msg.explainstone.upload.io_error=服务端写盘失败（看服务端日志 [Explainstone]）
 msg.explainstone.upload.aborted=服务端中止了上传：%1$s
@@ -122,12 +123,18 @@ msg.explainstone.version_mismatch=§e[Explainstone] 客户端与服务端的模�
 msg.explainstone.status.codec=§7[Explainstone] 服务端目录 %1$s 首，其中 Opus %2$s 首（2.1.2 及更早的客户端看不到这些）
 msg.explainstone.server_status=§7[Explainstone·服务端] %1$s 状态=%2$s playing=%3$s 列表=%4$s 曲目=%5$s 进度=%6$s/%7$s 锚点=%8$s
 
-# ---- 0.12.0 简单界面 / 上传界面 ----
-gui.explainstone.ui.upload=上传…
-gui.explainstone.ui.back=返回
-# 1.1.9：底部按钮改成"打开本机 music 目录"，不再关闭界面（关闭只有 ESC）
-gui.explainstone.ui.add_local=添加音乐
-gui.explainstone.ui.rescan=重扫本地文件
+# ---- 界面（第二部分） ----
+# 左栏里的动作（两页共用同一套版式，文案集中在这一段）
+gui.explainstone.sidebar.refresh=全局同步
+gui.explainstone.sidebar.select_all=全选
+gui.explainstone.sidebar.select_none=清除选择
+gui.explainstone.sidebar.select_invert=反向选择
+gui.explainstone.sidebar.add_audio=新增音频文件
+gui.explainstone.sidebar.open_folder=打开文件夹
+gui.explainstone.sidebar.rescan=重新扫描本地歌曲
+gui.explainstone.sidebar.convert_site=打开格式转换网站
+gui.explainstone.sidebar.selected=已选 %1$s 首
+gui.explainstone.sidebar.refreshing=已请求同步。
 # 窗口小到放不下界面时唯一显示的一句（1.1.7 起：低于下限不再往外挤）
 gui.explainstone.window_too_small=窗口太小，请调大窗口或调小 GUI 缩放
 gui.explainstone.simple.committed=已提交：方块现在有 %1$s 首
@@ -135,34 +142,46 @@ gui.explainstone.simple.committed_play=已提交：方块现在有 %1$s 首，�
 gui.explainstone.simple.submitting=正在提交，等服务端确认…
 gui.explainstone.simple.submitting_play=正在提交并播放，等服务端确认…
 gui.explainstone.simple.submit_timeout=没等到服务端回执，这次提交可能没生效，稍后再试
-gui.explainstone.simple.empty=服务端还没有音频文件（先把 .ogg 放到服务端，或点「上传…」）
+gui.explainstone.simple.empty=服务端还没有音频文件（先把 .ogg 放到服务端，或点「新增音频文件」）
 gui.explainstone.simple.no_snapshot=还没收到方块的状态
 gui.explainstone.simple.by=§7（%1$s 操作）
 gui.explainstone.simple.line=正在播放：%1$s ｜ 已勾选 %2$s 首
-gui.explainstone.simple.local_opened=已打开本地音乐文件夹；把 .ogg 放进去后打开「上传…」即可看到
+gui.explainstone.upload.all=全部上传
 gui.explainstone.simple.local_failed=打不开文件管理器，请手动打开：%1$s
 gui.explainstone.upload.title=本机曲目（上传）
-gui.explainstone.upload.hint=点「可上传」的行开始上传（已上传的行不重传）；状态：已上传 / 上传中 / 重传中 / 不可上传 / 可上传
 gui.explainstone.upload.state.uploaded=已上传
 gui.explainstone.upload.state.uploading=上传中
 gui.explainstone.upload.state.retrying=重传中
+gui.explainstone.upload.state.queued=等待上传
 gui.explainstone.upload.state.blocked=不可上传
 gui.explainstone.upload.state.ready=可上传
 gui.explainstone.upload.blocked.bad_name=文件名不能用：%1$s
 gui.explainstone.upload.blocked.not_ogg=不是 .ogg：%1$s
 gui.explainstone.upload.blocked.empty=空文件：%1$s
-gui.explainstone.upload.blocked.too_large=超过 32 MiB：%1$s
+gui.explainstone.upload.blocked.too_large=超过单文件上限 %2$s MiB：%1$s
 gui.explainstone.upload.already=已上传，不能再次上传：%1$s
 gui.explainstone.upload.catalog_pending=尚未收到服务端的音频文件列表，请等待
 gui.explainstone.upload.in_progress=正在传这首：%1$s
+gui.explainstone.upload.in_queue=已在排队：%1$s（当前正在传：%2$s）
 gui.explainstone.upload.progress=正在上传：%1$s（%2$s%%）
 gui.explainstone.upload.progress_unknown=正在上传：%1$s
-gui.explainstone.upload.queued_line=排队中：%1$s
+gui.explainstone.upload.queued_line_n=排队中 %1$s 首
+gui.explainstone.upload.queue_suffix= · 排队 %1$s 首
 gui.explainstone.upload.idle=点「可上传」的行开始传
 gui.explainstone.upload.empty=本机 music/ 里没有 .ogg 文件
 gui.explainstone.upload.rescanned=重新扫描完成：%1$s 个文件
-msg.explainstone.upload.queued=已排队：%1$s（等当前这首传完）
-gui.explainstone.cache_all.not_ready=服务器的音频文件列表还没到，稍后再试
+gui.explainstone.upload.all_nothing=没有可上传的文件
+gui.explainstone.upload.all_started=已加入上传队列：%1$s 首
+gui.explainstone.upload.all_partly=已加入 %1$s 首，%2$s 首未能排队（配额不足或已在队列里）
+gui.explainstone.upload.folder_opened=已打开本地音乐文件夹；放进去之后按「重新扫描本地歌曲」
+gui.explainstone.upload.site_opened=已在浏览器打开格式转换网站
+gui.explainstone.upload.site_failed=打不开浏览器，请手动访问：%1$s
+msg.explainstone.upload.queued=已排队：%1$s（第 %2$s 位，当前正在传：%3$s）
+msg.explainstone.waiting_catalog=§7[Explainstone] 还没收到方块的列表，刚又问了一次，稍等再试
+msg.explainstone.upload.queue_bytes=%1$s 文件未加入队列：加上队列就超过个人配额（%2$s MiB）了，等队列传完再排
+msg.explainstone.upload.queue_tracks=%1$s 文件未加入队列：加上队列就超过个人配额（%2$s 首）了，等队列传完再排
+msg.explainstone.upload.queue_pruned=配额不足，已从队列移除 %1$s 首
+gui.explainstone.cache_all.not_ready=尚未收到服务器的音频文件列表，稍后再试
 gui.explainstone.cache_all.started=开始缓存：待下载 %1$s 首、待校验 %2$s 首
 gui.explainstone.cache_all.done=缓存完成：下载 %1$s 首、校验 %2$s 首、失败 %3$s 首
 msg.explainstone.reject.malformed=操作被服务端拒收：包内容不完整（%1$s）。方块没有被改动。
@@ -172,3 +191,28 @@ msg.explainstone.reject.too_many=操作被服务端拒收：勾选的曲目太�
 msg.explainstone.reject.bad_name=操作被服务端拒收：曲目名不合法（%1$s）。方块没有被改动。
 msg.explainstone.reject.empty_tracks=操作被服务端拒收：「提交并播放」至少要勾一首（实得 %1$s 首）。方块没有被改动。
 msg.explainstone.state.bad=收到一份畸形的方块状态快照，已整份丢弃（%1$s）；方块本身不受影响。
+msg.explainstone.admin.usage_hint=用法：/es server <whoami|usage|purge|del <曲目名|sha1>>（purge 同时清空投放口和拒收区）
+msg.explainstone.admin.unknown_action=没有这个管理动作：%1$s
+msg.explainstone.admin.not_implemented=这个管理动作还没实现：%1$s
+msg.explainstone.admin.denied=需要管理员权限（等级 %2$s 及以上），你当前的等级是 %1$s
+msg.explainstone.admin.whoami.op=你的管理等级是 %1$s / 4：可以执行管理动作
+msg.explainstone.admin.whoami.plain=你的管理等级是 %1$s / 4：可以查看占用，但不能改动服务端数据
+msg.explainstone.admin.usage=投放口有 %1$s 个文件，已用 %2$s / %3$s MiB（还能放 %4$s MiB）
+msg.explainstone.admin.usage_rejected=拒收区有 %1$s 个文件，已用 %2$s / %3$s MiB（还能放 %4$s MiB）
+msg.explainstone.admin.deleted=已下架：%1$s（释放 %2$s MiB，列表与两处文件都清掉了）
+msg.explainstone.admin.deleted_none=列表里没有这首：%1$s
+msg.explainstone.admin.deleted_ambiguous=这个 sha1 前缀对上了多首：%2$s（前缀 %1$s 不够唯一，请多给几位）
+msg.explainstone.admin.delete_usage=用法：/es server del <曲目名|sha1>（管理员；sha1 可只给前 8 位）
+msg.explainstone.admin.delete_failed=没能删掉 %1$s（文件可能正被占用，详情见服务端日志）；条目与文件都保留着，可以重试
+msg.explainstone.admin.purged=已删除 %1$s 个文件；列表与 store/ 未受影响
+msg.explainstone.admin.purged_both=已清空投放口 %1$s 份、拒收区 %2$s 份；列表与 store/ 未受影响
+msg.explainstone.admin.purged_none=投放口与拒收区都是空的，无需删除
+msg.explainstone.admin.purge_failed=所有文件均未删除（投放口原有 %1$s 份、拒收区原有 %2$s 份，文件可能正被占用），详情见服务端日志
+msg.explainstone.admin.failed=管理动作执行失败，详情见服务端日志
+gui.explainstone.upload.confirm.title=服务端删过这首
+gui.explainstone.upload.confirm.body=%1$s 曾被管理员下架。确认要把它传回服务端吗？传回后会重新登记。
+gui.explainstone.upload.confirm.yes=仍然上传
+gui.explainstone.upload.confirm.no=取消
+msg.explainstone.upload.deleted_confirm=服务端删过这首：%1$s。确认要传回去吗？
+msg.explainstone.upload.deleted_confirm_yes=[确认上传]
+msg.explainstone.upload.deleted_canceled=已取消上传：%1$s（服务端删过这首）

@@ -190,8 +190,9 @@ public final class CacheVerifier {
             complete(expected, result, false);
             return;
         }
-        // 解码失败标记与已算出的峰值/时长都基于旧内容，必须整表作废
-        TrackAnalysisCache.clear();
+        // 解码失败标记与已算出的峰值/时长都基于**这一首**的旧内容，只作废这一条就够了。
+        // 用整表作废（clear）的代价是别的在播曲目都要重新整文件解码——那不是这条路径该付的
+        TrackAnalysisCache.invalidate(track);
         SpeakerPlayback.requestScan();
         FileFetcher.refetch(track);
         complete(expected, result, false);

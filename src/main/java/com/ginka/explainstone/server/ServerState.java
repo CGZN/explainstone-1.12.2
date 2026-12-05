@@ -9,18 +9,20 @@ import com.ginka.explainstone.util.Log;
  * 类把整份运行时状态放在 {@code static} 字段里（1.12.2 没有 per-server 的实例化入口，Forge 也不
  * 提供"世界卸载"的钩子）。单人游戏退出存档再进另一个存档时，**进程、类、静态字段全都还是那一份**：
  * 目录索引指向上一个存档的 {@code config/explainstone/}，`loaded` 仍是 true，于是新世界既不读自己的
- * `index.json`、也不打那行 `catalog dir=`，列表里挂着一堆当前世界根本不存在的歌；上传会话还握着
+ * `index.ndjson`、也不打那行 `catalog dir=`，列表里挂着一堆当前世界根本不存在的歌；上传会话还握着
  * 已失效的 `.part` 句柄（Windows 上会让下一次上传直接 IO_ERROR）。
  *
  * <p><b>清哪些、为什么是这些</b>：
  * <ul>
  *   <li>{@link UploadStore#reset()} —— 先断文件句柄（它持着 {@code .part} 的 {@code FileOutputStream}）；</li>
  *   <li>{@link CatalogStore#reset()} —— 索引、名字/来源表、mtime 表、待哈希队列、删除账本；</li>
+ *   <li>{@link DropLimit#reset()} —— 投放口与拒收区上限的缓存（换存档后要重新读配置）；</li>
+ *   <li>{@link DropStore#reset()} —— 拒收区上限的检查节拍；</li>
  *   <li>{@link TimelineTicker#reset()} —— "这条提示已经打过"的标记；</li>
  *   <li>{@link CatalogTicker#reset()} —— 重扫节拍计数器。</li>
  * </ul>
  *
- * <p><b>不清哪些</b>：磁盘上的东西一概不动（`index.json`、`store/`、`music/`、`deleted.json` 都是
+ * <p><b>不清哪些</b>：磁盘上的东西一概不动（`index.ndjson`、`store/`、`music/`、`deleted.ndjson` 都是
  * 持久数据，下一次加载还会读回来）；方块实体里的播放状态也不动——它跟着世界存档走，世界卸载时
  * 由 Minecraft 自己写盘，这里插手只会把"没保存的进度"抹掉。
  *
@@ -45,8 +47,14 @@ public final class ServerState {
         } catch (RuntimeException e) {
             Log.error("server reset: catalog store failed", e);
         }
+        // 投放口上限是"每份配置一份"的缓存：换存档 / 换服之后要重新读盘，
+        // 否则上一个世界读到的上限会一直生效到进程结束
+        DropLimit.reset();
+        // 拒收区上限的检查节拍（它会一直数到 150 才查一次）
+        DropStore.reset();
         TimelineTicker.reset();
         CatalogTicker.reset();
+        DeletedSync.reset();
         Log.info("server state reset (stopping)");
     }
 }

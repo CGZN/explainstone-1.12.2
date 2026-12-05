@@ -3,12 +3,14 @@ package com.ginka.explainstone;
 import com.ginka.explainstone.client.ClientSetup;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.server.ServerState;
+import com.ginka.explainstone.server.command.CommandExplainstoneServer;
 
 import java.io.File;
 
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLServerStartingEvent;
 import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -29,25 +31,24 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 /*
  * `acceptableRemoteVersions` 是联机版本门槛在 Forge 侧的唯一落点：
  * 不写它时 FML 的默认校验要求客户端与服务端的**版本号逐字相同**，握手直接拒收
- * （聊天栏 "Server Mod rejections: Requires version 1.1.4 but client has 1.1.2."，连接断开）。
+ * （聊天栏 "Server Mod rejections: Requires version X but client has Y."，连接断开）。
  *
- * <p>当前取 `[3.1.9,4.0.0)`。下限由"两端必须一致的本地资源与判定"决定：颂美铃的正面是 11×15 的
- * 格子画（模型宽 11、高 15、底面贴地，判定盒 x 2.5–13.5 / y 0–15 / z 11.2–15.9），外观与碰撞箱
- * 都是**客户端本地**的资源与判定，两端不一致时同一个方块长得不一样、能点到的地方也不一样；
- * 与其"能连但看着不一样"，不如在握手阶段就明确拒掉。**凡改模型、贴图或判定盒，就把下限抬到
- * 当版。**
+ * <p>当前取 `[4.0.0,5.0.0)`：4.0 是另一条兼容线的起点（决策 BT），**与 3.x 双向都不通**，
+ * 两端必须一起升。下限由"两端必须一致的本地资源与判定"决定——外观、碰撞箱与选中框都是
+ * **客户端本地**的东西，两端不一致时同一个方块长得不一样、能点到的地方也不一样；与其"能连但
+ * 看着不一样"，不如在握手阶段就明确拒掉。**凡改模型、贴图或判定盒，就把下限抬到当版。**
  *
- * <p>区间左闭右开，**上限必须高于本版**（否则会把自己拒掉）；4.0.0 起按决策 BT 另开
- * `[4.0.0,5.0.0)`。这个范围由**客户端与服务端两侧各自的 jar** 提供，判定时两边都会检查。
+ * <p>区间左闭右开，**上限必须高于本版**（否则会把自己拒掉）。这个范围由**客户端与服务端两侧
+ * 各自的 jar** 提供，判定时两边都会检查。
  */
 @Mod(modid = Explainstone.MODID, name = Explainstone.NAME, version = Explainstone.VERSION,
-     acceptableRemoteVersions = "[3.1.9,4.0.0)",
+     acceptableRemoteVersions = "[4.0.0,5.0.0)",
      acceptedMinecraftVersions = "[1.12,1.13)")
 public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "3.2.5";
+    public static final String VERSION = "4.3.7";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";
@@ -73,10 +74,21 @@ public class Explainstone {
     }
 
     /**
+     * 服务端启动：注册管理命令。
+     *
+     * <p>只给控制台 / RCON / 命令方块用——装了本模组的玩家在聊天栏里敲 {@code /explainstone} 会先被
+     * 客户端命令拦住，玩家侧走 {@code /es server …} 的包通道。两条入口共用 {@code AdminService}。
+     */
+    @Mod.EventHandler
+    public void serverStarting(FMLServerStartingEvent event) {
+        event.registerServerCommand(new CommandExplainstoneServer());
+    }
+
+    /**
      * 服务端关停：清掉所有 {@code static} 运行时状态（见 {@link ServerState}）。
      *
      * <p>单人游戏退出存档时 IntegratedServer 也会走这个事件，所以"换存档后列表全是上一个存档的歌"
-     * 这类问题在这里收口。**只清内存，不动磁盘**——`index.json` / `store/` / `music/` 是持久数据。
+     * 这类问题在这里收口。**只清内存，不动磁盘**——`index.ndjson` / `store/` / `music/` 是持久数据。
      */
     @Mod.EventHandler
     public void serverStopping(FMLServerStoppingEvent event) {

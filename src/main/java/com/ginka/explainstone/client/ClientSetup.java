@@ -4,12 +4,15 @@ import java.io.File;
 
 import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.audio.openal.OpenAlBackend;
+import com.ginka.explainstone.client.gui.ConfirmScreen;
+import com.ginka.explainstone.client.gui.UploadScreen;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketClientHello;
 import com.ginka.explainstone.net.Protocol;
 import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
 import net.minecraftforge.client.ClientCommandHandler;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -99,6 +102,41 @@ public final class ClientSetup {
         }
     }
 
+    /**
+     * 需要玩家回答"这首服务端删过，还传吗"时弹一个确认框。
+     *
+     * <p>三条约束：
+     * <ul>
+     *   <li>**不抢已有界面**：玩家正开着背包/聊天/别的页时先不弹，等他关掉（待答状态会保留，
+     *       超时另算）——把游戏里的界面顶掉比晚两秒问更烦人；</li>
+     *   <li>上传页开着时就用它当父页：回答完回到这一页，行状态已经变了；</li>
+     *   <li>每 tick 都问一次 {@code confirmName()}，但同一个待答只弹一次——弹出来的那一帧
+     *       父页就不再是 null/UploadScreen，条件自然不成立。</li>
+     * </ul>
+     */
+    private static void maybeAskConfirm(Minecraft minecraft) {
+        final String name = Uploader.confirmName();
+        if (name == null) {
+            return;
+        }
+        GuiScreen current = minecraft.currentScreen;
+        if (current instanceof ConfirmScreen) {
+            return;
+        }
+        if (current != null && !(current instanceof UploadScreen)) {
+            return;
+        }
+        // 超时从"上屏"这一刻算：上面的两个 return 意味着框还没弹，那段等待不能算进 60 秒
+        Uploader.markConfirmShown();
+        minecraft.displayGuiScreen(ConfirmScreen.deletedContent(current, name,
+            new ConfirmScreen.Answer() {
+                @Override
+                public void onAnswer(boolean yes) {
+                    Uploader.answerConfirm(yes);
+                }
+            }));
+    }
+
     private static final class Ticker {
         @SubscribeEvent
         public void onClientTick(TickEvent.ClientTickEvent event) {
@@ -109,6 +147,8 @@ public final class ClientSetup {
                 // 上传任务：换世界/断线时作废，其余时候推进分片（b3）
                 if (Minecraft.getMinecraft().world == null || Minecraft.getMinecraft().player == null) {
                     Uploader.reset();
+                    // 删除账本只属于**当前这台服务器**：换服/回主菜单即作废（A 服删过不代表 B 服删过）
+                    DeletedMirror.reset();
                     // 换服/回主菜单时把上一个服的身份清掉，否则单人里的 OP 会带进别人的服
                     if (helloSent || ClientSession.isKnown()) {
                         helloSent = false;
@@ -122,8 +162,17 @@ public final class ClientSetup {
                             new PacketClientHello(Protocol.PROTOCOL_VERSION, Explainstone.VERSION));
                     }
                     Uploader.tick();
-                    // 投放口新文件自动上传（0.10.12）：一趟只处理一个，与手工上传共用同一条通道
+                    // 删除账本：**握手确认服务端会这个包之后才要**（见 ClientSession.accept）。
+                    // 这里只补一次"还没收到过"的兜底——那份请求万一丢了，2 秒节流内会再问一次，
+                    // 不会刷包，也不会对着老服务端乱发（request 内部会挡）
+                    if (DeletedMirror.version() < 0) {
+                        DeletedMirror.request(false);
+                    }
+                    // 投放口新文件自动上传：一趟只处理一个，与手工上传共用同一条通道
                     AutoUploader.tick();
+                    // "服务端删过这首"的确认框：在这里弹而不是在上传页里弹——
+                    // 玩家可能已经把上传页关掉去干别的了，那一首仍然等着他回答
+                    maybeAskConfirm(Minecraft.getMinecraft());
                 }
                 // 「全部缓存」：下载 / 体检各一步，断线时它自己会静默收摊
                 CacheAll.tick();

@@ -44,6 +44,14 @@ public final class TrackLibrary {
     private static volatile List<String> tracks = Collections.emptyList();
     private static volatile long lastCheckMs;
     private static volatile long lastModified = Long.MIN_VALUE;
+    /**
+     * 解析代次：目录重扫、换目录、缓存目录变化时 +1。
+     *
+     * <p>它只给"曲目名 → 本设备文件"的记忆表用（见 {@code SpeakerPlayback#trackFile}）：
+     * 那条路径每 5 tick 对每块在播方块都要问一次"文件还在不在"，每次都做 stat 的话，
+     * 几十块方块就是每秒上百次 stat 压在客户端主线程上。代次一变，记忆整表作废、重新问一次。
+     */
+    private static volatile long resolution;
 
     /** 目录扫描线程：{@code listFiles()} 在机械盘 / 网络盘上同样会卡，不能放主线程。 */
     private static final ExecutorService SCANNER = Executors.newSingleThreadExecutor(daemon("explainstone-scan"));
@@ -75,12 +83,20 @@ public final class TrackLibrary {
     public static void setMusicDir(File dir) {
         musicDir = dir;
         lastModified = Long.MIN_VALUE;
+        resolution++;
         PLAYABLE.clear();
         rescan();
     }
 
     public static void setCacheDir(File dir) {
         cacheDir = dir;
+        // 缓存目录换了，"哪一首在缓存里"的答案全变了
+        resolution++;
+    }
+
+    /** 解析代次：变了就说明"曲目名 → 文件"的答案可能不再是上次那个（见字段注释）。 */
+    public static long resolution() {
+        return resolution;
     }
 
     /** 下载缓存目录；没初始化时返回 null（调用方据此跳过缓存）。 */
@@ -288,7 +304,9 @@ public final class TrackLibrary {
         }
         Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
         tracks = Collections.unmodifiableList(names);
-        // 目录变了：旧的行状态可能把"刚下好的歌"记成未下载，整表作废让界面重新查
+        // 目录变了：旧的行状态可能把"刚下好的歌"记成未下载，整表作废让界面重新查；
+        // 解析代次一起涨，让引擎那份"名字 → 文件"的记忆也重算
+        resolution++;
         PLAYABLE.clear();
     }
 

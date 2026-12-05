@@ -9,8 +9,11 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 
+import com.ginka.explainstone.logic.DropCapacity;
+import com.ginka.explainstone.logic.SubmissionRule;
 import com.ginka.explainstone.logic.TrackNames;
 import com.ginka.explainstone.logic.TransferLimits;
+import com.ginka.explainstone.logic.UploadQuota;
 import com.ginka.explainstone.media.OggProbe;
 import com.ginka.explainstone.media.TrackCatalog;
 import com.ginka.explainstone.media.TrackEntry;
@@ -49,14 +52,19 @@ import net.minecraftforge.fml.common.FMLCommonHandler;
 public final class UploadStore {
 
     /**
-     * 单文件上限。**值只有一处**（{@link TransferLimits#MAX_TRACK_BYTES}，客户端上传前拿同一个数预检）：
-     * 超过就发不出去，收进来也没意义。
+     * 协议层面的单文件上限（{@link TransferLimits#MAX_TRACK_BYTES}）：客户端上传前拿同一个数预检。
+     *
+     * <p>服务端收片时判的是 {@link DropCapacity#singleFileLimit} = min(本值, 投放口总上限)：
+     * 管理员把投放口配得比 32 MiB 还小时，收下来也放不进去，不如在问答阶段就拒（U4）。
      */
     public static final long MAX_UPLOAD_BYTES = TransferLimits.MAX_TRACK_BYTES;
-    /** 每人累计上限。 */
-    public static final long PER_PLAYER_BYTES = 200L * 1024L * 1024L;
-    /** 每人曲目数上限。 */
-    public static final int PER_PLAYER_TRACKS = 50;
+    /**
+     * 每人累计上限。**数只有一处**（{@link UploadQuota#PER_PLAYER_BYTES}）：客户端排队的准入判定
+     * 也用这同一个值，否则"界面说能排队、服务端逐首拒收"。
+     */
+    public static final long PER_PLAYER_BYTES = UploadQuota.PER_PLAYER_BYTES;
+    /** 每人曲目数上限（{@link UploadQuota#PER_PLAYER_TRACKS}）。 */
+    public static final int PER_PLAYER_TRACKS = UploadQuota.PER_PLAYER_TRACKS;
     /** 多久没有新片就丢弃会话（tick）。30 秒：正常上传每 tick 都在推进，停顿这么久基本是断线了。 */
     private static final int SESSION_TIMEOUT_TICKS = 600;
     /**
@@ -71,13 +79,21 @@ public final class UploadStore {
         final UploadSession session;
         final UUID uuid;
         final String playerName;
+        /**
+         * 这次上传的关联标识，来自客户端那条 {@link PacketUploadQuery}（4.2.11）。
+         *
+         * <p>会话建立之后**所有**回执（受理 / 收片失败 / 收尾 / 超时）都带着它回去，
+         * 客户端据此丢掉"上一首的迟到回话"。0 表示对端是老客户端，照旧不校验。
+         */
+        final int token;
         long lastTick;
 
-        Job(UploadSession session, UUID uuid, String playerName, long now) {
+        Job(UploadSession session, UUID uuid, String playerName, long now, int token) {
             this.session = session;
             this.uuid = uuid;
             this.playerName = playerName;
             this.lastTick = now;
+            this.token = token;
         }
     }
 
@@ -167,7 +183,7 @@ public final class UploadStore {
             Log.warn("upload timeout name=" + job.session.name()
                 + " id=" + job.session.expected().shortHex() + " received="
                 + job.session.received() + "/" + job.session.totalBytes() + " by=" + job.playerName);
-            replyRaw(job.uuid, PacketUploadReply.NO_SESSION);
+            replyRaw(job.uuid, PacketUploadReply.NO_SESSION, job.token);
         }
     }
 
@@ -231,26 +247,39 @@ public final class UploadStore {
     public static synchronized void onQuery(EntityPlayerMP player, PacketUploadQuery message) {
         String playerName = player.getName();
         UUID uuid = player.getUniqueID();
+        // 这条询问的关联标识：**连拒绝也要带回去**。拒绝发生在会话建立之前，若不带上，
+        // 客户端就分不清这句"名字被占"是刚才那首的还是十秒前那首的（见 PacketUploadQuery#token）
+        int token = message.token();
+        // 一次询问要建一个 `.part` 文件、还要打一行 INFO。这条路没有限速的话，改过的客户端
+        // 一条包就能换一次小文件创建/删除 + 一行日志（见 ChunkBudget.QUERIES_PER_TICK）。
+        // **静默丢弃**：回任何一句都会让客户端立刻重问，反而更糟；它自己有超时路径
+        if (!ChunkBudget.allowQuery(uuid)) {
+            return;
+        }
 
         TrackId id = message.trackId();
         if (id == null) {
-            send(player, new PacketUploadReply(PacketUploadReply.BAD_NAME, message.rawId()));
+            send(player, new PacketUploadReply(PacketUploadReply.BAD_NAME, message.rawId()), token);
             return;
         }
         String name = message.trackName();
         String safe = TrackNames.sanitize(name);
         // 清洗后必须与原值完全相同：否则 `../x.ogg` 会被"清洗成"另一个合法名字，等于绕过检查
         if (safe == null || !safe.equals(name)) {
-            send(player, new PacketUploadReply(PacketUploadReply.BAD_NAME, name));
+            send(player, new PacketUploadReply(PacketUploadReply.BAD_NAME, name), token);
             return;
         }
         long total = message.totalBytes();
         if (total <= 0L) {
-            send(player, new PacketUploadReply(PacketUploadReply.EMPTY));
+            send(player, new PacketUploadReply(PacketUploadReply.EMPTY), token);
             return;
         }
-        if (total > MAX_UPLOAD_BYTES) {
-            send(player, new PacketUploadReply(PacketUploadReply.TOO_LARGE, MAX_UPLOAD_BYTES, 0L));
+        // 本服单文件上限 = min(协议 32 MiB, 投放口总上限)：管理员把总上限配得比 32 MiB 还小时，
+        // 收下来也放不进投放口，不如在这里就拒（U4：拒绝要给提交者看，回执里带服务端的真实上限）
+        long singleFileLimit = DropCapacity.singleFileLimit(DropLimit.bytes());
+        if (total > singleFileLimit) {
+            send(player, new PacketUploadReply(PacketUploadReply.TOO_LARGE, singleFileLimit, 0L),
+                token);
             return;
         }
 
@@ -260,7 +289,8 @@ public final class UploadStore {
         if (existing != null) {
             send(player, existing.name().equals(name)
                 ? new PacketUploadReply(PacketUploadReply.DUPLICATE, existing.name())
-                : new PacketUploadReply(PacketUploadReply.DUPLICATE_OTHER_NAME, existing.name()));
+                : new PacketUploadReply(PacketUploadReply.DUPLICATE_OTHER_NAME, existing.name()),
+                token);
             Log.debug("upload dup name=" + name + " id=" + id.shortHex()
                 + " existing=" + existing.name() + " by=" + playerName);
             return;
@@ -268,19 +298,29 @@ public final class UploadStore {
         // 名字被别的**内容**占着：玩家永远分不清播的是哪首，直接拒（决策 O）
         TrackId nameOwner = CatalogStore.idOf(name);
         if (nameOwner != null) {
-            send(player, new PacketUploadReply(PacketUploadReply.NAME_TAKEN, nameOwner.shortHex()));
+            send(player, new PacketUploadReply(PacketUploadReply.NAME_TAKEN,
+                nameOwner.shortHex()), token);
+            return;
+        }
+        // **删除账本的第二次比对**（服务端权威）：客户端传之前先用自己那份镜像问过玩家了，
+        // 但它可能落后 10 秒——刚删掉的那首，客户端还以为是"没上传过"。这里再拦一次，
+        // 拦下来不是拒绝，是"让客户端去问一句，然后把 confirmed 带回来"。
+        if (!message.confirmed() && CatalogStore.isDeleted(id)) {
+            send(player, new PacketUploadReply(PacketUploadReply.NEED_CONFIRM, name), token);
+            Log.debug("upload needs confirm name=" + name + " id=" + id.shortHex()
+                + " by=" + playerName);
             return;
         }
         long used = CatalogStore.uploadedBytesOf(uuid.toString());
         if (used + total > PER_PLAYER_BYTES) {
             send(player, new PacketUploadReply(PacketUploadReply.QUOTA_BYTES, used + total,
-                PER_PLAYER_BYTES));
+                PER_PLAYER_BYTES), token);
             return;
         }
         int count = CatalogStore.uploadedCountOf(uuid.toString());
         if (count >= PER_PLAYER_TRACKS) {
             send(player, new PacketUploadReply(PacketUploadReply.QUOTA_TRACKS, count,
-                PER_PLAYER_TRACKS));
+                PER_PLAYER_TRACKS), token);
             return;
         }
 
@@ -291,13 +331,13 @@ public final class UploadStore {
         }
         UploadSession session = new UploadSession(id, name, total, partFile(id, uuid));
         if (!session.begin()) {
-            send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR));
+            send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR), token);
             Log.error("upload begin failed id=" + id.shortHex()
                 + " part=" + partFile(id, uuid).getAbsolutePath());
             return;
         }
-        JOBS.put(uuid, new Job(session, uuid, playerName, tick));
-        send(player, new PacketUploadReply(PacketUploadReply.ACCEPT));
+        JOBS.put(uuid, new Job(session, uuid, playerName, tick, token));
+        send(player, new PacketUploadReply(PacketUploadReply.ACCEPT), token);
         Log.info("upload accept name=" + name + " id=" + id.shortHex()
             + " bytes=" + total + " chunks=" + session.chunkCount() + " by=" + playerName);
     }
@@ -315,6 +355,13 @@ public final class UploadStore {
             abort(player, job, "wrong-id");
             return;
         }
+        // 每片都会落一次盘，所以按玩家每 tick 限个数（见 ChunkBudget）。正常客户端自己按
+        // 4 片/tick 发，永远碰不到这个上限；改过的客户端按网络速度推，这条就是唯一的闸。
+        // 超额直接中止：留着会话只会让下一 tick 继续推，反复"推了又丢"更难排查
+        if (!ChunkBudget.allowUpload(uuid)) {
+            abort(player, job, "chunk-rate");
+            return;
+        }
         if (!job.session.accept(message.index(), message.data())) {
             abort(player, job, "chunk#" + message.index());
             return;
@@ -325,11 +372,26 @@ public final class UploadStore {
     /** 第三步：收尾。复核字节数与摘要，通过才落实体并登记。 */
     public static synchronized void onDone(EntityPlayerMP player, PacketUploadDone message) {
         UUID uuid = player.getUniqueID();
-        Job job = JOBS.remove(uuid);
+        Job job = JOBS.get(uuid);
         if (job == null) {
             warnNoSession(uuid, player, message.rawId());
             return;
         }
+        // **收尾必须对得上号**（4.2.11）：先看这条 Done 说的是不是当前这一份。
+        // 原先无条件 `JOBS.remove(uuid)`——上一首超时之后才到的 Done 会把**当前那一份**连会话带
+        // 残片一起收掉（finish 拿到 SHORT 就把 B 判死），而它自己那首早就没会话了。
+        // onChunk 一直有这个校验（错了就 abort），onDone 漏了。
+        TrackId claimed = message.trackId();
+        if (claimed == null || !claimed.equals(job.session.expected())) {
+            Log.warn("upload done for stale session id="
+                + (claimed == null ? message.rawId() : claimed.shortHex())
+                + " current=" + job.session.expected().shortHex()
+                + " name=" + job.session.name() + " by=" + job.playerName);
+            send(player, new PacketUploadReply(PacketUploadReply.NO_SESSION, message.rawId()),
+                job.token);
+            return;
+        }
+        JOBS.remove(uuid);
         TrackId id = job.session.expected();
         UploadSession.Result result = job.session.finish();
         if (result == UploadSession.Result.SHORT) {
@@ -337,17 +399,17 @@ public final class UploadStore {
             Log.warn("upload short id=" + id.shortHex()
                 + " by=" + job.playerName);
             send(player, new PacketUploadReply(PacketUploadReply.SHORT, job.session.received(),
-                job.session.totalBytes()));
+                job.session.totalBytes()), job.token);
             return;
         }
         if (result == UploadSession.Result.HASH_MISMATCH) {
             Log.warn("upload hash mismatch id=" + id.shortHex()
                 + " by=" + job.playerName);
-            send(player, new PacketUploadReply(PacketUploadReply.HASH_MISMATCH));
+            send(player, new PacketUploadReply(PacketUploadReply.HASH_MISMATCH), job.token);
             return;
         }
         if (result != UploadSession.Result.OK) {
-            send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR));
+            send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR), job.token);
             return;
         }
         // 最后一关：名字是 .ogg，内容也得像。只读 4 个字节——服务端没有解码器，也不需要。
@@ -356,10 +418,15 @@ public final class UploadStore {
             job.session.part().delete();
             Log.warn("upload not-ogg id=" + id.shortHex()
                 + " name=" + job.session.name() + " by=" + job.playerName);
-            send(player, new PacketUploadReply(PacketUploadReply.NOT_OGG, job.session.name()));
+            send(player, new PacketUploadReply(PacketUploadReply.NOT_OGG, job.session.name()),
+                job.token);
             return;
         }
         File target = new File(CatalogStore.audioDir(), id.hex() + ".ogg");
+        // 落盘之前先看三处：任何一处已经有这份内容，这次就不是"新提交"，归属保留原样
+        // （含"上次删除只删干净了两处"的残留——那份内容不是他带来的）
+        boolean fresh = SubmissionRule.isFresh(CatalogStore.containsId(id),
+            target.isFile(), new File(CatalogStore.musicDir(), job.session.name()).isFile());
         try {
             if (!CatalogStore.audioDir().isDirectory() && !CatalogStore.audioDir().mkdirs()) {
                 throw new IOException("cannot create store dir");
@@ -376,12 +443,12 @@ public final class UploadStore {
         } catch (IOException e) {
             job.session.part().delete();
             Log.error("upload move failed id=" + id.shortHex(), e);
-            send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR));
+            send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR), job.token);
             return;
         }
         TrackCatalog.AddResult added = CatalogStore.registerUploaded(id, job.session.name(),
             job.session.totalBytes(), job.playerName, job.uuid.toString(),
-            System.currentTimeMillis());
+            System.currentTimeMillis(), fresh);
         if (added == TrackCatalog.AddResult.NAME_TAKEN) {
             // 只在竞态下发生（Query 与 Done 之间有人用同一个名字传了别的文件）。
             // 这一份内容没登记上：文件留着就是永远不会被引用的孤儿（最大 32 MiB）；
@@ -389,11 +456,12 @@ public final class UploadStore {
             if (!CatalogStore.containsId(id)) {
                 target.delete();
             }
-            send(player, new PacketUploadReply(PacketUploadReply.NAME_TAKEN, job.session.name()));
+            send(player, new PacketUploadReply(PacketUploadReply.NAME_TAKEN, job.session.name()),
+                job.token);
             return;
         }
         send(player, new PacketUploadReply(PacketUploadReply.DONE, job.session.name(),
-            job.session.totalBytes(), 0L));
+            job.session.totalBytes(), 0L), job.token);
     }
 
     // ------------------------------------------------------------------ 工具
@@ -403,7 +471,7 @@ public final class UploadStore {
         job.session.abort();
         Log.warn("upload aborted id=" + job.session.expected().shortHex()
             + " name=" + job.session.name() + " reason=" + reason + " by=" + job.playerName);
-        send(player, new PacketUploadReply(PacketUploadReply.ABORTED, reason));
+        send(player, new PacketUploadReply(PacketUploadReply.ABORTED, reason), job.token);
     }
 
     /** 没有会话时只回一次（同一玩家 5 秒内不重复），避免残片把聊天栏刷满。 */
@@ -413,12 +481,22 @@ public final class UploadStore {
             return;
         }
         NO_SESSION_WARNED.put(uuid, Long.valueOf(tick));
-        send(player, new PacketUploadReply(PacketUploadReply.NO_SESSION, rawId));
+        // 这里没有会话可查，也就没有关联标识：回 0，客户端按旧行为处理（就是它当前那一首）。
+        // 这条只可能由"客户端自己当前这首"的片/收尾触发——会话不在时它别无可能，
+        // 所以 0 在这里不是妥协，而是唯一的正确答案（见 PacketUploadQuery#token）
+        send(player, new PacketUploadReply(PacketUploadReply.NO_SESSION, rawId), 0);
     }
 
-    private static void send(EntityPlayerMP player, PacketUploadReply reply) {
+    /**
+     * 回一句，并把这个回执绑到某一次上传上（4.2.11）。
+     *
+     * <p>token 显式传，**不从会话里查**：`abort` 与超时路径都是先把 {@link Job} 从表里摘掉
+     * 再回话的，查表会得到 null，于是悄悄退回 0——那正是"迟到的回话打到下一首上"的老毛病。
+     * 显式传的话，这个调用点想跑也跑不掉（编译器会拦）。
+     */
+    private static void send(EntityPlayerMP player, PacketUploadReply reply, int token) {
         if (player != null) {
-            ModNetwork.sendTo(player, reply);
+            ModNetwork.sendTo(player, reply.token(token));
         }
     }
 
@@ -427,14 +505,17 @@ public final class UploadStore {
      *
      * <p>只打一行日志的话，会话被超时清掉后客户端收不到 {@code NO_SESSION}，只能干等自己的
      * 界面超时。这里真的查一次在线玩家；已经下线（或服务端正在关停）时找不到人，落回日志。
+     *
+     * <p>token 由调用方给：**会话已经被摘掉了**，查不回来（见 {@link #send}）。
      */
-    private static void replyRaw(UUID uuid, byte code) {
+    private static void replyRaw(UUID uuid, byte code, int token) {
         MinecraftServer server = FMLCommonHandler.instance().getMinecraftServerInstance();
         EntityPlayerMP player = server == null ? null : server.getPlayerList().getPlayerByUUID(uuid);
         if (player != null) {
-            send(player, new PacketUploadReply(code));
+            send(player, new PacketUploadReply(code), token);
             return;
         }
-        Log.debug("upload session expired code=" + code + " uuid=" + uuid + " (player offline)");
+        Log.debug("upload session expired code=" + code + " token=" + token
+            + " uuid=" + uuid + " (player offline)");
     }
 }

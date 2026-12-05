@@ -20,7 +20,7 @@ import com.ginka.explainstone.logic.TrackNames;
  *   <li>版本号：{@link #version()} 一变，客户端就知道该重拉摘要（协议 4/5 号包省掉全量下发）。</li>
  * </ol>
  *
- * <p>纯逻辑类，不引用任何 Minecraft 类型。索引的持久化（读写 {@code index.json}）不在这里——
+ * <p>纯逻辑类，不引用任何 Minecraft 类型。索引的持久化（读写 {@code index.ndjson}）不在这里——
  * 这里是"规则"，那里是"IO"。
  */
 public final class TrackCatalog {
@@ -211,7 +211,7 @@ public final class TrackCatalog {
      * 清空索引（只给服务端关停用，见 {@code CatalogStore.reset}）。
      *
      * <p>**只清内存、不涨版本**：关停之后不存在"谁还拿着旧版本号"这件事——真要有人拿，
-     * 那是下一个进程，它读的是 `index.json`。涨版本反而会让日志里的版本号在两次启动之间跳。
+     * 那是下一个进程，它读的是 `index.ndjson`。涨版本反而会让日志里的版本号在两次启动之间跳。
      *
      * <p>单测里也用它做用例隔离，别在业务流程里调。
      */

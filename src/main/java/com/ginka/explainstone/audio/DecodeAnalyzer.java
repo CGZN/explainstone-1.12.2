@@ -49,6 +49,14 @@ public final class DecodeAnalyzer implements TrackAnalyzer {
      */
     private volatile int generation;
 
+    /**
+     * 每个 key 自己的代次（{@link #invalidate(String)} 加一）。
+     *
+     * <p>整表代次只能表达"全部作废"；"刚下完了一首，只有它要重算"用整表代次就得把所有人的
+     * 结果一起丢掉。分开记之后，在途的旧结果只会在它自己那一条上被判掉。
+     */
+    private final Map<String, Integer> keyGeneration = new ConcurrentHashMap<String, Integer>();
+
     private final ExecutorService worker = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable task) {
@@ -80,6 +88,7 @@ public final class DecodeAnalyzer implements TrackAnalyzer {
             return;
         }
         final int gen = generation;
+        final int keyGen = keyGenerationOf(key);
         worker.execute(new Runnable() {
             @Override
             public void run() {
@@ -101,8 +110,9 @@ public final class DecodeAnalyzer implements TrackAnalyzer {
                 mainThread.execute(new Runnable() {
                     @Override
                     public void run() {
-                        if (gen != generation) {
-                            // 解的是"已经被清掉的那一代"的文件：结果作废（loading 也已随 clear 清空）
+                        if (gen != generation || keyGen != keyGenerationOf(key)) {
+                            // 解的是"已经被清掉的那一代"或"这一首已经被单独作废"的文件：结果作废
+                            // （loading 也已随 clear / invalidate 清空；若已有新请求接手，那边会自己收尾）
                             return;
                         }
                         if (result != null) {
@@ -159,5 +169,32 @@ public final class DecodeAnalyzer implements TrackAnalyzer {
         cache.clear();
         failed.clear();
         loading.clear();
+        keyGeneration.clear();
+    }
+
+    /**
+     * 只作废一个 key（**这一首的文件换了**，见 {@link TrackAnalyzer#invalidate(String)}）。
+     *
+     * <p>三步：抬它自己的代次（在途的旧结果回来会被挡掉）、清结果与失败标记、放开"正在解"
+     * 的占用——否则这一首会被 {@code loading} 永远挡在门外，等不到新结果。
+     */
+    @Override
+    public void invalidate(String key) {
+        if (key == null) {
+            return;
+        }
+        // 调用方都在主线程，这里加锁只是为了让"读-改-写"不依赖调用约定
+        synchronized (keyGeneration) {
+            keyGeneration.put(key, Integer.valueOf(keyGenerationOf(key) + 1));
+        }
+        cache.remove(key);
+        failed.remove(key);
+        loading.remove(key);
+    }
+
+    /** 这个 key 当前的代次（没有记录 = 0）。 */
+    private int keyGenerationOf(String key) {
+        Integer value = keyGeneration.get(key);
+        return value == null ? 0 : value.intValue();
     }
 }

@@ -47,6 +47,7 @@ public final class CatalogTicker {
      */
     public static void reset() {
         tickCounter = 0;
+        ChunkBudget.reset();
     }
 
     @SubscribeEvent
@@ -54,19 +55,29 @@ public final class CatalogTicker {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
+        // 分片收发的每玩家额度按 tick 归零：**放在取 server 之前**，任何提前 return 都不影响它，
+        // 否则某一拍漏了归零，之后所有分片请求都会被算进"同一个 tick"，全被额度挡掉
+        ChunkBudget.tick();
         MinecraftServer server = FMLCommonHandler.instance().getMinecraftServerInstance();
         if (server == null) {
             return;
         }
-        // 每 tick 最多算一个文件的 sha1（决策 AG）：摊在 tick 里，秒级出结果又不卡服
+        // 每 tick 最多算一个文件的 sha1（决策 AG）：摊在 tick 里，秒级出结果又不卡服。
+        // 真正的读写发生在内部的后台线程上，这里只做"取一个名字 + 登记上一轮结果"，是几次 isFile()
         CatalogStore.hashOnePending();
         // 上传会话的过期清理也走每 tick——它只判断"多久没片了"，不做 IO（b3）
         UploadStore.tick();
+        // 删除账本的下发：内部只在第 200 拍（10 秒）比一次版本，变了才推
+        DeletedSync.tick();
         if (++tickCounter % INTERVAL != 0) {
             return;
         }
         // 扫投放口：新文件入队，下一 tick 开始算
         CatalogStore.refreshIfChanged();
+        // 扫描路径这 2 秒里可能登记了十几首（每首都只标记了"要写盘"）：这里把攒下的脏 id
+        // **编成增量行**交出去；文件长了该压缩时才拍一份全量快照（4.2.7）。序列化 + 写 + 改名
+        // 都在 explainstone-writer 上，并且再叠 1–2 秒 debounce（内容一直变也不会被饿死，见 WriteSchedule）
+        CatalogStore.flushDeferred();
         // 这 2 秒里登记了几个文件也只广播一次——不然客户端会被十几次"有新版本"轰一遍
         if (!CatalogStore.takeDirty()) {
             return;
@@ -82,12 +93,15 @@ public final class CatalogTicker {
             return;
         }
         EntityPlayerMP player = (EntityPlayerMP) event.player;
-        // 先握手（协议版本 + OP 位 + 会话 id），再报目录版本。
-        // 顺序有意义：客户端拿到 ServerHello 才知道自己是管理员，界面据此决定画不画管理员区
+        // 先握手（协议版本 + OP 位 + 会话 id + 能力位），再报目录版本。
+        // 顺序有意义：客户端拿到 ServerHello 才知道自己是管理员（界面据此决定画不画管理员区），
+        // 也才知道这个服务端会哪些可选包——删除账本就靠它，见 Protocol.FEATURE_DELETED_LIST
         ModNetwork.sendTo(player, new PacketServerHello(Protocol.PROTOCOL_VERSION,
-            Permissions.level(player), Protocol.SESSION_NONE));
+            Permissions.level(player), Protocol.SESSION_NONE, Protocol.SERVER_FEATURES));
         CatalogStore.ensureScanned();
         PacketCatalogDigest.announce(player);
+        // **不在这里塞删除账本**：老客户端不认识 id 27，被动收到会直接断线。新客户端看到
+        // 握手的能力位之后自己会发 id 28 来要（见 ClientSession），一样是当场拿到
     }
 
     /** 下线：进行中的上传直接作废（他的客户端已经发不出片，留着只会等超时）。 */
@@ -95,6 +109,12 @@ public final class CatalogTicker {
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.player != null) {
             UploadStore.cancel(event.player.getUniqueID());
+        }
+        if (event.player instanceof EntityPlayerMP) {
+            // 推送名单跟着连接走：下次进服重新要，不能替一个已经不存在的连接记着
+            DeletedSync.forget((EntityPlayerMP) event.player);
+            // 分片额度也一起摘：下次进服从满额度开始，不带着上一局的计数
+            ChunkBudget.forget(event.player.getUniqueID());
         }
     }
 }

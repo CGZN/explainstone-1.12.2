@@ -51,7 +51,7 @@ public class PacketUploadDone implements IMessage {
         @Override
         public IMessage onMessage(final PacketUploadDone message, MessageContext context) {
             final EntityPlayerMP player = context.getServerHandler().player;
-            // 复核摘要 + 改名 + 写 index.json 都在主线程（与 CatalogStore 的其他入口一致）
+            // 复核摘要 + 改名 + 写 index.ndjson 都在主线程（与 CatalogStore 的其他入口一致）
             player.getServerWorld().addScheduledTask(new Runnable() {
                 @Override
                 public void run() {

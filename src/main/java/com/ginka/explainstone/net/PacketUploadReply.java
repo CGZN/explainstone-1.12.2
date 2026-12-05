@@ -59,11 +59,31 @@ public class PacketUploadReply implements IMessage {
      * 而失败发生在别人机器上，且永远自愈不了（文件名与 sha1 都是"对的"）。
      */
     public static final byte NOT_OGG = 15;
+    /**
+     * 这份内容在**删除账本**里，客户端还没确认（text = 服务端记的名字）。
+     *
+     * <p>不是拒绝：客户端问过玩家之后，带着 {@code confirmed} 重发同一条 Query 就会被受理
+     * （那时服务端会把它当作"重新登记"，抹掉账本那一条并记一条 {@code reregistered}）。
+     *
+     * <p>**老客户端**收到这个码会落到 {@code default} 分支，读成 {@code ABORTED} 并显示
+     * "服务端中止了上传：&lt;名字&gt;"——语义偏了，但不会崩、也不会悄悄复活。
+     */
+    public static final byte NEED_CONFIRM = 16;
 
     private byte code;
     private String text = "";
     private long a;
     private long b;
+    /**
+     * 关联标识：**原样搬回**{@link PacketUploadQuery#token()}（询问阶段）或这次会话的标识（收片之后）。
+     *
+     * <p><b>0 的含义</b>：不认这个字段的对端。老服务端回的包没有它 → 0，客户端退回旧行为
+     * （只认当前任务）；老客户端读到 0 也无所谓，它根本不读这个字段。
+     *
+     * <p>为什么要一路带到**收片之后**：会话是按玩家开的、超时 30 秒，而客户端自己 10 秒就判超时
+     * 并接上下一首——`DONE` / `SHORT` / `NAME_TAKEN` 这类迟到的回话必须能分清"说的是哪一次上传"。
+     */
+    private int token;
 
     public PacketUploadReply() {
     }
@@ -106,12 +126,30 @@ public class PacketUploadReply implements IMessage {
         return b;
     }
 
+    /** 关联标识（见字段注释）；0 = 服务端不认这个字段（4.2.10 及更早）。 */
+    public int token() {
+        return token;
+    }
+
+    /**
+     * 发送前由服务端填上，把这个回执绑到某一次上传上。
+     *
+     * <p>留在 setter 而不是构造函数里：22 个回执各有自己的构造参数，把 token 塞进每个构造函数
+     * 只会让"这句回话属于谁"更难一眼看出（调用点就在 {@code UploadStore.send} 一处）。
+     */
+    public PacketUploadReply token(int token) {
+        this.token = token;
+        return this;
+    }
+
     @Override
     public void fromBytes(ByteBuf buffer) {
         code = buffer.readByte();
         text = ByteBufUtils.readUTF8String(buffer);
         a = buffer.readLong();
         b = buffer.readLong();
+        // 追加字段：**读不满 4 字节就当 0**（4.2.10 及更早的服务端只写到这里）
+        token = buffer.isReadable(4) ? buffer.readInt() : 0;
     }
 
     @Override
@@ -120,6 +158,7 @@ public class PacketUploadReply implements IMessage {
         ByteBufUtils.writeUTF8String(buffer, text);
         buffer.writeLong(a);
         buffer.writeLong(b);
+        buffer.writeInt(token);
     }
 
     public static class Handler implements IMessageHandler<PacketUploadReply, IMessage> {

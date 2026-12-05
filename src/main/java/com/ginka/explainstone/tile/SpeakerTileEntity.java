@@ -53,7 +53,7 @@ public class SpeakerTileEntity extends TileEntity {
      * 上报时长的合法区间。
      *
      * <p>下限是 **1 tick**，不是 20：客户端按 {@code Math.round(秒 × 20)} 上报，一首 0.9 秒的
-     * 试听片段算出来是 18 tick，按旧下限会被直接丢掉，于是这首歌的 {@code durationMs} 永远是 0，
+     * 试听片段算出来是 18 tick，按 20 的下限会被直接丢掉，于是这首歌的 {@code durationMs} 永远是 0，
      * 服务端时间轴（{@code durationMs <= 0} 就 continue）永远不会切歌，方块定格在 PLAYING。
      * 空转不会发生——服务端每 tick 都按真实时长算曲末，1 tick 的曲子下一秒就换。
      */
