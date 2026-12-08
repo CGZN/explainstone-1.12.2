@@ -1,0 +1,162 @@
+# Explainstone (explainstone-1.12) Mod
+
+[简体中文](README.md) | English
+
+Note: this mod was developed with the help of AI. This README has been reviewed by a human.
+
+Drop Ogg music onto your server and let everyone listen together through a placeable **speaker block**.
+
+> The current version is a stable release.
+> Some known limitations remain — see "Known Limitations" at the end. Back up your world before upgrading or installing.
+
+---
+
+## What is this
+The main feature of this mod is a singing stone (the speaker block). It targets MCJE 1.12.2 and requires Forge.
+
+The original mod was created by **GINKA_3L96WW1**.
+This mod is a from-scratch reimplementation that follows the gameplay of the **newer versions of the original mod**. In its core gameplay it is essentially identical to the original.
+
+## What it does
+
+- **Explainstone + Songmelyn**: four stone materials — cobblestone / granite / diorite / andesite.
+- **Play music**: these blocks play audio files supplied by the user. Besides play and stop, playback can be paused with progress retained.
+- **Manage playlists**: tick tracks in the GUI, then "Submit and play" does it in one step.
+- **Two playback modes**: sequential (stops at the end) and single-track repeat.
+- **Automatic registration of new songs**: drop `.ogg` files into `music/` — no game restart needed, they show up in the list a few seconds later.
+- **Support for a modern codec**: Opus-encoded audio can be played back; it takes little space and sounds good.
+- **Solid multiplayer support**: a client can upload songs from its local `music/` to the server, and also automatically downloads songs queued by other players. The playlist, the current track and the playback position are all decided by the server; everyone standing nearby hears the same position. There are a few compatibility restrictions — please read the documentation carefully.
+
+## Requirements
+
+| Item | Requirement |
+| --- | --- |
+| Game version | Minecraft **1.12.2** |
+| Mod loader | Minecraft Forge **14.23.5.2864** (recommended; versions such as 2859 will probably work too) |
+| Java | **Java 8** |
+| Installation | **Required on both client and server** (with one side missing, the handshake rejects you). **Only interoperates with 3.1.9 and later** — see "Known Limitations" below |
+| Memory | 2 GB or more recommended for the server; the client can use whatever it normally does |
+
+## Download
+
+Compiled jars are on the [Releases](https://github.com/CGZN/explainstone-1.12.2/releases) page. Only some versions are provided.
+
+To build it yourself, see "Building from source" at the end.
+
+## Installation
+
+1. Prepare the environment.
+2. Put the jar file into `mods/`. For singleplayer it only needs to be on the client. For a server, put the jar into the server's `mods/`.
+3. Start the game (or the server). `config/explainstone/` is generated automatically on first launch.
+
+## Quick start
+
+1. **Prepare your music**: put `.ogg` files into `config/explainstone/music/` (Vorbis or Opus both work; use mono if you want positional audio)
+   - Singleplayer: `.minecraft/config/explainstone/music/`
+   - Server: you can put them in the singleplayer directory and upload them later, or place them directly into `config/explainstone/music/` in the server's root directory.
+2. Enter the game, take an Explainstone or a Songmelyn from the **Explainstone** tab of the creative inventory, and place it on the ground.
+3. **Right-click the block** to open the GUI: the right side lists the tracks the server already has; tick the ones you want and click "Submit and play"
+   (it **replaces** the block's current list with your selection and starts playing from the beginning of the first track). You can also do it in two steps: "Submit" and then "Play".
+   If your selection is exactly the current list, "Submit and play" will not rewrite the list and simply plays it.
+4. You can operate it by right-clicking within 8 blocks; the GUI also lets you adjust **volume** (0–100) and **audible range** (8–48 blocks).
+   The button in the top-right corner switches between "sequential" and "single-track repeat".
+
+Tip: songs newly dropped into `music/` are registered automatically within seconds (the server log shows `catalog add …`).
+
+## Commands
+
+All commands have the short alias `/es`. Most subcommands need a target block selected first:
+
+| Command | Purpose |
+| --- | --- |
+| `/es target` | Select the nearest speaker (within 8 blocks); `/es target <x> <y> <z>` selects specific coordinates |
+| `/es list` | List the tracks in the server catalog (with their numbers) |
+| `/es add <numbers…>` / `/es del <numbers…>` | Add / remove tracks in the block's list |
+| `/es all` / `/es none` | Select all / clear all (draft) |
+| `/es show` | Show the block's current list |
+| `/es play` / `/es pause` / `/es stop` | Play / pause (keeping progress) / stop |
+| `/es vol <0-100>` / `/es range <8-48>` | Volume / audible range |
+| `/es mode seq\|repeat` | Sequential / single-track repeat (note 1: this is exactly what the top-right button toggles; note 2: shuffle is not supported — only these two modes) |
+| `/es status` | Current state, position, duration, volume, range, mode |
+| `/es query` | Request a one-off state snapshot of that block from the server (for troubleshooting) |
+| `/es near` | List nearby explainstones (coordinates, current track, volume, whether this device can output sound) |
+| `/es upload <filename>` | Upload **one** song from the local `music/` to the server (`.ogg` may be omitted; one song at a time) |
+| `/es reload` | Rescan the server's `music/` directory |
+
+## Data and configuration
+
+Everything lives under `config/explainstone/`:
+
+| Path | Location | Description |
+| --- | --- | --- |
+| `music/` | Server (main world in singleplayer) | **Drop folder**: `.ogg` files placed here are registered automatically |
+| `store/` | Server | Audio blobs stored by content hash (where downloads and uploads land) |
+| `index.json` | Server | Track index (name, size, duration, source, codec) |
+| `cache/` | Client | Cache of audio downloaded from the server (`<sha1>.ogg`) |
+
+Deleting songs: just remove the file from `music/` — after the next scan (about 2 seconds) it is gone from the catalog.
+The content-addressed copy in `store/` is **not deleted automatically for now** (it is the shared copy for everyone); a cleanup command will come in a later version.
+Do not edit `index.json` by hand — the server maintains it.
+
+## Known limitations
+
+- Although it has been tested in practice and code-reviewed, the mod may still contain undiscovered bugs.
+- When the server (including the integrated server in singleplayer) drops ticks, progress reconciliation triggers frequently, which sounds like repeated slight position jumps.
+- **Only the Ogg container (`.ogg`) is accepted, with Vorbis and Opus codecs**. Files such as mp3 / flac / wav are not converted automatically.
+- **Use mono files if you want positional audio**: OpenAL only spatializes mono sources, so stereo sources sound like background music stuck to your face.
+  Convert with `ffmpeg -i in.ogg -ac 1 out.ogg` (mono sources have had real positional audio since 3.0, verified in practice).
+- **Multiplayer only works with 3.1.9 and later**: clients on 3.1.8 and older are rejected at login (the server's
+  `acceptableRemoteVersions` is `[3.1.9,4.0.0)`), and conversely those old servers reject 3.1.9 clients.
+  The symptom is a `Server Mod rejections` line in chat when joining, with the versions of both sides — this is not a network problem; upgrade both ends to the same version.
+  The cutoff stays at 3.1.9 because that version redrew Songmelyn on an 11×15 grid and changed its size together with its bounding box; from there up to 3.2.5
+  only textures, GUI text and client playback scheduling changed, so **any mix of 3.1.9–3.2.5 works**.
+- **Single file limit 32 MiB**; a block's list holds at most **256 tracks**.
+
+## Building from source
+
+You need **JDK 8**, plus network access on the first build (to fetch Forge / MCP):
+
+```bash
+./gradlew build          # macOS / Linux
+gradlew.bat build        # Windows
+# Output: build/libs/explainstone-<version>.jar
+```
+
+The unit tests are pure logic (the `logic/`, `media/` and `audio/` interfaces do not reference Minecraft types), so `./gradlew test` does not need the game classpath;
+JUnit is bundled in `libs/`, so it runs offline too. If your default JDK is not 8, see the notes in `gradle.properties`.
+
+## Source layout
+
+```
+src/main/java/com/ginka/explainstone/
+├── block/        Blocks (right-click entry, facing, playback switch, shape)
+├── tile/         Block entity: list, timeline, volume/range/mode
+├── server/       Server side: catalog scanning, content-addressed audio storage, upload sessions and quotas
+├── media/        Ogg container parsing and codec detection (duration, channels, chunked I/O)
+├── audio/        Playback interfaces (no Minecraft, no LWJGL, unit-testable)
+│   └── openal/   OpenAL implementation: decode (Vorbis / Opus) → persistent source
+├── playback/     Playback timeline and seek decisions
+├── net/          Network packets (state snapshots, roster batching, list submission, file chunks, upload replies)
+├── client/       Client: catalog cache, downloads, uploads, auto-upload, commands
+│   └── gui/      Main GUI and upload GUI
+├── speaker/      Playback mode enum
+├── download/     Download tasks
+├── util/         Logging (the single logging exit, split by level into latest.log / debug.log)
+└── logic/        Pure logic (no Minecraft dependency, covered by unit tests)
+```
+
+## License and credits
+- This software is licensed under MPL-2.0. Original artwork (if any) is licensed under [CC BY](https://creativecommons.org/licenses/by/4.0/).
+- This mod is not a commercial project and is not intended for profit. Using it for profit is strongly discouraged. Unlawful use by others may face legal consequences.
+- Functionally, this mod can be considered similar to these two mods — [Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn) and [Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone) — while the technical details differ. Neither of those mods endorses this one.
+- The "Songmelyn" artwork in this mod is modified from artwork in [Explainstone and Songmelyn](https://github.com/3L96WW1/explainstone-and-songmelyn). That mod's author is [3L96WW1](https://github.com/3L96WW1), and other contributors include [these people](https://github.com/3L96WW1/explainstone-and-songmelyn/graphs/contributors).
+- The "explainstone" artwork in this mod is modified from [Explanation-Stone](https://github.com/Mcking-Gong/Explanation-Stone), whose author is [Mcking-Gong](https://github.com/Mcking-Gong).
+- Copyright of the explainstone texture assets belongs to Mojang.
+- The build is based on Minecraft Forge and MCP, under their respective licenses.
+- Opus decoding uses **Concentus**, whose classes are bundled into the main jar; the full license text is in `LICENSE-concentus.txt` at the jar root.
+- If you have any objection to this repository, please contact the author.
+
+## Feedback
+
+Please report problems and suggestions in this repository's Issues. When reporting a problem, please include:
+the game version, the Forge version, whether it was singleplayer, the mod version on both client and server, and the `explainstone`-related lines from `logs/latest.log`.
