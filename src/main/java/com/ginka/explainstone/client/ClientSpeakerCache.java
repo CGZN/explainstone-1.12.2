@@ -119,7 +119,7 @@ public final class ClientSpeakerCache {
         /**
          * 还要等多久才该出声（毫秒）；0 = 现在就能建源。
          *
-         * <p>服务端起播会留 1 秒准备时间（决策 BI ②）。各客户端解码/填缓冲的快慢不同，
+         * <p>服务端起播会留 1.7 秒准备时间（决策 BI ②）。各客户端解码/填缓冲的快慢不同，
          * 谁先建好谁就先出声——所以统一按锚点排队，而不是"收到快照就播"。
          */
         public long msUntilStart(long nowTick) {
@@ -212,8 +212,14 @@ public final class ClientSpeakerCache {
     private static final int MAX_ENTRIES = 512;
     /** 包年龄补偿的上限（tick）：1 秒。超过就当"两端时钟不同步"，不采信。 */
     private static final long MAX_PACKET_AGE_TICKS = 20L;
-    /** 起播延迟的上限（tick）：2 秒。超过就当坏包/时钟错乱，按"立刻起播"处理。 */
-    private static final long MAX_START_DELAY_TICKS = 40L;
+    /**
+     * 起播延迟的上限（tick）：3 秒。超过就当坏包/时钟错乱，按"立刻起播"处理。
+     *
+     * <p>实际准备期是 34 tick（1.7 秒，见 {@code PlaybackTimeline.START_DELAY_TICKS}），
+     * 这里留到 60 是为了容忍"锚点刚设好、快照晚发了一两 tick"这类抖动——上限卡得太紧，
+     * 稍微晚一点的包会被判成"没有准备期"，那台机器就会提前出声。
+     */
+    private static final long MAX_START_DELAY_TICKS = 60L;
     /** 超过这个时间的条目视为"不会再看的"，优先淘汰。 */
     private static final long STALE_MS = 5L * 60L * 1000L;
 

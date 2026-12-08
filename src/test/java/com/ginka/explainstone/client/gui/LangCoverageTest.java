@@ -1,0 +1,247 @@
+package com.ginka.explainstone.client.gui;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.junit.Test;
+
+/**
+ * lang 的四条一起守住：两种语言的键集合完全一致，占位符（{@code %1$s} 那套）三份一样，
+ * 没有重复键，变体不为空。
+ *
+ * <p>4.4.8 起口径变了：{@code .sp} / {@code .mp} 只在"确实要说另一句"时才写，两侧说法相同的
+ * 一律并回兜底键。所以这里不再要求每个键都有两份，反过来查——变体要是和兜底一字不差，就是白写，
+ * 该合并掉。兜底键本身既是通用说法，也是多人那侧的说法。
+ *
+ * <p>为什么要一条测试：一个键写了变体却写错一句话，界面上不会崩，只会在某一侧静默换成另一句；
+ * 占位符对不上更糟：{@code String.format} 少了参数会抛异常，界面上就是一片空白。
+ */
+public class LangCoverageTest {
+
+    private static final String PREFIX = "gui.explainstone.";
+    private static final String SP = ".sp";
+    private static final String MP = ".mp";
+
+    private static final String[] LANGS = {
+        "assets/explainstone/lang/zh_cn.lang",
+        "assets/explainstone/lang/en_us.lang",
+    };
+
+    /** {@code %1$s} / {@code %2$d}：整套格式化都走这一种写法（见 lang 文件）。 */
+    private static final Pattern PLACEHOLDER = Pattern.compile("%(\\d+)\\$[sd]");
+
+    /**
+     * 两种语言的键必须一一对应：缺一条在中文客户端里就是空白或裸键，而英文那边看着一切正常。
+     *
+     * <p>{@code MsgKey} 还靠这条前提工作——服务端发聊天文案前只查 {@code en_us.lang}，
+     * 认定中文那份有同样的键。
+     */
+    @Test
+    public void keySetsMatchAcrossLanguages() throws IOException {
+        Map<String, String> zh = read(LANGS[0]);
+        Map<String, String> en = read(LANGS[1]);
+        Set<String> onlyZh = new TreeSet<String>(zh.keySet());
+        onlyZh.removeAll(en.keySet());
+        Set<String> onlyEn = new TreeSet<String>(en.keySet());
+        onlyEn.removeAll(zh.keySet());
+        assertTrue(LANGS[1] + " 缺：" + onlyZh, onlyZh.isEmpty());
+        assertTrue(LANGS[0] + " 缺：" + onlyEn, onlyEn.isEmpty());
+    }
+
+    /**
+     * 变体不许和兜底一字不差——那是白写一行，等于没分叉（4.4.8 之前的"两条永远一样"就是这么来的）。
+     *
+     * <p>按"这一对（两种语言）里至少有一种真的不同"判：中文分了、英文不必分，那条变体就该留着，
+     * 英文那份跟着写一样的字属于正常。
+     */
+    @Test
+    public void variantsAreNotCopiesOfBase() throws IOException {
+        Map<String, String> zh = read(LANGS[0]);
+        Map<String, String> en = read(LANGS[1]);
+        Map<String, String> redundant = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> e : zh.entrySet()) {
+            String key = e.getKey();
+            if (!isVariant(key)) {
+                continue;
+            }
+            String base = key.substring(0, key.length() - 3);
+            if (!zh.containsKey(base)) {
+                continue; // 缺原键由下一条管
+            }
+            if (e.getValue().equals(zh.get(base)) && en.containsKey(key)
+                    && en.get(key).equals(en.get(base))) {
+                redundant.put(key, e.getValue());
+            }
+        }
+        assertTrue("这些变体和兜底一样，该并回原键：" + redundant, redundant.isEmpty());
+    }
+
+    @Test
+    public void everyVariantHasItsBaseKey() throws IOException {
+        for (String lang : LANGS) {
+            Map<String, String> entries = read(lang);
+            List<String> orphans = new ArrayList<String>();
+            for (String key : entries.keySet()) {
+                if (!isVariant(key)) {
+                    continue; // 变体不分命名空间：msg. 那几条也要能找到原键
+                }
+                String base = key.substring(0, key.length() - 3);
+                if (!entries.containsKey(base)) {
+                    orphans.add(key);
+                }
+            }
+            assertTrue(lang + " 里有找不到原键的变体：" + orphans, orphans.isEmpty());
+        }
+    }
+
+    @Test
+    public void variantsKeepTheSamePlaceholders() throws IOException {
+        for (String lang : LANGS) {
+            Map<String, String> entries = read(lang);
+            Map<String, String> wrong = new TreeMap<String, String>();
+            for (Map.Entry<String, String> e : entries.entrySet()) {
+                String key = e.getKey();
+                if (isVariant(key)) {
+                    continue;
+                }
+                List<String> base = placeholders(e.getValue());
+                for (String suffix : new String[] {SP, MP}) {
+                    String variant = key + suffix;
+                    if (!entries.containsKey(variant)) {
+                        continue; // 缺键由上面两条管
+                    }
+                    List<String> got = placeholders(entries.get(variant));
+                    if (!base.equals(got)) {
+                        wrong.put(variant, base + " -> " + got);
+                    }
+                }
+            }
+            assertTrue(lang + " 的占位符对不上：" + wrong, wrong.isEmpty());
+        }
+    }
+
+    /** 同一份文件里不能有重复键：后一行会静默盖掉前一行，改文案时极难发现。 */
+    @Test
+    public void noDuplicateKeys() throws IOException {
+        for (String lang : LANGS) {
+            List<String> lines = readLines(lang);
+            Map<String, Integer> seen = new HashMap<String, Integer>();
+            List<String> dup = new ArrayList<String>();
+            for (int i = 0; i < lines.size(); i++) {
+                String key = keyOf(lines.get(i));
+                if (key == null) {
+                    continue;
+                }
+                Integer first = seen.put(key, i);
+                if (first != null) {
+                    dup.add(key + "（第 " + (first + 1) + " 行与第 " + (i + 1) + " 行）");
+                }
+            }
+            assertTrue(lang + " 有重复键：" + dup, dup.isEmpty());
+        }
+    }
+
+    /** s / m 两份都要有实际内容：空值在界面上是空白，比缺键更难查。 */
+    @Test
+    public void variantsAreNotEmpty() throws IOException {
+        for (String lang : LANGS) {
+            Map<String, String> entries = read(lang);
+            List<String> empty = new ArrayList<String>();
+            for (Map.Entry<String, String> e : entries.entrySet()) {
+                if (isVariant(e.getKey()) && e.getValue().isEmpty()) {
+                    empty.add(e.getKey());
+                }
+            }
+            assertTrue(lang + " 里有空的变体：" + empty, empty.isEmpty());
+        }
+    }
+
+    private static boolean isVariant(String key) {
+        return key.endsWith(SP) || key.endsWith(MP);
+    }
+
+    private static List<String> placeholders(String value) {
+        List<String> out = new ArrayList<String>();
+        Matcher m = PLACEHOLDER.matcher(value);
+        while (m.find()) {
+            out.add(m.group());
+        }
+        // 位置参数与顺序无关：中文里把 %2$s 挪到前面照样对，只要求"同样的几个、各几次"
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    private static Map<String, String> read(String resource) throws IOException {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        for (String line : readLines(resource)) {
+            String key = keyOf(line);
+            if (key != null) {
+                out.put(key, line.substring(key.length() + 1));
+            }
+        }
+        return out;
+    }
+
+    /** 键那一行返回键，注释与空行返回 null。 */
+    private static String keyOf(String line) {
+        String trimmed = line.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.indexOf('=') < 0) {
+            return null;
+        }
+        return trimmed.substring(0, trimmed.indexOf('=')).trim();
+    }
+
+    private static List<String> readLines(String resource) throws IOException {
+        InputStream in = LangCoverageTest.class.getClassLoader().getResourceAsStream(resource);
+        if (in == null) {
+            throw new IOException("classpath 上没有 " + resource);
+        }
+        try {
+            byte[] buf = new byte[8192];
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            String text = new String(out.toByteArray(), "UTF-8");
+            if (text.startsWith("\uFEFF")) {
+                text = text.substring(1);
+            }
+            List<String> lines = new ArrayList<String>();
+            for (String line : text.split("\n", -1)) {
+                lines.add(line.endsWith("\r") ? line.substring(0, line.length() - 1) : line);
+            }
+            return lines;
+        } finally {
+            in.close();
+        }
+    }
+
+    /** 顺带钉住键的数量：86 条 gui 文案，别有人手滑删掉一整段。 */
+    @Test
+    public void guiKeyCountStaysWhatTheScreensUse() throws IOException {
+        for (String lang : LANGS) {
+            Map<String, String> entries = read(lang);
+            int base = 0;
+            for (String key : entries.keySet()) {
+                if (key.startsWith(PREFIX) && !isVariant(key)) {
+                    base++;
+                }
+            }
+            assertEquals(lang + " 的 gui 键数变了；删段或加段都该是显式的决定", 86, base);
+        }
+    }
+}

@@ -464,7 +464,7 @@ public class SpeakerTileEntity extends TileEntity {
             listVersion, tracks.size(),
             // 发包瞬间的服务端世界时间：客户端据它估"包在路上多久"，把起播点往前补
             world == null ? 0L : now,
-            // 时间轴锚点：客户端据此算"还有多久才该出声"（决策 BI ②，起播留 1 秒准备）
+            // 时间轴锚点：客户端据此算"还有多久才该出声"（决策 BI ②，起播留 1.7 秒准备）
             timeline.anchorTick(),
             // 最后一个操作者：状态行显示「由 X 暂停」。只显示，不做权限判定
             lastOperator);

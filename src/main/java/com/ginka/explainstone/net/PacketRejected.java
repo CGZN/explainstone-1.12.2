@@ -1,5 +1,6 @@
 package com.ginka.explainstone.net;
 
+import com.ginka.explainstone.client.gui.GuiText;
 import com.ginka.explainstone.client.gui.SpeakerScreen;
 import com.ginka.explainstone.util.Log;
 
@@ -134,10 +135,10 @@ public class PacketRejected implements IMessage {
                         + " detail=" + detail);
                     EntityPlayer player = Minecraft.getMinecraft().player;
                     if (player != null) {
-                        player.sendMessage(new TextComponentTranslation(key, detail));
+                        player.sendMessage(new TextComponentTranslation(GuiText.key(key), detail));
                     }
                     // 界面还开着的话，别让它停在"提交中…"：状态行直接写原因
-                    SpeakerScreen.onRejected(I18n.format(key, detail));
+                    SpeakerScreen.onRejected(GuiText.format(key, detail));
                 }
             });
             return null;

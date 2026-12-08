@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.ginka.explainstone.Explainstone;
+import com.ginka.explainstone.client.gui.GuiText;
 import com.ginka.explainstone.block.SpeakerBlock;
 import com.ginka.explainstone.client.ClientCatalog;
 import com.ginka.explainstone.client.TrackAnalysisCache;
@@ -27,7 +28,6 @@ import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.I18n;
 import net.minecraft.command.CommandException;
 import net.minecraft.command.ICommand;
 import net.minecraft.command.ICommandSender;
@@ -99,7 +99,7 @@ public class CommandExplainstone implements ICommand {
     @Override
     public String getUsage(ICommandSender sender) {
         // 面向玩家的用法串走语言文件：命令名可以硬编码（它就是命令），后面的说明不写死在代码里
-        return I18n.format("msg.explainstone.usage");
+        return GuiText.format("msg.explainstone.usage");
     }
 
     @Override
@@ -300,10 +300,10 @@ public class CommandExplainstone implements ICommand {
         StringBuilder builder = new StringBuilder(ClientCatalog.isKnown()
             // 收到过服务端列表就把版本号亮出来：**这是判断"热重扫有没有生效"最快的一眼**
             // （补歌后敲一次 /es list，版本没变就是服务端那边没扫到）
-            ? I18n.format("msg.explainstone.list.header_server", String.valueOf(page),
+            ? GuiText.format("msg.explainstone.list.header_server", String.valueOf(page),
                 String.valueOf(pages), String.valueOf(tracks.size()),
                 String.valueOf(ClientCatalog.version()))
-            : I18n.format("msg.explainstone.list.header", String.valueOf(page), String.valueOf(pages),
+            : GuiText.format("msg.explainstone.list.header", String.valueOf(page), String.valueOf(pages),
                 String.valueOf(tracks.size())));
         int from = (page - 1) * LIST_PAGE_SIZE;
         for (int i = from; i < Math.min(tracks.size(), from + LIST_PAGE_SIZE); i++) {
@@ -318,7 +318,7 @@ public class CommandExplainstone implements ICommand {
         }
         if (pages > 1) {
             // 页脚再报一次总页数：头一行会随聊天栏往上滚，翻页的人看到的常常只有末尾
-            builder.append('\n').append(I18n.format("msg.explainstone.list.footer",
+            builder.append('\n').append(GuiText.format("msg.explainstone.list.footer",
                 String.valueOf(pages)));
         }
         replyRaw(player, builder.toString());
@@ -478,7 +478,7 @@ public class CommandExplainstone implements ICommand {
             return;
         }
         StringBuilder builder = new StringBuilder(
-            I18n.format("msg.explainstone.near.header", String.valueOf(list.size())));
+            GuiText.format("msg.explainstone.near.header", String.valueOf(list.size())));
         for (TileEntity raw : list) {
             SpeakerTileEntity tile = (SpeakerTileEntity) raw;
             // 客户端方块实体的时间轴在 readFromNBT 里被强制成 STOPPED（它只认服务端快照），
@@ -486,7 +486,7 @@ public class CommandExplainstone implements ICommand {
             ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(tile.getPos());
             PlaybackState state = snapshot == null ? tile.state() : snapshot.state;
             String track = snapshot == null ? tile.currentTrack() : snapshot.currentTrack();
-            builder.append('\n').append(I18n.format("msg.explainstone.near.line", fmt(tile.getPos()),
+            builder.append('\n').append(GuiText.format("msg.explainstone.near.line", fmt(tile.getPos()),
                 state, track == null ? "-" : track,
                 String.valueOf(snapshot == null ? tile.getVolume() : snapshot.volume),
                 audibleName(player, tile)));
@@ -569,7 +569,7 @@ public class CommandExplainstone implements ICommand {
         }
         String current = snapshot != null && snapshot.currentTrack() != null
             ? snapshot.currentTrack() : tile.currentTrack();
-        StringBuilder builder = new StringBuilder(I18n.format("msg.explainstone.show.header",
+        StringBuilder builder = new StringBuilder(GuiText.format("msg.explainstone.show.header",
             String.valueOf(tracks.size()), current == null ? "-" : current));
         for (int i = 0; i < tracks.size(); i++) {
             String name = tracks.get(i);
@@ -733,30 +733,30 @@ public class CommandExplainstone implements ICommand {
         SpeakerPlayback.Audible reason = SpeakerPlayback.audibleReason(tile.getPos(), tile);
         switch (reason) {
             case AUDIBLE:
-                return I18n.format("msg.explainstone.audible.audible");
+                return GuiText.format("msg.explainstone.audible.audible");
             case FILE_MISSING: {
                 if (FileFetcher.isAbsent(tile.currentTrack())) {
-                    return I18n.format("msg.explainstone.audible.file_missing_absent");
+                    return GuiText.format("msg.explainstone.audible.file_missing_absent");
                 }
                 int percent = FileFetcher.progressPercent(tile.currentTrack());
                 return percent >= 0
-                    ? I18n.format("msg.explainstone.audible.file_missing_downloading",
+                    ? GuiText.format("msg.explainstone.audible.file_missing_downloading",
                         String.valueOf(percent))
-                    : I18n.format("msg.explainstone.audible.file_missing");
+                    : GuiText.format("msg.explainstone.audible.file_missing");
             }
             case VOLUME_ZERO:
-                return I18n.format("msg.explainstone.audible.volume_zero");
+                return GuiText.format("msg.explainstone.audible.volume_zero");
             case OUT_OF_RANGE:
-                return I18n.format("msg.explainstone.audible.out_of_range");
+                return GuiText.format("msg.explainstone.audible.out_of_range");
             case FINISHED:
-                return I18n.format("msg.explainstone.audible.finished");
+                return GuiText.format("msg.explainstone.audible.finished");
             case SUSPENDED_ESC:
-                return I18n.format("msg.explainstone.audible.suspended");
+                return GuiText.format("msg.explainstone.audible.suspended");
             case NOT_FOUND:
-                return I18n.format("msg.explainstone.audible.block_missing");
+                return GuiText.format("msg.explainstone.audible.block_missing");
             case STARTING:
             default:
-                return I18n.format("msg.explainstone.audible.starting");
+                return GuiText.format("msg.explainstone.audible.starting");
         }
     }
 
@@ -878,7 +878,7 @@ public class CommandExplainstone implements ICommand {
      * 免得不同 locale 的十进制符号把 `%.1f` 变成"1,5"。
      */
     private void reply(EntityPlayer player, String key, Object... args) {
-        chat(player, I18n.format(key, args));
+        chat(player, GuiText.format(key, args));
     }
 
     /** 已经拼好的整段文本（分页列表、多行清单）：第一行由 lang 出，后面各行是中性格式。 */

@@ -5,7 +5,6 @@ import java.util.List;
 
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
-import net.minecraft.client.resources.I18n;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
@@ -52,8 +51,8 @@ public class ConfirmScreen extends GuiScreen {
     /** "服务端删过这首"的现成一张：文案与回调都在这里，调用方只给名字。 */
     public static ConfirmScreen deletedContent(GuiScreen parent, String name, Answer answer) {
         return new ConfirmScreen(parent,
-            I18n.format("gui.explainstone.upload.confirm.title"),
-            I18n.format("gui.explainstone.upload.confirm.body", name),
+            GuiText.format("gui.explainstone.upload.confirm.title"),
+            GuiText.format("gui.explainstone.upload.confirm.body", name),
             answer);
     }
 
@@ -68,9 +67,9 @@ public class ConfirmScreen extends GuiScreen {
         int messageBottom = height / 2 - 44 + messageLines().size() * 11;
         int y = Math.min(height - 30, Math.max(height / 2 + 30, messageBottom + 16));
         buttonList.add(new GuiButton(BTN_YES, left, y, buttonWidth, 20,
-            I18n.format("gui.explainstone.upload.confirm.yes")));
+            GuiText.format("gui.explainstone.upload.confirm.yes")));
         buttonList.add(new GuiButton(BTN_NO, left + buttonWidth + gap, y, buttonWidth, 20,
-            I18n.format("gui.explainstone.upload.confirm.no")));
+            GuiText.format("gui.explainstone.upload.confirm.no")));
     }
 
     @Override

@@ -15,7 +15,6 @@ import com.ginka.explainstone.net.PacketSpeakerAction;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
-import net.minecraft.client.resources.I18n;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -222,20 +221,20 @@ public class SpeakerScreen extends GuiScreen {
      */
     private Sidebar buildSidebar() {
         return new Sidebar(Layout.sideLeft(), Layout.SIDE_TOP)
-            .button(BTN_REFRESH, I18n.format("gui.explainstone.sidebar.refresh"))
-            .row3(BTN_PLAY, I18n.format("gui.explainstone.play"),
-                BTN_PAUSE, I18n.format("gui.explainstone.pause"),
-                BTN_STOP, I18n.format("gui.explainstone.stop"))
+            .button(BTN_REFRESH, GuiText.format("gui.explainstone.sidebar.refresh"))
+            .row3(BTN_PLAY, GuiText.format("gui.explainstone.play"),
+                BTN_PAUSE, GuiText.format("gui.explainstone.pause"),
+                BTN_STOP, GuiText.format("gui.explainstone.stop"))
             .divider()
-            .button(BTN_SELECT_ALL, I18n.format("gui.explainstone.sidebar.select_all"))
-            .button(BTN_SELECT_NONE, I18n.format("gui.explainstone.sidebar.select_none"))
-            .button(BTN_SELECT_INVERT, I18n.format("gui.explainstone.sidebar.select_invert"))
+            .button(BTN_SELECT_ALL, GuiText.format("gui.explainstone.sidebar.select_all"))
+            .button(BTN_SELECT_NONE, GuiText.format("gui.explainstone.sidebar.select_none"))
+            .button(BTN_SELECT_INVERT, GuiText.format("gui.explainstone.sidebar.select_invert"))
             .divider()
-            .button(BTN_SEND, I18n.format("gui.explainstone.send"))
-            .button(BTN_SEND_PLAY, I18n.format("gui.explainstone.send_play"))
+            .button(BTN_SEND, GuiText.format("gui.explainstone.send"))
+            .button(BTN_SEND_PLAY, GuiText.format("gui.explainstone.send_play"))
             .divider()
             .button(BTN_MODE, modeLabel())
-            .button(BTN_ADD_AUDIO, I18n.format("gui.explainstone.sidebar.add_audio"));
+            .button(BTN_ADD_AUDIO, GuiText.format("gui.explainstone.sidebar.add_audio"));
     }
 
     /**
@@ -361,12 +360,12 @@ public class SpeakerScreen extends GuiScreen {
         refreshRows(true);
         if (removed != null) {
             // 点掉的缺失项走的是同一条回执，但要说"移除"而不是"提交"
-            setStatus(I18n.format("gui.explainstone.simple.removed", removed,
+            setStatus(GuiText.format("gui.explainstone.simple.removed", removed,
                 String.valueOf(tracks.size())));
         } else {
             // 两种动作的回执是同一个包，文案按本地记住的不是哪一个动作来选
             // （服务端"勾选与列表一致→按普通播放处理"时也回这份回执，所以文案只说"已请求播放"）
-            setStatus(I18n.format(submitPlays
+            setStatus(GuiText.format(submitPlays
                 ? "gui.explainstone.simple.committed_play"
                 : "gui.explainstone.simple.committed", String.valueOf(tracks.size())));
         }
@@ -477,7 +476,7 @@ public class SpeakerScreen extends GuiScreen {
             submitPlays = false;
             // 超时与拒收同性质：方块没回执，它那份列表就没变（见 rollbackRemovedMissing）
             rollbackRemovedMissing();
-            setStatus(I18n.format("gui.explainstone.simple.submit_timeout"), STATUS_LONG_TICKS);
+            setStatus(GuiText.format("gui.explainstone.simple.submit_timeout"), STATUS_LONG_TICKS);
         }
     }
 
@@ -489,15 +488,15 @@ public class SpeakerScreen extends GuiScreen {
                 break;
             case BTN_PLAY:
                 send(PacketSpeakerAction.play(pos));
-                setStatus(I18n.format("gui.explainstone.status.playing"));
+                setStatus(GuiText.format("gui.explainstone.status.playing"));
                 break;
             case BTN_PAUSE:
                 send(PacketSpeakerAction.pause(pos));
-                setStatus(I18n.format("gui.explainstone.status.paused"));
+                setStatus(GuiText.format("gui.explainstone.status.paused"));
                 break;
             case BTN_STOP:
                 send(PacketSpeakerAction.stop(pos));
-                setStatus(I18n.format("gui.explainstone.status.stopped"));
+                setStatus(GuiText.format("gui.explainstone.status.stopped"));
                 break;
             case BTN_SELECT_ALL:
                 selection.selectAll();
@@ -525,7 +524,7 @@ public class SpeakerScreen extends GuiScreen {
                 PlayMode next = displayMode().nextActive();
                 send(PacketSpeakerAction.mode(pos, next));
                 // 不做乐观更新：按钮文案由快照刷新，这里只在状态行说一句"已切到哪"
-                setStatus(I18n.format("gui.explainstone.mode", I18n.format(next.getTranslationKey())));
+                setStatus(GuiText.format("gui.explainstone.mode", GuiText.format(next.getTranslationKey())));
                 break;
             }
             default:
@@ -543,6 +542,7 @@ public class SpeakerScreen extends GuiScreen {
      * 目录是异步来的，所以状态行说的是"已请求"，不是"已刷新"——服务端的答复到了列表自己会变。
      */
     private void forceRefresh() {
+        // 里面已经包含"单人里顺手重扫投放口 + 审计 store/"（U29），命令 /es reload 走同一条路
         ClientRefresh.forceAll();
         ClientRefresh.forceBlockState(pos);
         // 草稿是"还没提交的勾选"：刚按了同步，手上这份与方块对不上，丢掉重新勾。
@@ -557,7 +557,7 @@ public class SpeakerScreen extends GuiScreen {
         }
         nextRefresh = 0L;
         refreshRows(true);
-        setStatus(I18n.format("gui.explainstone.sidebar.refreshing"));
+        setStatus(GuiText.format("gui.explainstone.sidebar.refreshing"));
     }
 
     /** 三个勾选按钮点完：重排一次（缺失项状态会变）、刷新按钮置灰状态、回一句已选几首。 */
@@ -567,7 +567,7 @@ public class SpeakerScreen extends GuiScreen {
             scroll = maxScroll;
         }
         sendPlayButton.enabled = !selection.isEmpty();
-        setStatus(I18n.format("gui.explainstone.sidebar.selected",
+        setStatus(GuiText.format("gui.explainstone.sidebar.selected",
             String.valueOf(selection.size())));
     }
 
@@ -579,7 +579,7 @@ public class SpeakerScreen extends GuiScreen {
 
     /** 按钮上的短文案（"顺序播放" / "单曲循环"）：长文案在 56 像素里放不下。 */
     private String modeLabel() {
-        return I18n.format("gui.explainstone.mode.short." + displayMode().getId());
+        return GuiText.format("gui.explainstone.mode.short." + displayMode().getId());
     }
 
     private void send(net.minecraftforge.fml.common.network.simpleimpl.IMessage message) {
@@ -594,7 +594,7 @@ public class SpeakerScreen extends GuiScreen {
         List<String> wanted = selection.list();
         List<String> current = currentTracks();
         if (wanted.equals(current)) {
-            setStatus(I18n.format("gui.explainstone.send.nochange"));
+            setStatus(GuiText.format("gui.explainstone.send.nochange"));
             return;
         }
         send(PacketSpeakerAction.tracks(pos, wanted));
@@ -602,7 +602,7 @@ public class SpeakerScreen extends GuiScreen {
         submitPlays = false;
         removingName = null;
         submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
-        setStatus(I18n.format("gui.explainstone.simple.submitting"));
+        setStatus(GuiText.format("gui.explainstone.simple.submitting"));
     }
 
     /**
@@ -619,7 +619,7 @@ public class SpeakerScreen extends GuiScreen {
         }
         if (selection.isEmpty()) {
             // 按钮此时是灰的，走不到；留着是因为"灰"只是视觉，键盘/鼠标事件仍可能进来
-            setStatus(I18n.format("gui.explainstone.simple.need_one"), STATUS_LONG_TICKS);
+            setStatus(GuiText.format("gui.explainstone.simple.need_one"), STATUS_LONG_TICKS);
             return;
         }
         send(PacketSpeakerAction.tracksAndPlay(pos, selection.list()));
@@ -627,7 +627,7 @@ public class SpeakerScreen extends GuiScreen {
         submitPlays = true;
         removingName = null;
         submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
-        setStatus(I18n.format("gui.explainstone.simple.submitting_play"));
+        setStatus(GuiText.format("gui.explainstone.simple.submitting_play"));
     }
 
     private List<String> currentTracks() {
@@ -673,7 +673,7 @@ public class SpeakerScreen extends GuiScreen {
         if (selection.isMissing(name)) {
             if (submitting) {
                 // 上一份还在等回执：这时再发一条，两份回执会互相覆盖。这一下不算数，行也别勾掉
-                setStatus(I18n.format("gui.explainstone.simple.submitting"));
+                setStatus(GuiText.format("gui.explainstone.simple.submitting"));
                 return;
             }
             removeMissing(name);
@@ -711,7 +711,7 @@ public class SpeakerScreen extends GuiScreen {
         submitPlays = false;
         removingName = name;
         submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
-        setStatus(I18n.format("gui.explainstone.simple.removing", name));
+        setStatus(GuiText.format("gui.explainstone.simple.removing", name));
     }
 
     @Override
@@ -861,7 +861,7 @@ public class SpeakerScreen extends GuiScreen {
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
         if (!fits()) {
-            drawCenteredString(fontRenderer, I18n.format("gui.explainstone.window_too_small"),
+            drawCenteredString(fontRenderer, GuiText.format("gui.explainstone.window_too_small"),
                 width / 2, height / 2 - 4, 0xD0D0D0);
             return;
         }
@@ -880,7 +880,7 @@ public class SpeakerScreen extends GuiScreen {
             listLeft() + listWidth() + 1, listRowsBottom() + 1, 0x66000000);
         List<String> rows = selection.rows();
         if (rows.isEmpty()) {
-            drawWrapped(I18n.format(ClientCatalog.isUnavailable()
+            drawWrapped(GuiText.format(ClientCatalog.isUnavailable()
                     ? "gui.explainstone.catalog_unavailable"
                     : ClientCatalog.isKnown()
                         ? "gui.explainstone.simple.empty"
@@ -903,7 +903,7 @@ public class SpeakerScreen extends GuiScreen {
             }
             boolean gone = selection.isMissing(name);
             Boolean cached = gone ? Boolean.TRUE : playable(name);
-            String state = I18n.format(gone
+            String state = GuiText.format(gone
                 ? "gui.explainstone.status.gone"
                 : cached == null ? "gui.explainstone.status.checking"
                 : cached.booleanValue() ? "gui.explainstone.status.cached"
@@ -934,8 +934,8 @@ public class SpeakerScreen extends GuiScreen {
      * <p>字号与框一起缩一档，所以标签用 {@link ChromeText} 画、框用 {@link ChromeText#drawField}。
      */
     private void drawFields() {
-        drawField(volumeField, I18n.format("gui.explainstone.volume"), Layout.sideFieldY(height, 0));
-        drawField(rangeField, I18n.format("gui.explainstone.range"), Layout.sideFieldY(height, 1));
+        drawField(volumeField, GuiText.format("gui.explainstone.volume"), Layout.sideFieldY(height, 0));
+        drawField(rangeField, GuiText.format("gui.explainstone.range"), Layout.sideFieldY(height, 1));
     }
 
     private void drawField(GuiTextField field, String label, int y) {
@@ -961,7 +961,7 @@ public class SpeakerScreen extends GuiScreen {
                 }
             }
         }
-        return I18n.format("gui.explainstone.title");
+        return GuiText.format("gui.explainstone.title");
     }
 
     /**
@@ -986,20 +986,20 @@ public class SpeakerScreen extends GuiScreen {
     private String currentLine() {
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
         if (snapshot == null) {
-            return I18n.format("gui.explainstone.simple.no_snapshot");
+            return GuiText.format("gui.explainstone.simple.no_snapshot");
         }
         String count = String.valueOf(selection.size());
         if (!snapshot.state.hasProgress() || snapshot.tracks.isEmpty()) {
-            return I18n.format("gui.explainstone.simple.line_stopped", count);
+            return GuiText.format("gui.explainstone.simple.line_stopped", count);
         }
         String track = snapshot.current >= 0 && snapshot.current < snapshot.tracks.size()
             ? snapshot.tracks.get(snapshot.current) : "—";
-        String line = I18n.format(snapshot.state == PlaybackState.PAUSED
+        String line = GuiText.format(snapshot.state == PlaybackState.PAUSED
             ? "gui.explainstone.simple.line_paused"
             : "gui.explainstone.simple.line", track, count);
         // 「由 X 暂停」：只在真的暂停且知道是谁的时候加。播放中/停止时没有归属可谈
         if (snapshot.state == PlaybackState.PAUSED && !snapshot.operator.isEmpty()) {
-            line = line + " " + I18n.format("gui.explainstone.simple.by", snapshot.operator);
+            line = line + " " + GuiText.format("gui.explainstone.simple.by", snapshot.operator);
         }
         return line;
     }

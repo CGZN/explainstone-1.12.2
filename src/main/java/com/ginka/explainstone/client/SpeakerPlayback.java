@@ -492,7 +492,7 @@ public final class SpeakerPlayback {
                 continue;
             }
             playingSeen++;
-            // 起播/换歌有 1 秒准备时间（决策 BI ②）：锚点还没到的方块，这一 tick 不建源。
+            // 起播/换歌有 1.7 秒准备时间（决策 BI ②）：锚点还没到的方块，这一 tick 不建源。
             // 不这样做的话，解码快的那台先出声，服务端一判曲末就把慢的那台切掉。
             if (snapshot != null && snapshot.msUntilStart(now) > 0L) {
                 skippedStarting++;

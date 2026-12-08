@@ -1,5 +1,6 @@
 package com.ginka.explainstone.client;
 
+import com.ginka.explainstone.client.gui.GuiText;
 import com.ginka.explainstone.net.ModNetwork;
 import com.ginka.explainstone.net.PacketSpeakerAction;
 
@@ -8,10 +9,11 @@ import net.minecraft.util.math.BlockPos;
 /**
  * **「全局同步」的后端**：把客户端手上那些"可能已经旧了"的东西全重新要一遍。
  *
- * <p>五件事：① **播放列表**——重问服务端目录，并让这块方块回一份状态快照；② **在播对账**——
+ * <p>六件事：① **播放列表**——重问服务端目录，并让这块方块回一份状态快照；② **在播对账**——
  * 把 5 秒周期清零，在播的方块下一 tick 就发 {@code PacketSyncRequest}；③ **删除账本**——
  * 重取 {@link DeletedMirror}；④ **本地目录**——重扫 {@link TrackLibrary}；⑤ **记忆**——
- * 清掉"服务端没有 / 失败冷却"、解码缓存与校验结果，让播放引擎按新名单重扫。
+ * 清掉"服务端没有 / 失败冷却"、解码缓存与校验结果，让播放引擎按新名单重扫；⑥ **投放口与实体区**——
+ * 单人存档里请服务端重扫 {@code music/} 并审计 {@code store/}（U29，多人服不发）。
  *
  * <p>**草稿（界面上的勾选）不在这里丢**：那是界面状态，动作层不该认识 {@code TrackSelection}；
  * 主界面调完这里之后自己 {@code selection.clear()}（见 {@code SpeakerScreen#forceRefresh}）。
@@ -50,6 +52,23 @@ public final class ClientRefresh {
         SpeakerPlayback.requestScan();
         // 在播的方块不等 5 秒周期，下一 tick 就带着本机进度去对账（决策 W 的那条腿）
         SpeakerPlayback.requestSyncNow();
+        rescanLocalServer();
+    }
+
+    /**
+     * 「全局同步」的附带动作（U29）：单人存档里投放口与实体区都在本机，顺手重扫一遍并审计 `store/`。
+     *
+     * <p>**多人服不发**：那是别人的机器，重扫会读目录、审计会把失效条目下架，属于管理动作
+     * （服务端收到也会再判一次，见 {@code PacketSpeakerAction.RESCAN}）。
+     *
+     * <p>放在 {@link #forceAll} 里而不是各个入口各写一遍：{@code /es reload} 与界面按钮语义相同，
+     * 分开写迟早有一边漏掉。**上传页的刷新按钮**也走这里，单人里同样会重扫——
+     * 那正是"现在看到的与磁盘一致"的意思，且与另外两个入口口径一致。
+     */
+    private static void rescanLocalServer() {
+        if (GuiText.isSingleplayer()) {
+            ModNetwork.sendToServer(PacketSpeakerAction.rescan());
+        }
     }
 
     /**

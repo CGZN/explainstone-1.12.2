@@ -26,7 +26,6 @@ import com.ginka.explainstone.media.Codec;
 
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
-import net.minecraft.client.resources.I18n;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -118,13 +117,13 @@ public class UploadScreen extends GuiScreen {
     public void initGui() {
         buttonList.clear();
         sidebar = new Sidebar(Layout.sideLeft(), Layout.SIDE_TOP)
-            .button(BTN_REFRESH, I18n.format("gui.explainstone.sidebar.refresh"))
+            .button(BTN_REFRESH, GuiText.format("gui.explainstone.sidebar.refresh"))
             .divider()
-            .button(BTN_UPLOAD_ALL, I18n.format("gui.explainstone.upload.all"))
+            .button(BTN_UPLOAD_ALL, GuiText.format("gui.explainstone.upload.all"))
             .divider()
-            .button(BTN_OPEN_FOLDER, I18n.format("gui.explainstone.sidebar.open_folder"))
-            .button(BTN_RESCAN, I18n.format("gui.explainstone.sidebar.rescan"))
-            .button(BTN_CONVERT_SITE, I18n.format("gui.explainstone.sidebar.convert_site"));
+            .button(BTN_OPEN_FOLDER, GuiText.format("gui.explainstone.sidebar.open_folder"))
+            .button(BTN_RESCAN, GuiText.format("gui.explainstone.sidebar.rescan"))
+            .button(BTN_CONVERT_SITE, GuiText.format("gui.explainstone.sidebar.convert_site"));
         if (!fits()) {
             // 太小：连按钮都不放。看不见却点得到，比"不显示"更像坏了
             return;
@@ -178,7 +177,7 @@ public class UploadScreen extends GuiScreen {
                 LocalMusicIndex.requestRefresh();
                 nextRefresh = 0L;
                 rebuildRows();
-                setStatus(I18n.format("gui.explainstone.sidebar.refreshing"));
+                setStatus(GuiText.format("gui.explainstone.sidebar.refreshing"));
                 break;
             case BTN_UPLOAD_ALL:
                 uploadAll();
@@ -205,18 +204,18 @@ public class UploadScreen extends GuiScreen {
      */
     private void uploadAll() {
         if (!ClientCatalog.isKnown()) {
-            setStatus(I18n.format("gui.explainstone.upload.catalog_pending"));
+            setStatus(GuiText.format("gui.explainstone.upload.catalog_pending"));
             return;
         }
         File dir = ClientSetup.musicDir;
         UploadBatch.Result result = UploadBatch.uploadAll(dir, rows);
         if (result.ready == 0) {
-            setStatus(I18n.format("gui.explainstone.upload.all_nothing"));
+            setStatus(GuiText.format("gui.explainstone.upload.all_nothing"));
         } else if (result.refused == 0) {
-            setStatus(I18n.format("gui.explainstone.upload.all_started",
+            setStatus(GuiText.format("gui.explainstone.upload.all_started",
                 String.valueOf(result.queued)));
         } else {
-            setStatus(I18n.format("gui.explainstone.upload.all_partly",
+            setStatus(GuiText.format("gui.explainstone.upload.all_partly",
                 String.valueOf(result.queued), String.valueOf(result.refused)));
         }
         // **别让"清场"把总结吃掉**：每一次 startQuiet 都会先 UploadNotice.clear()，
@@ -237,9 +236,9 @@ public class UploadScreen extends GuiScreen {
         if (OpenFolder.open(dir)) {
             TrackLibrary.rescan();
             LocalMusicIndex.requestRefresh();
-            setStatus(I18n.format("gui.explainstone.upload.folder_opened"));
+            setStatus(GuiText.format("gui.explainstone.upload.folder_opened"));
         } else {
-            setStatus(I18n.format("gui.explainstone.simple.local_failed",
+            setStatus(GuiText.format("gui.explainstone.simple.local_failed",
                 dir == null ? "?" : dir.getAbsolutePath()));
         }
     }
@@ -253,16 +252,16 @@ public class UploadScreen extends GuiScreen {
         LocalMusicIndex.requestRefresh();
         DeletedMirror.request(true);
         rebuildRows();
-        setStatus(I18n.format("gui.explainstone.upload.rescanned",
+        setStatus(GuiText.format("gui.explainstone.upload.rescanned",
             String.valueOf(rows.size())));
     }
 
     /** 「打开格式转换网站」：系统浏览器打开 {@link Links#FORMAT_CONVERTER}（动作在 Links，界面不碰进程）。 */
     private void openConverter() {
         if (Links.open(Links.FORMAT_CONVERTER)) {
-            setStatus(I18n.format("gui.explainstone.upload.site_opened"));
+            setStatus(GuiText.format("gui.explainstone.upload.site_opened"));
         } else {
-            setStatus(I18n.format("gui.explainstone.upload.site_failed", Links.FORMAT_CONVERTER));
+            setStatus(GuiText.format("gui.explainstone.upload.site_failed", Links.FORMAT_CONVERTER));
         }
     }
 
@@ -343,19 +342,19 @@ public class UploadScreen extends GuiScreen {
         if (uploadingName != null) {
             int percent = Uploader.progressPercent();
             String line = percent >= 0
-                ? I18n.format("gui.explainstone.upload.progress", uploadingName, String.valueOf(percent))
-                : I18n.format("gui.explainstone.upload.progress_unknown", uploadingName);
+                ? GuiText.format("gui.explainstone.upload.progress", uploadingName, String.valueOf(percent))
+                : GuiText.format("gui.explainstone.upload.progress_unknown", uploadingName);
             // 队列只报数量、不点名：点名会把这一行撑长、还得轮换，而玩家要知道的是"还剩几首"。
             // 排着的是哪几首，列表里那几行「等待上传」已经写着名字了。
             if (queuedCount > 0) {
-                line = line + I18n.format("gui.explainstone.upload.queue_suffix",
+                line = line + GuiText.format("gui.explainstone.upload.queue_suffix",
                     String.valueOf(queuedCount));
             }
             return TextWrap.ellipsize(line, contentWidth(), measure());
         }
         if (queuedCount > 0) {
             return TextWrap.ellipsize(
-                I18n.format("gui.explainstone.upload.queued_line_n", String.valueOf(queuedCount)),
+                GuiText.format("gui.explainstone.upload.queued_line_n", String.valueOf(queuedCount)),
                 contentWidth(), measure());
         }
         return null;
@@ -391,7 +390,7 @@ public class UploadScreen extends GuiScreen {
 
     /** 底部状态行：按内容区宽度折行，宽度或文案变了就重算（状态随时在变，所以键里两者都有）。 */
     private List<String> statusLines() {
-        String text = status != null ? status : I18n.format("gui.explainstone.upload.idle");
+        String text = status != null ? status : GuiText.format("gui.explainstone.upload.idle");
         String key = width + "|" + text;
         if (!key.equals(statusKey)) {
             statusKey = key;
@@ -448,12 +447,12 @@ public class UploadScreen extends GuiScreen {
         }
         // 目录还没到：不知道服务端有没有这一首，放行就可能把「已上传」再传一遍
         if (!ClientCatalog.isKnown()) {
-            setStatus(I18n.format("gui.explainstone.upload.catalog_pending"));
+            setStatus(GuiText.format("gui.explainstone.upload.catalog_pending"));
             return;
         }
         // 目录已知但这一首已经在里面（行是 10 tick 前建的）：同样不发包
         if (ClientCatalog.contains(row.name)) {
-            setStatus(I18n.format("gui.explainstone.upload.already", row.name));
+            setStatus(GuiText.format("gui.explainstone.upload.already", row.name));
             LocalMusicIndex.requestRefresh();
             rebuildRows();
             return;
@@ -473,23 +472,23 @@ public class UploadScreen extends GuiScreen {
     private void explain(LocalTrackStatus.Row row) {
         switch (row.state) {
             case UPLOADED:
-                setStatus(I18n.format("gui.explainstone.upload.already", row.name));
+                setStatus(GuiText.format("gui.explainstone.upload.already", row.name));
                 break;
             case UPLOADING:
             case RETRYING:
-                setStatus(I18n.format("gui.explainstone.upload.in_progress", row.name));
+                setStatus(GuiText.format("gui.explainstone.upload.in_progress", row.name));
                 break;
             case QUEUED:
                 // 「当前正在传」要用 currentName 而不是 uploadingName：排在队里却被点的这一行，
                 // 前面那首可能正在算哈希 / 等服务端受理（uploadingName 为 null），
                 // 这时报"正在传：?"比不报还糟——占着位置的就是它，说清楚就行
-                setStatus(I18n.format("gui.explainstone.upload.in_queue", row.name,
+                setStatus(GuiText.format("gui.explainstone.upload.in_queue", row.name,
                     Uploader.currentName() == null ? "?" : Uploader.currentName()));
                 break;
             case BLOCKED:
                 // 第二个参数只有「超限」那条用得上：上限是服务端说了算的（可能小于 32 MiB），
                 // 写死在文案里就会指着 32 MiB 说"超过 32 MiB"
-                setStatus(I18n.format("gui.explainstone.upload.blocked." + row.reason,
+                setStatus(GuiText.format("gui.explainstone.upload.blocked." + row.reason,
                     row.name, String.format(java.util.Locale.ROOT, "%.0f",
                         Uploader.singleFileLimit() / 1048576.0D)));
                 break;
@@ -543,12 +542,12 @@ public class UploadScreen extends GuiScreen {
         drawDefaultBackground();
         if (!fits()) {
             // 只留一句提示：这个尺寸下再多画一行都会压到别的东西上
-            drawCenteredString(fontRenderer, I18n.format("gui.explainstone.window_too_small"),
+            drawCenteredString(fontRenderer, GuiText.format("gui.explainstone.window_too_small"),
                 width / 2, height / 2 - 4, 0xD0D0D0);
             return;
         }
         // 标题竖排在界面最左边、上下居中：与主界面同一条口径，整串旋转 270°
-        ChromeText.drawVertical(fontRenderer, I18n.format("gui.explainstone.upload.title"),
+        ChromeText.drawVertical(fontRenderer, GuiText.format("gui.explainstone.upload.title"),
             Layout.titleLeft(), height, 0xFFFFFF);
         // 顶部什么都不写：列表上沿与左栏第一格同一条线（见 listTop），
         // 进度 / 排队那一句挪到列表下方、状态行上方。
@@ -566,10 +565,10 @@ public class UploadScreen extends GuiScreen {
         // 目录没到：五行一个都判不出来（每行都只能算"不知道"），干脆一条都不画——
         // 画成「可上传」再拒绝，比不画更像坏了。等服务端答复（通常一两秒）自然就出来
         if (!ClientCatalog.isKnown()) {
-            drawWrapped(I18n.format("gui.explainstone.upload.catalog_pending"),
+            drawWrapped(GuiText.format("gui.explainstone.upload.catalog_pending"),
                 contentLeft() + 3, listTop() + 3, 0xFF5555);
         } else if (rows.isEmpty()) {
-            drawWrapped(I18n.format("gui.explainstone.upload.empty"),
+            drawWrapped(GuiText.format("gui.explainstone.upload.empty"),
                 contentLeft() + 3, listTop() + 3, 0xA0A0A0);
         } else {
             drawRows();
@@ -632,17 +631,17 @@ public class UploadScreen extends GuiScreen {
     private String stateText(LocalTrackStatus.Row row) {
         switch (row.state) {
             case UPLOADED:
-                return I18n.format("gui.explainstone.upload.state.uploaded");
+                return GuiText.format("gui.explainstone.upload.state.uploaded");
             case UPLOADING:
-                return I18n.format("gui.explainstone.upload.state.uploading");
+                return GuiText.format("gui.explainstone.upload.state.uploading");
             case RETRYING:
-                return I18n.format("gui.explainstone.upload.state.retrying");
+                return GuiText.format("gui.explainstone.upload.state.retrying");
             case QUEUED:
-                return I18n.format("gui.explainstone.upload.state.queued");
+                return GuiText.format("gui.explainstone.upload.state.queued");
             case BLOCKED:
-                return I18n.format("gui.explainstone.upload.state.blocked");
+                return GuiText.format("gui.explainstone.upload.state.blocked");
             default:
-                return I18n.format("gui.explainstone.upload.state.ready");
+                return GuiText.format("gui.explainstone.upload.state.ready");
         }
     }
 

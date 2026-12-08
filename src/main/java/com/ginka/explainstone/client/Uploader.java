@@ -17,6 +17,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 import com.ginka.explainstone.Explainstone;
 import com.ginka.explainstone.client.SpeakerPlayback;
+import com.ginka.explainstone.client.gui.GuiText;
 import com.ginka.explainstone.logic.TrackNames;
 import com.ginka.explainstone.logic.TransferLimits;
 import com.ginka.explainstone.logic.UploadQuota;
@@ -32,7 +33,6 @@ import com.ginka.explainstone.net.PacketUploadReply;
 import com.ginka.explainstone.util.Log;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.I18n;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextFormatting;
 import net.minecraft.util.text.event.ClickEvent;
@@ -318,7 +318,7 @@ public final class Uploader {
             }
             return;
         }
-        cancel(pending, I18n.format("msg.explainstone.upload.deleted_canceled", pending.name));
+        cancel(pending, GuiText.format("msg.explainstone.upload.deleted_canceled", pending.name));
     }
 
     /** 排队中的名字，**按轮的顺序**；没有就返回空表（上传界面据此标「等待上传」）。 */
@@ -423,23 +423,23 @@ public final class Uploader {
     private static void submit(File file, String rawName, TrackId knownId, boolean quiet,
                                boolean auto, boolean confirmed) {
         if (file == null || !file.isFile()) {
-            notify(quiet, I18n.format("msg.explainstone.upload.not_found",
+            notify(quiet, GuiText.format("msg.explainstone.upload.not_found",
                 file == null ? String.valueOf(rawName) : file.getAbsolutePath()));
             return;
         }
         String name = file.getName();
         // 与下发侧同一条规则：单层文件名、.ogg 结尾、不超过 128 字
         if (TrackNames.sanitize(name) == null) {
-            notify(quiet, I18n.format("msg.explainstone.upload.bad_name", name));
+            notify(quiet, GuiText.format("msg.explainstone.upload.bad_name", name));
             return;
         }
         long size = file.length();
         if (size <= 0L) {
-            notify(quiet, I18n.format("msg.explainstone.upload.empty", name));
+            notify(quiet, GuiText.format("msg.explainstone.upload.empty", name));
             return;
         }
         if (size > singleFileLimit) {
-            notify(quiet, I18n.format("msg.explainstone.upload.too_large", name,
+            notify(quiet, GuiText.format("msg.explainstone.upload.too_large", name,
                 mib(singleFileLimit)));
             return;
         }
@@ -447,7 +447,7 @@ public final class Uploader {
         // 服务端收齐后会拒收。这里**不阻断**（玩家可能就是想在服务端那边拿个明确的"不收"），
         // 但必须当场说一句，别让他等十几秒才看到失败。
         if (!OggProbe.looksLikeOgg(file)) {
-            notify(quiet, I18n.format("msg.explainstone.upload.not_ogg_hint", name));
+            notify(quiet, GuiText.format("msg.explainstone.upload.not_ogg_hint", name));
             // 日志字段名一律 ASCII：客户端 latest.log 是平台编码（中文 Windows = GBK），中文 grep 不到
             Log.warn("upload warn not-ogg name=" + name + " size=" + size
                 + " (upload continues, the server will reject it)");
@@ -457,7 +457,7 @@ public final class Uploader {
         // 都会走成"传完再传一遍"，然后在聊天栏里多出一条"已经有这份内容"。
         if (busy && inFlight(name)) {
             if (!quiet) {
-                reply(I18n.format("msg.explainstone.upload.busy", blocker()));
+                reply(GuiText.format("msg.explainstone.upload.busy", blocker()));
             }
             return;
         }
@@ -466,9 +466,9 @@ public final class Uploader {
             if (verdict != UploadQuota.Verdict.FITS) {
                 // **排不下必须说**：界面上没有别的地方能说清"这一首没进队列"
                 notify(quiet, verdict == UploadQuota.Verdict.BYTES
-                    ? I18n.format("msg.explainstone.upload.queue_bytes", name,
+                    ? GuiText.format("msg.explainstone.upload.queue_bytes", name,
                         mib(UploadQuota.PER_PLAYER_BYTES))
-                    : I18n.format("msg.explainstone.upload.queue_tracks", name,
+                    : GuiText.format("msg.explainstone.upload.queue_tracks", name,
                         String.valueOf(UploadQuota.PER_PLAYER_TRACKS)));
                 Log.info("upload queue refused name=" + name + " size=" + size + " reason="
                     + (verdict == UploadQuota.Verdict.BYTES ? "quota-bytes" : "quota-tracks")
@@ -488,7 +488,7 @@ public final class Uploader {
             String blocker = blocker();
             queue.addLast(fresh);
             if (!quiet) {
-                reply(I18n.format("msg.explainstone.upload.queued", name,
+                reply(GuiText.format("msg.explainstone.upload.queued", name,
                     String.valueOf(queue.size()), blocker));
             }
             Log.debug("upload queued name=" + name + " size=" + size
@@ -529,7 +529,7 @@ public final class Uploader {
                             public void run() {
                                 // 期间玩家可能取消 / 断线 / 换服：这个任务已经不作数了
                                 if (isLive(fresh)) {
-                                    fail(fresh, I18n.format("msg.explainstone.upload.read_failed",
+                                    fail(fresh, GuiText.format("msg.explainstone.upload.read_failed",
                                         String.valueOf(e.getMessage())));
                                 }
                             }
@@ -553,7 +553,7 @@ public final class Uploader {
         } catch (RejectedExecutionException e) {
             // 关停中：这个任务也不会再有机会发片了，直接摘掉
             if (isLive(fresh)) {
-                fail(fresh, I18n.format("msg.explainstone.upload.read_failed",
+                fail(fresh, GuiText.format("msg.explainstone.upload.read_failed",
                     String.valueOf(e.getMessage())));
             }
         }
@@ -685,10 +685,10 @@ public final class Uploader {
             return;
         }
         TextComponentString text = new TextComponentString(
-            Explainstone.CHAT_PREFIX + I18n.format("msg.explainstone.upload.deleted_confirm", name));
+            Explainstone.CHAT_PREFIX + GuiText.format("msg.explainstone.upload.deleted_confirm", name));
         if (name.indexOf(' ') < 0) {
             TextComponentString yes = new TextComponentString(
-                I18n.format("msg.explainstone.upload.deleted_confirm_yes"));
+                GuiText.format("msg.explainstone.upload.deleted_confirm_yes"));
             yes.getStyle().setColor(TextFormatting.AQUA);
             yes.getStyle().setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND,
                 "/es upload " + name + " confirm"));
@@ -773,7 +773,7 @@ public final class Uploader {
     private static void reportPruned(boolean quiet) {
         int dropped = pruneQueue();
         if (dropped > 0) {
-            notify(quiet, I18n.format("msg.explainstone.upload.queue_pruned",
+            notify(quiet, GuiText.format("msg.explainstone.upload.queue_pruned",
                 String.valueOf(dropped)));
             Log.info("upload queue pruned count=" + dropped + " left=" + queue.size());
         }
@@ -791,7 +791,7 @@ public final class Uploader {
             if (next != null) {
                 next.lastTick = tick;
             }
-            cancel(waiting, I18n.format("msg.explainstone.upload.deleted_canceled",
+            cancel(waiting, GuiText.format("msg.explainstone.upload.deleted_canceled",
                 waiting.name));
         }
         Job current = job;
@@ -807,7 +807,7 @@ public final class Uploader {
         if (current.phase == PHASE_CHECKING) {
             // 哈希还在后台跑（或刚点完）：只判它有没有卡死，不重复发起
             if (tick - current.lastTick > TIMEOUT_TICKS) {
-                fail(current, I18n.format("msg.explainstone.upload.timeout"));
+                fail(current, GuiText.format("msg.explainstone.upload.timeout"));
             }
             return;
         }
@@ -833,7 +833,7 @@ public final class Uploader {
             return;
         }
         if (tick - current.lastTick > TIMEOUT_TICKS) {
-            fail(current, I18n.format("msg.explainstone.upload.timeout"));
+            fail(current, GuiText.format("msg.explainstone.upload.timeout"));
         }
     }
 
@@ -871,7 +871,7 @@ public final class Uploader {
         switch (message.code()) {
             case PacketUploadReply.ACCEPT:
                 if (!openInput(current)) {
-                    fail(current, I18n.format("msg.explainstone.upload.read_failed", current.name));
+                    fail(current, GuiText.format("msg.explainstone.upload.read_failed", current.name));
                     return;
                 }
                 current.phase = PHASE_SENDING;
@@ -880,14 +880,14 @@ public final class Uploader {
                 finish(current);
                 return;
             case PacketUploadReply.DUPLICATE:
-                fail(current, I18n.format("msg.explainstone.upload.duplicate", message.text()));
+                fail(current, GuiText.format("msg.explainstone.upload.duplicate", message.text()));
                 return;
             case PacketUploadReply.DUPLICATE_OTHER_NAME:
-                fail(current, I18n.format("msg.explainstone.upload.duplicate_other",
+                fail(current, GuiText.format("msg.explainstone.upload.duplicate_other",
                     message.text()));
                 return;
             case PacketUploadReply.NAME_TAKEN:
-                fail(current, I18n.format("msg.explainstone.upload.name_taken", message.text()));
+                fail(current, GuiText.format("msg.explainstone.upload.name_taken", message.text()));
                 return;
             case PacketUploadReply.NEED_CONFIRM:
                 // 本地镜像没过期时这边本该先问；能走到这里说明镜像落后了（刚被管理员删掉）。
@@ -900,47 +900,47 @@ public final class Uploader {
                 if (message.a() > 0L) {
                     singleFileLimit = message.a();
                 }
-                fail(current, I18n.format("msg.explainstone.upload.too_large", current.name,
+                fail(current, GuiText.format("msg.explainstone.upload.too_large", current.name,
                     mib(message.a())));
                 return;
             case PacketUploadReply.EMPTY:
-                fail(current, I18n.format("msg.explainstone.upload.empty", current.name));
+                fail(current, GuiText.format("msg.explainstone.upload.empty", current.name));
                 return;
             case PacketUploadReply.QUOTA_BYTES:
                 // a = 已用 + 本次，b = 上限 → 已用 = a - 本次；顺带把队里放不下的摘掉
                 noteServerUsage(Math.max(0L, message.a() - current.size), -1);
-                fail(current, I18n.format("msg.explainstone.upload.quota_bytes",
+                fail(current, GuiText.format("msg.explainstone.upload.quota_bytes",
                     mib(message.a()), mib(message.b())));
                 reportPruned(current.quiet);
                 return;
             case PacketUploadReply.QUOTA_TRACKS:
                 noteServerUsage(-1L, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, message.a())));
-                fail(current, I18n.format("msg.explainstone.upload.quota_tracks",
+                fail(current, GuiText.format("msg.explainstone.upload.quota_tracks",
                     String.valueOf(message.a()), String.valueOf(message.b())));
                 reportPruned(current.quiet);
                 return;
             case PacketUploadReply.BAD_NAME:
-                fail(current, I18n.format("msg.explainstone.upload.bad_name", current.name));
+                fail(current, GuiText.format("msg.explainstone.upload.bad_name", current.name));
                 return;
             case PacketUploadReply.HASH_MISMATCH:
-                fail(current, I18n.format("msg.explainstone.upload.hash_mismatch"));
+                fail(current, GuiText.format("msg.explainstone.upload.hash_mismatch"));
                 return;
             case PacketUploadReply.SHORT:
-                fail(current, I18n.format("msg.explainstone.upload.short",
+                fail(current, GuiText.format("msg.explainstone.upload.short",
                     String.valueOf(message.a()), String.valueOf(message.b())));
                 return;
             case PacketUploadReply.NO_SESSION:
-                fail(current, I18n.format("msg.explainstone.upload.no_session"));
+                fail(current, GuiText.format("msg.explainstone.upload.no_session"));
                 return;
             case PacketUploadReply.IO_ERROR:
-                fail(current, I18n.format("msg.explainstone.upload.io_error"));
+                fail(current, GuiText.format("msg.explainstone.upload.io_error"));
                 return;
             case PacketUploadReply.NOT_OGG:
-                fail(current, I18n.format("msg.explainstone.upload.not_ogg", current.name));
+                fail(current, GuiText.format("msg.explainstone.upload.not_ogg", current.name));
                 return;
             case PacketUploadReply.ABORTED:
             default:
-                fail(current, I18n.format("msg.explainstone.upload.aborted", message.text()));
+                fail(current, GuiText.format("msg.explainstone.upload.aborted", message.text()));
         }
     }
 
@@ -1002,7 +1002,7 @@ public final class Uploader {
             current.in.seek(ChunkPlan.chunkStart(index, ChunkPlan.CHUNK_BYTES));
             current.in.readFully(data);
         } catch (IOException e) {
-            fail(current, I18n.format("msg.explainstone.upload.read_failed",
+            fail(current, GuiText.format("msg.explainstone.upload.read_failed",
                 String.valueOf(e.getMessage())));
             return false;
         }

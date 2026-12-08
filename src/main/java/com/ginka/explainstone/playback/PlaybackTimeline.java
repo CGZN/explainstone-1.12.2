@@ -26,17 +26,22 @@ public final class PlaybackTimeline {
     public static final long MILLIS_PER_TICK = 50L;
 
     /**
-     * 起播前留给客户端准备的时间（决策 BI ②）：1 秒。
+     * 起播前留给客户端准备的时间（决策 BI ②）：**1.7 秒 = 34 tick**。
      *
      * <p><b>为什么要有它</b>：若把服务端"开始播"的那一刻直接当锚点，各客户端解码、
      * 填缓冲、建 OpenAL 源要花几百毫秒，于是每台机器真正出声的时刻都不一样——快的先放完，
      * 慢的还在半途，服务端一判"曲末"就换歌，慢的那台就成了"没播完就切"。
      *
-     * <p>把锚点放到"现在 + 1 秒"，等于给所有客户端留同一段准备时间，再各自按"锚点 − 现在"
+     * <p>把锚点放到"现在 + 1.7 秒"，等于给所有客户端留同一段准备时间，再各自按"锚点 − 现在"
      * 算出还差多久才出声。**必须与状态包里的 {@code serverTick} 配套**：
-     * 只加延迟不补时间戳，客户端会提前 1 秒起播，反而先放完。
+     * 只加延迟不补时间戳，客户端会提前 1.7 秒起播，反而先放完。
+     *
+     * <p><b>为什么是 34 而不是 20</b>：1 秒在开发机上够用，但机械盘 + 冷启动的机器上解码与填缓冲
+     * 常常吃满一秒（首次打开 ogg、多人下同时下载时更明显），慢的那台仍会晚出声。1.7 秒是所有客户端
+     * 都留有余量的档位，又不至于让玩家点下去之后觉得"没反应"。34 tick 是 1.7 秒的整 tick 值
+     * （20 tick/s × 1.7 = 34）。
      */
-    public static final int START_DELAY_TICKS = 20;
+    public static final int START_DELAY_TICKS = 34;
 
     /** 显式不要延迟：只给单测用，业务路径别传它。 */
     public static final int NO_START_DELAY = 0;
@@ -206,7 +211,9 @@ public final class PlaybackTimeline {
 
     /** 换一首：索引由调用方给（列表推进/点选），进度从头开始。 */
     public void selectTrack(int index, long nowTick) {
-        selectTrack(index, nowTick, START_DELAY_TICKS);
+        // 用实例字段而不是静态常量：单测注入 NO_START_DELAY 之后，换歌路径也得跟着为 0，
+        // 否则"换歌"与"播放"两条路的延迟会不一致（服务端的 advanceAndBegin 正是先 select 后 play）
+        selectTrack(index, nowTick, startDelayTicks);
     }
 
     /** @param delayTicks 同 {@link #play(long, int)}：换歌也要给客户端准备时间。 */

@@ -6,6 +6,7 @@ import com.ginka.explainstone.logic.TrackRef;
 import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.util.Log;
+import com.ginka.explainstone.util.MsgKey;
 
 import java.util.List;
 import java.util.Locale;
@@ -294,6 +295,6 @@ public final class AdminService {
         if (sender == null) {
             return;
         }
-        sender.sendMessage(new TextComponentTranslation(key, args));
+        sender.sendMessage(new TextComponentTranslation(MsgKey.of(sender, key), args));
     }
 }

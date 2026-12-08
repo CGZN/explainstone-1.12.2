@@ -12,10 +12,12 @@ import com.ginka.explainstone.server.CatalogStore;
 import com.ginka.explainstone.speaker.PlayMode;
 import com.ginka.explainstone.tile.SpeakerTileEntity;
 import com.ginka.explainstone.util.Log;
+import com.ginka.explainstone.util.MsgKey;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.TextComponentTranslation;
@@ -108,6 +110,23 @@ public class PacketSpeakerAction implements IMessage {
      * 版本比自己手上的新，就发这一条。只读动作——不改状态、不刷"最后一个操作者"。
      */
     public static final byte REQUEST_LIST = 15;
+    /**
+     * 「全局同步」顺带做的重扫 + 实体审计（U29，4.4.4）。
+     *
+     * <p><b>为什么由客户端发</b>：单人存档里投放口 {@code music/} 与实体区 {@code store/} 就在这台机器上，
+     * 玩家改完文件点一下同步（或敲 {@code /es reload}），期望的是"现在看到的与磁盘一致"。多人服上则不然——
+     * 重扫要读目录、审计会把失效条目下架，那是**管理动作**，不该由一个界面按钮替别的玩家决定。
+     *
+     * <p><b>所以只在集成服务端执行</b>：客户端按 {@code Minecraft.isSingleplayer()} 决定发不发，
+     * 服务端再按 {@code MinecraftServer.isDedicatedServer()} 判一次——包是客户端造的，不能只信他那侧。
+     * 专用服上收到就静默丢弃（只留一行 debug），那不是异常。
+     *
+     * <p><b>与方块无关</b>：两个入口（界面按钮、{@code /es reload}）都可能离方块很远，
+     * 所以它不参与"8 格内"与"归属"那套校验，见 {@link #handle} 开头那段分流。
+     *
+     * <p><b>编号 16</b>：0–10 与 14、15 已用；4 退役不复用；11–13 留给 U18 / U19。
+     */
+    public static final byte RESCAN = 16;
 
     /** 8 格，与容器交互的常规距离一致。 */
     private static final double MAX_DISTANCE_SQ = 64.0D;
@@ -225,6 +244,17 @@ public class PacketSpeakerAction implements IMessage {
         return new PacketSpeakerAction(pos, REQUEST_LIST, 0, "");
     }
 
+    /**
+     * 「全局同步」的附带动作：重扫投放口 + 审计 `store/`（单人存档才生效，见 {@link #RESCAN}）。
+     *
+     * <p>**不带方块**：{@code /es reload} 的时候玩家可能站在空地上、一个讲解石都没有。它做的
+     * 不是"对某块方块的操作"，所以 {@link #handle} 里在方块校验之前就把它分流走了；线上仍占着
+     * {@code pos} 那 8 个字节，填 {@link BlockPos#ORIGIN}。
+     */
+    public static PacketSpeakerAction rescan() {
+        return new PacketSpeakerAction(BlockPos.ORIGIN, RESCAN, 0, "");
+    }
+
     public static PacketSpeakerAction duration(BlockPos pos, int ticks) {
         return new PacketSpeakerAction(pos, REPORT_DURATION, ticks, "");
     }
@@ -292,6 +322,12 @@ public class PacketSpeakerAction implements IMessage {
         // 包本身就畸形（字段不足 / 字符串越界）：一个字都没读过，也就谈不上改什么
         if (malformed != null) {
             reject(player, PacketRejected.MALFORMED, malformed);
+            return;
+        }
+        // RESCAN 与哪块方块无关（{@code /es reload} 时玩家常在空地上）：放在方块校验之前分流，
+        // 因此也不参与"8 格内"与"归属"那两条——它做的不是对某个方块的操作。
+        if (action == RESCAN) {
+            rescanServer(player);
             return;
         }
         World world = player.world;
@@ -462,9 +498,11 @@ public class PacketSpeakerAction implements IMessage {
                 // 名单按需拉：只发给他，同样按 24 KB 分批（见 PacketSpeakerList）
                 PacketSpeakerList.sendTo(player, tile);
                 return;
+            // RESCAN 不在这里：它在 handle 开头就分流走了（不需要方块）
             case QUERY: {
                 long queryNow = world.getTotalWorldTime();
-                player.sendMessage(new TextComponentTranslation("msg.explainstone.server_status",
+                player.sendMessage(new TextComponentTranslation(
+                    MsgKey.of(player, "msg.explainstone.server_status"),
                     pos.toString(),
                     tile.state().toString(),
                     String.valueOf(state.getValue(SpeakerBlock.PLAYING)),
@@ -556,6 +594,39 @@ public class PacketSpeakerAction implements IMessage {
     }
 
     /**
+     * 集成服务端里重扫投放口 + 审计 `store/`（U29）。两个入口共用：界面「全局同步」与 `/es reload`。
+     *
+     * <p>**专用服一律不做**：那是别人的机器，重扫会读目录、审计会挪文件 / 下架条目，属于管理动作
+     * （客户端也不发，见 {@code ClientRefresh}）。收到就静默丢弃，不算异常。
+     */
+    private static void rescanServer(EntityPlayerMP player) {
+        MinecraftServer server = player.getServer();
+        if (server == null || server.isDedicatedServer()) {
+            Log.debug("rescan ignored on dedicated server player=" + player.getName());
+            return;
+        }
+        CatalogStore.RescanResult result = CatalogStore.rescanNow();
+        if (!result.ok) {
+            // 目录不可信时 rescanNow 一个字节都不动（它开头那段），照实说一句
+            player.sendMessage(new TextComponentTranslation(
+                "msg.explainstone.rescan.blocked"));
+            return;
+        }
+        if (result.missing == 0 && result.restored == 0 && result.dropped == 0) {
+            player.sendMessage(new TextComponentTranslation(
+                "msg.explainstone.rescan.done", String.valueOf(result.files)));
+            return;
+        }
+        player.sendMessage(new TextComponentTranslation(
+            "msg.explainstone.rescan.fixed",
+            String.valueOf(result.files),
+            String.valueOf(result.missing),
+            String.valueOf(result.restored),
+            String.valueOf(result.dropped),
+            String.valueOf(result.deferred)));
+    }
+
+    /**
      * 动作号是不是我们认识的。
      *
      * <p>0/1/2/3/5/6/7/8/9/10/14/15 有效；4（`CYCLE_MODE`）已退役，11/12/13 留给 U18/U19。
@@ -576,6 +647,7 @@ public class PacketSpeakerAction implements IMessage {
             case REQUEST_STATE:
             case REQUEST_LIST:
             case SET_TRACKS_AND_PLAY:
+            case RESCAN:
                 return true;
             default:
                 return false;

@@ -6,6 +6,7 @@ import com.ginka.explainstone.media.Capability;
 import com.ginka.explainstone.media.CatalogFilter;
 import com.ginka.explainstone.server.CatalogStore;
 import com.ginka.explainstone.util.Log;
+import com.ginka.explainstone.util.MsgKey;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
@@ -105,7 +106,8 @@ public class PacketClientHello implements IMessage {
             Log.warn("协议版本不一致 player=" + player.getName()
                 + " client=" + message.getProtocolVersion() + " server=" + Protocol.PROTOCOL_VERSION
                 + " clientMod=" + message.getModVersion());
-            player.sendMessage(new TextComponentTranslation("msg.explainstone.version_mismatch",
+            player.sendMessage(new TextComponentTranslation(
+                MsgKey.of(player, "msg.explainstone.version_mismatch"),
                 String.valueOf(message.getProtocolVersion()),
                 String.valueOf(Protocol.PROTOCOL_VERSION),
                 message.getModVersion()));

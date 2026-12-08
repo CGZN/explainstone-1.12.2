@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
+import com.ginka.explainstone.client.gui.GuiText;
 import com.ginka.explainstone.media.TrackId;
 import com.ginka.explainstone.util.Log;
 
@@ -272,7 +273,8 @@ public final class CacheAll {
     private static void chat(String key, Object... args) {
         EntityPlayer player = Minecraft.getMinecraft().player;
         if (player != null) {
-            player.sendMessage(new TextComponentTranslation(key, args));
+            // 这几条走聊天，不经过界面的 setStatus；键仍按单 / 多人分叉，口径与界面一致
+            player.sendMessage(new TextComponentTranslation(GuiText.key(key), args));
         }
     }
 

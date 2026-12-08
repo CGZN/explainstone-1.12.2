@@ -246,44 +246,51 @@ public class PlaybackTimelineTest {
     }
 
     /**
-     * 决策 BI ②：起播留 1 秒准备时间。
+     * 决策 BI ②：起播留 1.7 秒准备时间（34 tick）。
      *
      * <p>延迟期内进度停在起点（界面不该画出负进度），锚点到了才按 50ms/tick 前进。
      * 没有这条，各客户端"收到快照就开始播"，解码慢的那台永远落后，服务端一判曲末就把它切掉。
+     *
+     * <p>断言按 {@link PlaybackTimeline#START_DELAY_TICKS} 推，不写死 20：这一档是调出来的
+     * （1 秒 → 1.7 秒），写死数字的话每次调档都要改三处测试。
      */
     @Test
     public void startDelayHoldsProgressUntilAnchor() {
+        int delay = PlaybackTimeline.START_DELAY_TICKS;
         PlaybackTimeline timeline = new PlaybackTimeline();
         timeline.play(T0);
         assertEquals(0L, timeline.elapsedAt(T0));
-        assertEquals(0L, timeline.elapsedAt(T0 + 19L));
-        assertEquals(0L, timeline.elapsedAt(T0 + 20L));
-        assertEquals(500L, timeline.elapsedAt(T0 + 30L));
+        assertEquals(0L, timeline.elapsedAt(T0 + delay - 1L));
+        assertEquals(0L, timeline.elapsedAt(T0 + delay));
+        assertEquals(500L, timeline.elapsedAt(T0 + delay + 10L));
     }
 
     /** 换歌同样要等：锚点是"新歌开始"的时刻，不是"服务端决定换歌"的时刻。 */
     @Test
     public void advanceAlsoWaitsForAnchor() {
+        int delay = PlaybackTimeline.START_DELAY_TICKS;
         PlaybackTimeline timeline = new PlaybackTimeline();
         timeline.setDurationMs(1000L);
         timeline.play(T0);
         assertTrue(timeline.advance(T0 + 21L, 3, false));
         assertEquals(1, timeline.currentIndex());
-        assertEquals(0L, timeline.elapsedAt(T0 + 40L));
-        assertEquals(500L, timeline.elapsedAt(T0 + 51L));
+        // 锚点 = T0 + 21 + delay
+        assertEquals(0L, timeline.elapsedAt(T0 + 21L + delay - 1L));
+        assertEquals(500L, timeline.elapsedAt(T0 + 21L + delay + 10L));
     }
 
-    /** 延迟期内暂停：进度仍是 0，续播要重新等满 1 秒，而不是"暂停一下就跳过准备期"。 */
+    /** 延迟期内暂停：进度仍是 0，续播要重新等满一档准备期，而不是"暂停一下就跳过准备期"。 */
     @Test
     public void pauseDuringStartDelayKeepsZero() {
+        int delay = PlaybackTimeline.START_DELAY_TICKS;
         PlaybackTimeline timeline = new PlaybackTimeline();
         timeline.play(T0);
         timeline.pause(T0 + 5L);
         assertEquals(PlaybackState.PAUSED, timeline.state());
         assertEquals(0L, timeline.elapsedAt(T0 + 100L));
         timeline.play(T0 + 200L);
-        assertEquals(0L, timeline.elapsedAt(T0 + 210L));
-        assertEquals(500L, timeline.elapsedAt(T0 + 230L));
+        assertEquals(0L, timeline.elapsedAt(T0 + 200L + delay - 1L));
+        assertEquals(500L, timeline.elapsedAt(T0 + 200L + delay + 10L));
     }
 
     /** 三态的 byte 值要稳定：NBT 与网络包都按 ordinal 走。 */
