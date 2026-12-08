@@ -44,20 +44,14 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * 放行等于让刚传完的歌被再传一遍。两道闸：目录未知 → 一律不传；目录已知但这一首已在
  * 目录里 → 也不传（防止 10 tick 的刷新间隔里点中刚传完的那一行）。
  *
- * <p><b>4.3.0 的改版</b>：入口从主界面的「上传…」换成「新增音频文件」，版式换成与主界面同一套
- * 左栏（{@link Sidebar}）——刷新 / 全部上传 / 打开文件夹 / 重新扫描本地歌曲 / 打开格式转换网站。
- * 原来压在底部的「重扫」「返回」两个按钮随之撤掉：重扫进了左栏，返回只剩 ESC（与主界面一致）。
+ * <p><b>版式</b>：入口是主界面的「新增音频文件」，与主界面共用同一套左栏（{@link Sidebar}）——
+ * 刷新 / 全部上传 / 打开文件夹 / 重新扫描本地歌曲 / 打开格式转换网站；返回只剩 ESC。
+ * 左栏跟 {@link Chrome} 一起缩放，顶部提示的上沿与左栏第一格对齐；右侧内容区（提示、进度、列表、
+ * 状态行）的字号不缩放。
  *
- * <p><b>4.3.1</b>：左栏跟着字号缩一档（{@link Chrome}、{@link MiniButton}），顶部提示的上沿
- * 与左栏第一格对齐。右侧内容区（提示、进度、列表、状态行）的字号一个字没动。
- *
- * <p><b>4.3.6</b>：顶部那句说明整段撤掉——页面打开时右边只有进度行（有任务才有）和列表，
- * 列表上移 11px。「点「可上传」的行开始传」这句仍由底部状态行负责，没有丢信息。
- *
- * <p><b>4.3.7</b>：列表上沿与左栏第一格（「全局同步」）**同一条线**。4.3.6 之后列表上面还留着
- * 那行进度（没任务时是一行空白），于是整页的列表比左栏低一行。现在进度 / 排队那一句挪到
- * <b>列表下方、状态行上方</b>——它本来就是"正在发生什么"的说明，和底部那些话归在一起；
- * 而且只在真有任务时才占位，没任务时列表不会平白短一行（4.3.3 那条"底部只有底色的一行"的教训）。
+ * <p>顶部什么都不写：列表上沿与左栏第一格（「全局同步」）**同一条线**。进度 / 排队那一句画在
+ * **列表下方、状态行上方**——它说的是"正在发生什么"，和底部那些话归在一起；只在真有任务时
+ * 占位，没任务时列表不会平白短一行。
  */
 @SideOnly(Side.CLIENT)
 public class UploadScreen extends GuiScreen {
@@ -78,10 +72,9 @@ public class UploadScreen extends GuiScreen {
      * 直接画到标题与按钮上（实测 227×105 整页叠字）。这里的口径是**停止显示**，不是继续挤：
      * 左栏排不完、或进度 + 至少一行列表 + 状态行装不下，就只留一句提示。
      *
-     * <p>4.3.4 起标题竖排到最左边，左栏让出 {@link Layout#TITLE_W} 一列：180 + 12 = 192。
-     * 4.3.6 把顶部那句说明整段删掉、4.3.7 又把列表上沿提到与左栏同一条线，两次都是往上收，
-     * 下限**不变**——160 是实测过的边界（再低连一行列表加状态行都放不下），空出来的地方
-     * 不会让最小尺寸往下改。
+     * <p>标题竖排到最左边，左栏让出 {@link Layout#TITLE_W} 一列：180 + 12 = 192。
+     * 下限 160 是实测过的边界（再低连一行列表加状态行都放不下），顶部与列表两次往上收都
+     * 没有让最小尺寸往下改。
      */
     private static final int MIN_W = 180 + Layout.TITLE_W;
     private static final int MIN_H = 160;
@@ -301,13 +294,12 @@ public class UploadScreen extends GuiScreen {
     }
 
     /**
-     * 列表上沿：与左栏第一格（「全局同步」）**同一条线**（4.3.7）。
+     * 列表上沿：与左栏第一格（「全局同步」）**同一条线**。
      *
      * <p>背景框画在 {@code listTop - 1}，让这一行（{@link Layout#ROW_TOP}）之后框的上边正好落在
      * {@link Layout#contentTop()} 上，与按钮的上边缘齐平——与主界面同一条口径。
      *
-     * <p>4.3.6 之前这里是 {@code progressY() + 12}：顶部那行进度（没任务时也占着）把列表整个压在
-     * 它下面。那行字现在挪到列表下方（见 {@link #statusRows()}）。
+     * <p>列表从内容区顶边开始，顶部不放进度那行（它在列表下方，见 {@link #statusRows()}）。
      */
     private int listTop() {
         return Layout.contentTop() + Layout.ROW_TOP;
@@ -328,7 +320,7 @@ public class UploadScreen extends GuiScreen {
      * 与主界面"状态行折行时列表跟着让"同一条口径。
      *
      * <p>**只数真的会画出来的行**：没任务时不留空位——底部平白空一行，画出来就是一条只有底色的
-     * 横带（4.3.3 已经栽过一次）。
+     * 横带。
      */
     private int statusRows() {
         return statusLines().size() + (hasProgress() ? 1 : 0);
@@ -342,7 +334,7 @@ public class UploadScreen extends GuiScreen {
     /**
      * 进度 / 排队那一句（不在绘制流里也可以调，只读内存状态）。
      *
-     * <p>4.3.7 起它在**列表下方**：这一句说的是"正在发生什么"，和底部状态行是一类话；
+     * <p>它在**列表下方**：这一句说的是"正在发生什么"，和底部状态行是一类话；
      * 放在顶部则要占掉列表整整一行，还会让列表比左栏低一截。
      */
     private String progressLine() {
@@ -373,7 +365,7 @@ public class UploadScreen extends GuiScreen {
      * 列表背景框与命中范围的下边界：最后一行网格的底边（见 {@link Layout#rowsBottomFrom}）。
      *
      * <p>与主界面同一条口径：{@link #listBottom()} 只是"列表还能长到哪"，它与行高除不尽，
-     * 差值画出来就是底部那条只有底色的空行。起点由 {@link #listTop()} 给（4.3.7 起与主界面
+     * 差值画出来就是底部那条只有底色的空行。起点由 {@link #listTop()} 给（与主界面
      * 同一条线），行数由 {@link #statusRows()} 给（含列表下方那一句进度）。
      */
     private int listRowsBottom() {
@@ -555,10 +547,10 @@ public class UploadScreen extends GuiScreen {
                 width / 2, height / 2 - 4, 0xD0D0D0);
             return;
         }
-        // 标题竖排在界面最左边、上下居中（4.3.5）：与主界面同一条口径，整串旋转 270°
+        // 标题竖排在界面最左边、上下居中：与主界面同一条口径，整串旋转 270°
         ChromeText.drawVertical(fontRenderer, I18n.format("gui.explainstone.upload.title"),
             Layout.titleLeft(), height, 0xFFFFFF);
-        // 4.3.7 起顶部什么都不写：列表上沿与左栏第一格同一条线（见 listTop），
+        // 顶部什么都不写：列表上沿与左栏第一格同一条线（见 listTop），
         // 进度 / 排队那一句挪到列表下方、状态行上方。
 
         super.drawScreen(mouseX, mouseY, partialTicks);

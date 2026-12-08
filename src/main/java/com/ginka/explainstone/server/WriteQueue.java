@@ -31,8 +31,16 @@ import com.ginka.explainstone.util.Log;
  * 万一压缩失败，那批追加会**放回队首**重试，不会丢。
  *
  * <p><b>失败</b>：写失败（盘满、文件被占用）隔 {@link #RETRY_MS} 重试一次；再失败就记一行
- * {@code write dropped} 并放弃自动重试。注意追加失败时字节**仍留在累积器里**，下一次任何提交
- * 都会连它一起写——所谓"放弃"只是不再自动重试，不是丢数据。
+ * {@code write dropped} 并放弃**自动**重试。**东西不丢**：追加的字节仍留在累积器里，压缩的那份
+ * 全量**放回槽里**（放回是必须的——它在 {@link #compact} 提交时已经把累积器清掉了，
+ * 快照一丢，那批变更就只剩内存）。两者都还处于"没写出去"的状态：下一次任何提交都会连它一起写，
+ * 停服时 {@link #flushAndWait(long)} 也会给每个槽**再试一次**，再失败才记
+ * {@code write flush gave up}。
+ *
+ * <p><b>旧格式文件的退场</b>：4.2.6 及以前的 {@code index.json} / {@code deleted.json} /
+ * {@code history.json} 只在首次迁移时读一次；迁移写出的 ndjson **整份落盘成功**之后，就按
+ * {@link #dropLegacyWhenWritten} 的标记把它删掉。删之前它是唯一能回滚的副本——所以顺序只能是
+ * "先写成功，再删"，反过来一旦压缩失败就两份都没了。
  *
  * <p><b>线程</b>：单线程 {@code explainstone-writer}，daemon。停服时
  * {@link #flushAndWait(long)} 由主线程调用（这是唯一会等它的地方，等不到就打一行 timeout 继续走）。
@@ -54,8 +62,9 @@ public final class WriteQueue {
      * 三个落盘文件。
      *
      * <p>文件名只在这里出现一次：读、写、迁移三条路径都从这里取，免得各写一遍路径之后走岔。
-     * {@code legacyName} 是 4.2.6 及以前的整份 JSON——只用于**首次迁移**读取，
-     * 迁移完成后不再写它，也不删它（降级回旧版本时还能读到迁移前的那份）。
+     * {@code legacyName} 是 4.2.6 及以前的整份 JSON——只用于**首次迁移**读取。迁移写出的
+     * ndjson **整份落盘成功**之后，旧文件就删掉：删之前它是唯一能回滚的副本，所以顺序只能是
+     * "先写成功、再删"。删失败只记一行，下次启动会把它当"已被取代"再删一次。
      */
     public enum Kind {
         INDEX("index.ndjson", "index.json"),
@@ -79,6 +88,20 @@ public final class WriteQueue {
     private static final long RETRY_MS = 5000L;
     /** 停服时等最后一次落盘的上限（毫秒）：等不到就放弃等待，别把关服卡死。 */
     private static final long FLUSH_TIMEOUT_MS = 5000L;
+    /**
+     * {@link #write} 的第三种返回值：**编码失败**（内容本身坏），与 IO 失败要区别对待——
+     * 前者重试同一份没有意义，后者值得重排；两者的"增量行放回"是一样的。
+     */
+    private static final long ENCODE_FAILED = -2L;
+    /**
+     * {@link #write} 的第四种返回值：**基线没了**。
+     *
+     * <p>追加的前提是"文件里已经有基础数据"，而索引被外部删掉 / 截断之后这个前提不成立：
+     * 从 0 字节重新追加，得到的是"只有后几行"的碎文件——重启一读，{@code ok=true}（读得出来）、
+     * 条目却少一大半，绕过"索引丢了"的闸，静默丢歌。所以写之前先比一次大小，小了就不写，
+     * 由调用方（{@code CatalogStore.flushDeferred}）拍一份全量重新落盘。
+     */
+    private static final long REBUILD_NEEDED = -3L;
     /** 超过这个耗时就记一行 warn：盘开始变慢是"服务器周期性一顿"最早的信号。 */
     private static final long SLOW_WRITE_MS = 200L;
     /**
@@ -111,6 +134,30 @@ public final class WriteQueue {
     private static final boolean[] COMPACTING = new boolean[SLOTS];
     /** 这一份内容已经重试过一次了吗（失败两次就放弃自动重试，见类注释）。 */
     private static final boolean[] RETRIED = new boolean[SLOTS];
+    /**
+     * 已知的"盘上应该有这么多字节"。
+     *
+     * <p>追加写只在**文件里已经有基础数据**时才成立。索引被外部删掉（或截成半截）之后，
+     * 追加会从 0 字节重新建一个文件，里面只有后几行：重启读得出来、条目却少一大半，
+     * 于是 {@code CatalogIndex.load} 判 {@code ok=true}、绕过"索引丢了"的闸，静默丢歌。
+     *
+     * <p>所以记一个大小基线：读盘成功后由调用方 {@link #noteBaseline} 记一次，之后每次写成功
+     * 顺带更新。真去写之前比一次，比基线小就说明文件被动过——放弃这次追加，改请调用方拍全量
+     * （见 {@link #rebuildNeeded}）。{@code 0} = 还没有基线（没读过盘 / 文件本来就是空的）。
+     *
+     * <p>只记大小、不记内容：判"文件是不是被换了"一个 stat 就够，读一遍是几千行。
+     */
+    private static final long[] BASE = new long[SLOTS];
+    /** 这个槽的基线丢了、全量重写还没提交（见 {@link #rebuildNeeded}）。 */
+    private static final boolean[] REBUILD = new boolean[SLOTS];
+    /**
+     * 迁移完成后要删掉的旧格式文件。
+     *
+     * <p>**不能提交完就删**：迁移时 ndjson 还一个字节都没有，压缩任务只是排进队里。这时候删
+     * `index.json`，万一压缩失败，两份就都没了。所以记一个标记，等这个槽的**整份压缩写成功**
+     * 之后才动手——那时盘上的 ndjson 已经是完整状态，旧文件才真的多余。
+     */
+    private static final boolean[] LEGACY_DROP = new boolean[SLOTS];
 
     static {
         for (int i = 0; i < SLOTS; i++) {
@@ -134,6 +181,69 @@ public final class WriteQueue {
     /** 迁移前的整份 JSON（4.2.6 及以前）。只在 {@code *.ndjson} 不存在时读一次。 */
     public static File legacyFile(Kind kind) {
         return new File(new File(Explainstone.configDir, Explainstone.MODID), kind.legacyName);
+    }
+
+    /**
+     * 迁移的 ndjson **写成功之后**删掉旧格式文件。
+     *
+     * <p>只记一个标记：真正删除发生在该文件槽的整份压缩成功之后（见 {@link #LEGACY_DROP}）。
+     * 压缩失败、放弃重试时标记继续留着——旧文件是最后一份完整数据，不能先删。
+     */
+    public static void dropLegacyWhenWritten(Kind kind) {
+        if (kind == null) {
+            return;
+        }
+        synchronized (LOCK) {
+            LEGACY_DROP[kind.ordinal()] = true;
+        }
+    }
+
+    /**
+     * ndjson 已经是权威来源：旧格式文件（如果有）**立刻**删掉。
+     *
+     * <p>用于"上一次迁移已经写完、但进程在删文件之前退出了"这种残留。调用方必须已经成功读出
+     * ndjson（{@code ok=true}），否则删掉旧文件等于把最后一份完整数据也扔掉。
+     */
+    public static void dropLegacyNow(Kind kind) {
+        if (kind == null) {
+            return;
+        }
+        int slot = kind.ordinal();
+        synchronized (LOCK) {
+            LEGACY_DROP[slot] = false;
+            File legacy = legacyFile(kind);
+            long legacyBytes = Ndjson.sizeOf(legacy);
+            if (legacyBytes <= 0L) {
+                // 旧文件不存在或本身就是空的：删了不丢任何东西
+                deleteLegacy(kind, "superseded");
+                return;
+            }
+            if (Ndjson.sizeOf(file(kind)) <= 0L) {
+                // **ndjson 是空的、旧文件却有内容**：这不是"已被取代"，更像 ndjson 被截断了。
+                // 这时候旧文件可能是唯一一份完整数据，留着；下次启动若 ndjson 正常了再删
+                Log.warn("legacy kept file=" + kind.legacyName + " bytes=" + legacyBytes
+                    + " reason=ndjson-empty");
+                return;
+            }
+            deleteLegacy(kind, "superseded");
+        }
+    }
+
+    /** 删旧格式文件。调用方必须持有 {@link #LOCK}（与 {@link #LEGACY_DROP} 的读写同锁）。 */
+    private static void deleteLegacy(Kind kind, String why) {
+        File legacy = legacyFile(kind);
+        if (!legacy.isFile()) {
+            return;
+        }
+        long bytes = legacy.length();
+        if (legacy.delete()) {
+            // 字段名一律 ASCII（附录 C.34）：中文 Windows 的控制台是 GBK，中文 grep 不到
+            Log.info("legacy removed file=" + kind.legacyName + " bytes=" + bytes
+                + " why=" + why);
+        } else {
+            // 删不掉（被占用 / 只读）不算错：迁移已经完成，下次启动会再试一次
+            Log.warn("legacy remove failed file=" + kind.legacyName + " why=" + why);
+        }
     }
 
     /**
@@ -193,6 +303,9 @@ public final class WriteQueue {
             APPENDED[slot] = 0L;
             COMPACT[slot] = snapshot;
             RETRIED[slot] = false;
+            // 快照本身就是全量，写出去之后基线自然重建（大小在写成功时更新）；
+            // 这里先清标记，避免 flushDeferred 每 2 秒都再提交一份同样的快照
+            REBUILD[slot] = false;
             if (urgent) {
                 WHEN[slot].touchNow(now);
             } else {
@@ -239,26 +352,127 @@ public final class WriteQueue {
     }
 
     /**
+     * 记下"盘上现在有多少字节"作为追加的基线：读盘成功后由调用方调一次。
+     *
+     * <p>文件不存在记 0（全新安装：第一次追加本来就该从空文件开始建）。顺带清掉重建标记——
+     * 刚读过一份完整文件，之前的"基线丢了"已经过去了。
+     */
+    public static void noteBaseline(Kind kind) {
+        if (kind == null) {
+            return;
+        }
+        int slot = kind.ordinal();
+        synchronized (LOCK) {
+            REBUILD[slot] = false;
+            if (COMPACT[slot] != null || COMPACTING[slot] || APPEND[slot].size() > 0) {
+                // 这一份正有内容在排队：现在读到的大小**不是**写完之后的大小（压缩会把它改小、
+                // 追加会把它改大）。让写线程在写成功那一刻记——它记的才是准的。
+                // 这里硬记一个偏大的值会让"基线丢了"永远为真，于是每次写都退回去重写全量
+                return;
+            }
+            BASE[slot] = Ndjson.sizeOf(file(kind));
+        }
+    }
+
+    /**
+     * 这个槽是不是已经有一份全量在排队 / 正在写了。
+     *
+     * <p>给"基线丢了"的看门狗用：那份快照写完就把基线立回去了，看门狗在它落地之前
+     * 每 2 秒再拍一份只是白白拷贝一遍全表。
+     */
+    public static boolean compactQueued(Kind kind) {
+        if (kind == null) {
+            return false;
+        }
+        synchronized (LOCK) {
+            int slot = kind.ordinal();
+            return COMPACT[slot] != null || COMPACTING[slot];
+        }
+    }
+
+    /**
+     * 这个文件的基线丢了吗：比已知基线**小**就是被删 / 被截断了。
+     *
+     * <p>给 {@code CatalogStore.flushDeferred} 当看门狗用（每 2 秒一次、每个文件一次 stat）：
+     * 覆盖"没人写、只是文件被删"的情形——那种情形下没有 {@link #append}，写线程那条路根本
+     * 不会被走到。文件比基线大不算（管理员手工补过行，下次写成功时基线会自动校正）。
+     */
+    public static boolean baselineLost(Kind kind) {
+        if (kind == null) {
+            return false;
+        }
+        long base;
+        synchronized (LOCK) {
+            base = BASE[kind.ordinal()];
+        }
+        if (base <= 0L) {
+            // 没有基线：没读过盘，或者文件本来就是空的——没有任何"少了"可比
+            return false;
+        }
+        return Ndjson.sizeOf(file(kind)) < base;
+    }
+
+    /**
+     * 写线程发现了基线丢失、已经把那次追加退回：调用方**必须**拍一份全量重写。
+     *
+     * <p>与 {@link #baselineLost} 的区别：那条是定时检查，这条是"写之前那一刻"的检查结果——
+     * 后者覆盖"检查之后、写之前"这几百毫秒里文件被删的窗口，那一小段时间里追加会写出一份
+     * 只有碎片的文件。压缩提交时清掉这个标记。
+     */
+    public static boolean rebuildNeeded(Kind kind) {
+        if (kind == null) {
+            return false;
+        }
+        synchronized (LOCK) {
+            return REBUILD[kind.ordinal()];
+        }
+    }
+
+    /**
      * 把攒着的全部写掉，并等它们落盘（**只在停服/换存档时调**）。
      *
      * <p>为什么必须等：写盘搬进后台之后，"内存已经改了"不再等于"盘上已经有了"。停服这一下要是
      * 不等，最后 1–2 秒的变更（正好是"管理员拷完歌就 stop"最常见的那一段）会丢——文件还在
      * {@code music/}，下次启动会重扫，但版本号会回退，客户端那份列表也会跟着回退。
      *
+     * <p><b>"放弃自动重试"也纳入判据</b>：连续失败两次之后，追加的字节留在累积器里、
+     * 压缩的那份全量留在槽里，但 {@link WriteSchedule} 已经不 pending——只看 pending 的话
+     * 这里会立刻返回，把最后一批变更静默留在内存里带进关服。现在这种"有字节没写出去"的槽
+     * 每个**再试一次**；第二次仍失败才记 {@code write flush gave up}（盘坏透时不许在这里热循环：
+     * 每 tick 撞一次坏盘，代价比丢最后一批变更更大）。
+     *
      * <p>调用方持有自己的锁也没关系：写线程不回调 {@code CatalogStore}（快照是纯数据）。
      */
     public static void flushAndWait(long timeoutMs) {
         long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        // 每槽只额外来一次：forced = 已经为"没写出去的字节"排过一次期；gaveUp = 排过还是失败
+        boolean[] forced = new boolean[SLOTS];
+        boolean[] gaveUp = new boolean[SLOTS];
         synchronized (LOCK) {
             startWorker();
-            while (inFlight > 0 || anyPending()) {
+            while (true) {
                 // 每一轮都把"攒着"改成"现在就写"：包括刚刚因为失败被排到 5 秒后的那一份——
                 // 关服不等它，但也不该为了它多等 5 秒（重试一次还是失败就会放弃，见 loop）
                 long now = System.currentTimeMillis();
                 for (int i = 0; i < SLOTS; i++) {
                     if (WHEN[i].isPending()) {
                         WHEN[i].touchNow(now);
+                        continue;
                     }
+                    if (APPEND[i].size() > 0 || COMPACT[i] != null) {
+                        if (!forced[i]) {
+                            forced[i] = true;
+                            WHEN[i].touchNow(now);
+                        } else {
+                            gaveUp[i] = true;
+                            Log.error("write flush gave up file=" + Kind.values()[i].fileName
+                                + " bytes=" + APPEND[i].size()
+                                + (COMPACT[i] != null ? " snapshot=kept" : ""));
+                        }
+                    }
+                }
+                if (inFlight == 0 && !anyPending() && !hasUnwritten(gaveUp)) {
+                    return;
                 }
                 LOCK.notifyAll();
                 long left = deadline - now;
@@ -280,8 +494,36 @@ public final class WriteQueue {
     /** 还在等写吗（排障用）。 */
     public static boolean isIdle() {
         synchronized (LOCK) {
-            return inFlight == 0 && !anyPending();
+            return inFlight == 0 && !anyPending() && !hasUnwritten(null);
         }
+    }
+
+    /**
+     * 还有没写出去的字节吗：累积器非空，或者槽里还压着一份失败过的全量。排障与单测用
+     * （{@link #isIdle()} 与 {@link #flushAndWait(long)} 共用同一个判据）。
+     */
+    public static boolean hasUnwrittenBytes() {
+        synchronized (LOCK) {
+            return hasUnwritten(null);
+        }
+    }
+
+    /**
+     * "有东西没写出去"：累积器里还有字节，或槽里压着一份压缩失败的全量。
+     *
+     * <p>{@code gaveUp} 为 {@code null} 表示不排除任何槽；否则跳过已经放弃的那些。
+     * 调用方必须持有 {@link #LOCK}。
+     */
+    private static boolean hasUnwritten(boolean[] gaveUp) {
+        for (int i = 0; i < SLOTS; i++) {
+            if (gaveUp != null && gaveUp[i]) {
+                continue;
+            }
+            if (APPEND[i].size() > 0 || COMPACT[i] != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 一个待写任务：压缩（全量）或追加（增量）。 */
@@ -330,13 +572,22 @@ public final class WriteQueue {
 
     /** 调用方必须持有 {@link #LOCK}。 */
     private static void startWorker() {
-        if (worker != null) {
+        // 光看"引用非空"不够——线程被中断退出后引用还在，于是这里永远不再拉起新的，
+        // 整条落盘链静默停摆（flushAndWait 只能等超时）。两道保险：退出时清引用 + 这里判存活
+        if (worker != null && worker.isAlive()) {
             return;
         }
         worker = new Thread(new Runnable() {
             @Override
             public void run() {
-                loop();
+                try {
+                    loop();
+                } finally {
+                    synchronized (LOCK) {
+                        worker = null;
+                        LOCK.notifyAll();
+                    }
+                }
             }
         }, "explainstone-writer");
         // daemon：客户端退出时不必等它；停服路径另有 flushAndWait
@@ -451,7 +702,22 @@ public final class WriteQueue {
                     // 这一份全量已经落地（或彻底放弃）：解除在途标记，让下一轮重新判断要不要再压
                     COMPACTING[slot] = false;
                 }
-                if (written < 0L) {
+                if (written == REBUILD_NEEDED) {
+                    // 文件比已知基线小：**这一批绝不能写出去**（写出去就是"只有后几行"的碎文件，
+                    // 重启读得出来却少一大半条目）。字节放回累积器，报给调用方拍全量。
+                    // 不置 RETRIED：这不是写失败，盘是好的，只是那份文件不是我们的了
+                    prepend(slot, task.lines);
+                    if (!REBUILD[slot]) {
+                        REBUILD[slot] = true;
+                        Log.warn("write baseline lost file=" + name
+                            + " expected=" + BASE[slot]
+                            + " actual=" + Ndjson.sizeOf(file(task.kind))
+                            + " -> full rewrite requested");
+                    }
+                    // 兜底排一次：调用方的看门狗（每 2 秒）万一看不到这个标记，
+                    // 5 秒后自己再撞一次也不会写坏任何东西（仍然是退回来）
+                    WHEN[slot].retry(System.currentTimeMillis(), RETRY_MS);
+                } else if (written < 0L) {
                     // 两种失败都要把字节放回队首：压缩失败时那是"被它清掉的增量"，
                     // 追加失败时那是"还没写出去的那批"——不放回去，这批变更就只存在于内存里
                     prepend(slot, task.lines);
@@ -459,6 +725,10 @@ public final class WriteQueue {
                     if (newer) {
                         // 已经有更新的全量在等着：它一定包含这一份的状态，旧的直接作废
                         Log.debug("write stale dropped file=" + name);
+                    } else if (written == ENCODE_FAILED && RETRIED[slot]) {
+                        // 编码失败重试过一次还是同一份坏数据：丢掉这一份，**不放回槽里**
+                        // （放回去等于每次提交都再撞一次同一份坏内容）。增量行已在累积器里
+                        Log.error("write dropped (encode) file=" + name);
                     } else if (!RETRIED[slot]) {
                         if (task.compact) {
                             COMPACT[slot] = task.snapshot;
@@ -467,9 +737,15 @@ public final class WriteQueue {
                         WHEN[slot].retry(System.currentTimeMillis(), RETRY_MS);
                         Log.warn("write retry in " + RETRY_MS + "ms file=" + name);
                     } else {
-                        // 重试也失败：放弃自动重试。**追加的字节还留在累积器里**，
-                        // 下一次任何提交都会连它一起写；内容没有丢
-                        Log.error("write dropped file=" + name);
+                        // 重试也失败：放弃**自动**重试，但东西不能丢——追加的字节留在累积器里，
+                        // 压缩的那份全量**放回槽里**。两者都还在"没写出去"的状态：
+                        // 下一次提交会连它一起写，关服时 flushAndWait 会再试一次
+                        if (task.compact) {
+                            COMPACT[slot] = task.snapshot;
+                        }
+                        Log.error("write dropped file=" + name
+                            + " pending=" + (task.compact ? "snapshot" : "append")
+                            + " bytes=" + task.lines.length);
                     }
                 } else {
                     RETRIED[slot] = false;
@@ -477,6 +753,12 @@ public final class WriteQueue {
                         COMPACT_BYTES[slot] = written;
                         // 只减掉"取走那一刻"的统计：压缩期间新提交的增量要留着，那才是下一次压缩的判据
                         APPENDED[slot] = Math.max(0L, APPENDED[slot] - task.appendedAtTake);
+                        if (LEGACY_DROP[slot]) {
+                            // 整份已经落盘：旧格式文件从这一刻起才是真的多余。放在锁里、notify 之前，
+                            // 是为了让"flushAndWait 返回"与"旧文件已删"有一致的先后（关服时不留尾巴）
+                            LEGACY_DROP[slot] = false;
+                            deleteLegacy(task.kind, "migrated");
+                        }
                     }
                 }
                 LOCK.notifyAll();
@@ -502,10 +784,13 @@ public final class WriteQueue {
     /**
      * 真正写一个文件。
      *
-     * @return 写入的字节数；{@code -1} = IO 失败（值得重排）
+     * @return 写入的字节数；{@code -1} = IO 失败（值得重排）；{@link #ENCODE_FAILED} =
+     *         编码就把自己炸了（内容问题，重试同一份没意义，只把增量放回去）;
+     *         {@link #REBUILD_NEEDED} = 文件比已知基线小（被删 / 被截断），这一批追加不能写
      */
     private static long write(Task task) {
         File target = file(task.kind);
+        int slot = task.kind.ordinal();
         long startedAt = System.currentTimeMillis();
         long written;
         if (task.compact) {
@@ -514,13 +799,13 @@ public final class WriteQueue {
                 bytes = task.snapshot.encode();
             } catch (RuntimeException e) {
                 // 编码失败是内容本身的问题，重试一万次也是同一份坏数据。但**增量行是好的**：
-                // 返回 -1 走失败路径，`prepend` 会把它们放回累积器，下一次照样能写出去。
-                // （旧实现返回 0 当成成功，那批增量就跟着被清掉的统计一起没了。）
+                // 返回失败走失败路径，`prepend` 会把它们放回累积器，下一次照样能写出去。
+                // （返回 0 会被当成成功：那批增量就跟着被清掉的统计一起没了。）
                 Log.error("write encode failed file=" + task.kind.fileName, e);
-                return -1L;
+                return ENCODE_FAILED;
             } catch (Throwable t) {
                 Log.error("write encode failed file=" + task.kind.fileName, t);
-                return -1L;
+                return ENCODE_FAILED;
             }
             // 压缩写出的是"快照 + 快照提交之后新追加的行"：后者在快照里没有，丢了就是静默丢变更
             byte[] payload;
@@ -538,7 +823,23 @@ public final class WriteQueue {
                 return -1L;
             }
             written = payload.length;
+            synchronized (LOCK) {
+                BASE[slot] = payload.length;
+            }
         } else {
+            // **写之前先比大小**：比已知基线小，说明盘上这份已经不是我们写的那份
+            // （被删、被截断、被别的进程整个换掉）。此刻追加出去就是一份"只有后几行"的碎文件，
+            // 重启读得出来却少一大半条目——那比"没写"糟得多，所以宁可退回去
+            long size = Ndjson.sizeOf(target);
+            long base;
+            synchronized (LOCK) {
+                base = BASE[slot];
+            }
+            if (base > 0L && size < base) {
+                Log.warn("write baseline shrunk file=" + task.kind.fileName
+                    + " expected=" + base + " actual=" + size);
+                return REBUILD_NEEDED;
+            }
             try {
                 Ndjson.append(target, task.lines);
             } catch (IOException e) {
@@ -547,6 +848,10 @@ public final class WriteQueue {
                 return -1L;
             }
             written = task.lines.length;
+            synchronized (LOCK) {
+                // 写成功之后盘上就是这么大了：下次比的是新的基线
+                BASE[slot] = size + written;
+            }
         }
         long tookMs = System.currentTimeMillis() - startedAt;
         // 字段名一律 ASCII（附录 C.34）：中文 Windows 的控制台是 GBK，中文 grep 不到

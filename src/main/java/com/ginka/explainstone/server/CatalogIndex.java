@@ -25,7 +25,7 @@ import com.google.gson.GsonBuilder;
  *
  * <p><b>只是 IO，规则不在这里</b>：id 唯一、名字唯一、改名怎么算，全在 {@link TrackCatalog}（纯逻辑、有单测）。
  *
- * <p><b>4.2.7 起是"日志 + 压缩"</b>：文件不再是一份完整 JSON，而是**一行一条记录**，每次变更只追加
+ * <p><b>文件是"日志 + 压缩"</b>：不是一份完整 JSON，而是**一行一条记录**，每次变更只追加
  * 一行；攒够了再整体压缩一次（把同一 id 的历史记录并成一条）。所以这个类有三个方向：
  * <ul>
  *   <li>{@link #load} —— 逐行重放（put 覆盖、del 移除、v 取最大），得到当前状态；</li>
@@ -72,9 +72,25 @@ public final class CatalogIndex {
          * 得到的是一个"只有增量"的文件，下次启动会把它当成全部内容——列表就空了。
          */
         public final boolean migrated;
+        /**
+         * **两份文件都不存在**：这是唯一的"全新安装"。
+         *
+         * <p>调用方要拿它和 `store/` 一起看：索引不见了、可 `store/` 里还有实体，
+         * 那是"索引丢了"，不是"这个服还没用过"——当成全新安装就会把空表写回盘，
+         * 把那些实体变成谁也认不出的孤儿（见 {@code CatalogStore} 的闸）。
+         */
+        public final boolean fresh;
+
+        /**
+         * 丢了几条"末尾没有换行的半行"。大于 0 就说明上次写到一半被打断了：
+         * 调用方要压缩一次，把那条半行从文件里清掉——留着它，下一次追加会在它前面补换行，
+         * 它就永久留在文件中间，下次启动会被当成"内容缺了一块"而禁写。
+         */
+        public final int tailDropped;
 
         LoadResult(int version, int count, boolean ok, java.util.Map<String, Long> mtimes,
-                   java.util.Map<String, TrackOwner> owners, int codecBackfilled, boolean migrated) {
+                   java.util.Map<String, TrackOwner> owners, int codecBackfilled, boolean migrated,
+                   boolean fresh, int tailDropped) {
             this.version = version;
             this.count = count;
             this.ok = ok;
@@ -82,11 +98,21 @@ public final class CatalogIndex {
             this.owners = owners;
             this.codecBackfilled = codecBackfilled;
             this.migrated = migrated;
+            this.fresh = fresh;
+            this.tailDropped = tailDropped;
         }
     }
 
     /** NDJSON 每行一条，**不能**用 pretty printing（会变成多行 JSON，整份文件就不是行式了）。 */
     private static final Gson GSON = new GsonBuilder().create();
+
+    /**
+     * 上一次报"中间有坏行"时的条数。
+     *
+     * <p>{@code CatalogStore.ensureLoaded} 每 5 秒重试一次，坏文件一直不改就会每 5 秒重读一遍：
+     * 同一条错误刷满日志没有意义，只在条数变化（管理员改了一部分、又多坏几行）时报一次。
+     */
+    private static int corruptLogged;
 
     private CatalogIndex() {
     }
@@ -113,12 +139,28 @@ public final class CatalogIndex {
         if (legacy.isFile() && Ndjson.sizeOf(legacy) > 0L) {
             return loadLegacy(legacy, catalog);
         }
-        return empty(true, false);
+        if (ndjson.isFile()) {
+            // 到这里：ndjson 存在但是 0 字节，而且没有可用的 legacy。**这不是"空索引"**——
+            // 正常写盘（追加/压缩）都写不出 0 字节文件，只可能是被截断。报 ok=false：
+            // 调用方据此禁止落盘，否则下一次变更会拿"零条"当真，把整个索引覆盖成只剩 `v` 行
+            // （上传来的曲目没有 `music/` 原件，条目一丢就再也重建不了）。
+            Log.error("index empty file, treating as unreadable file="
+                + ndjson.getAbsolutePath());
+            return empty(false, false);
+        }
+        // 到这里两份文件都不存在：**唯一的"全新安装"**
+        return freshInstall();
     }
 
     private static LoadResult empty(boolean ok, boolean migrated) {
         return new LoadResult(0, 0, ok, new java.util.HashMap<String, Long>(),
-            new java.util.HashMap<String, TrackOwner>(), 0, migrated);
+            new java.util.HashMap<String, TrackOwner>(), 0, migrated, false, 0);
+    }
+
+    /** 全新安装：没有任何索引文件（闸靠它区分"新装的服"与"索引丢了"）。 */
+    private static LoadResult freshInstall() {
+        return new LoadResult(0, 0, true, new java.util.HashMap<String, Long>(),
+            new java.util.HashMap<String, TrackOwner>(), 0, false, true, 0);
     }
 
     // ------------------------------------------------------------------ 重放
@@ -129,27 +171,51 @@ public final class CatalogIndex {
      * <p>先把行聚成"id → 最终那一行"（{@link LinkedHashMap}：`put` 覆盖不改位置，`del` 移除），
      * 再统一按老的校验规则灌进 catalog。**不要在循环里直接 add**：那样一条 `put` 失败之后就
      * 没法再被后面的 `put` 覆盖，重放结果会与"最终状态"不一致。
+     *
+     * <p><b>坏行分三类，只有中间那类让索引变成"不可信"</b>：
+     * <ul>
+     *   <li>**末尾没有换行的半行**：上一进程写到一半被强杀 / 磁盘满，这一条本来就没写完，
+     *       丢了不算丢数据。属于正常残留，只 warn；调用方要**立刻压缩**把它清掉——否则下一次
+     *       追加会在它前面补换行，它就永久留在文件中间，下次启动会被判成下面那一类。</li>
+     *   <li>**文件中间的坏行**：追加写只会毁末尾那一条，中间的坏行只可能是外部改动、坏盘或
+     *       半行被补了换行之后留下的。那些条目在重放里直接消失，而 ndjson 没有第二份可回滚，
+     *       所以置 {@code ok = false} 进闸：禁写，等管理员修好那一行或从备份恢复。</li>
+     *   <li>**认不出的 op**：将来加了新记录类型时，旧版本读新文件只跳过那些行，不整份作废。</li>
+     * </ul>
      */
     private static LoadResult replay(File file, TrackCatalog catalog) {
-        List<String> lines = Ndjson.readLines(file);
-        if (lines == null) {
+        Ndjson.Lines read = Ndjson.read(file);
+        if (read == null) {
             Log.error("index read failed file=" + file.getAbsolutePath());
             return empty(false, false);
         }
         Map<String, Row> state = new LinkedHashMap<String, Row>();
         int version = 0;
-        int bad = 0;
-        for (String text : lines) {
+        int corrupt = 0;
+        int tail = 0;
+        int unknown = 0;
+        List<String> lines = read.lines;
+        for (int index = 0; index < lines.size(); index++) {
+            // 末行、而且文件没有换行收尾：这一条坏了是正常崩溃残留
+            boolean last = read.tailUnterminated && index == lines.size() - 1;
             Row row;
             try {
-                row = GSON.fromJson(text, Row.class);
+                row = GSON.fromJson(lines.get(index), Row.class);
             } catch (RuntimeException e) {
-                // 半行（上一个进程写到一半被强杀）、手改坏的一行：只丢这一行
-                bad++;
+                // 半行（上一个进程写到一半被强杀）、手改坏的一行：只丢这一行，但要记账
+                if (last) {
+                    tail++;
+                } else {
+                    corrupt++;
+                }
                 continue;
             }
             if (row == null || row.op == null) {
-                bad++;
+                if (last) {
+                    tail++;
+                } else {
+                    corrupt++;
+                }
                 continue;
             }
             if (OP_VERSION.equals(row.op)) {
@@ -160,7 +226,11 @@ public final class CatalogIndex {
             }
             TrackId id = TrackId.parseOrNull(row.id);
             if (id == null) {
-                bad++;
+                if (last) {
+                    tail++;
+                } else {
+                    corrupt++;
+                }
                 continue;
             }
             if (OP_DELETE.equals(row.op)) {
@@ -169,7 +239,11 @@ public final class CatalogIndex {
             }
             if (OP_PUT.equals(row.op)) {
                 if (row.name == null || row.name.isEmpty()) {
-                    bad++;
+                    if (last) {
+                        tail++;
+                    } else {
+                        corrupt++;
+                    }
                     continue;
                 }
                 // put 覆盖：同一 id 后面的行是更新的状态
@@ -177,12 +251,26 @@ public final class CatalogIndex {
                 continue;
             }
             // 认不出的 op：将来加了新记录类型时，旧版本读新文件只跳过那些行，不整份作废
-            bad++;
+            unknown++;
         }
-        if (bad > 0) {
-            Log.warn("index rows skipped count=" + bad + " file=" + file.getAbsolutePath());
+        if (tail > 0) {
+            Log.warn("index tail half line dropped count=" + tail + " file="
+                + file.getAbsolutePath() + " (interrupted write; compacting to remove it)");
         }
-        return apply(state.values(), catalog, version, false);
+        if (unknown > 0) {
+            Log.warn("index rows skipped (unknown op) count=" + unknown + " file="
+                + file.getAbsolutePath());
+        }
+        boolean ok = corrupt == 0;
+        if (ok) {
+            corruptLogged = 0;
+        } else if (corrupt != corruptLogged) {
+            corruptLogged = corrupt;
+            Log.error("index rows corrupt count=" + corrupt + " file=" + file.getAbsolutePath()
+                + " (append only damages the last line, so this is external damage or a bad disk;"
+                + " those entries are gone from the replay -> writes disabled until the file is fixed)");
+        }
+        return apply(state.values(), catalog, version, false, ok, tail);
     }
 
     /**
@@ -217,16 +305,18 @@ public final class CatalogIndex {
         }
         Log.info("index legacy migrated rows=" + rows.size()
             + " file=" + file.getAbsolutePath());
-        return apply(rows, catalog, Math.max(0, model.version), true);
+        return apply(rows, catalog, Math.max(0, model.version), true, true, 0);
     }
 
     /**
      * 把"最终状态行"灌进 catalog。迁移与重放共用这一份，**校验规则只写一遍**。
      *
      * @param migrated 这一次是不是从旧格式读出来的（原样带进结果）
+     * @param ok       读到的内容算不算完整（重放发现中间有坏行时为 {@code false}）
+     * @param tailDropped 丢了几条"末尾没有换行的半行"；大于 0 时调用方要压缩一次把它们清掉
      */
     private static LoadResult apply(Collection<Row> rows, TrackCatalog catalog,
-                                    int version, boolean migrated) {
+                                    int version, boolean migrated, boolean ok, int tailDropped) {
         int loaded = 0;
         int backfilled = 0;
         Map<String, Long> mtimes = new java.util.HashMap<String, Long>();
@@ -273,8 +363,8 @@ public final class CatalogIndex {
             owners.put(id.hex(), new TrackOwner(row.addedBy, row.addedByUuid,
                 row.addedAt == null ? 0L : row.addedAt.longValue()));
         }
-        return new LoadResult(Math.max(0, version), loaded, true, mtimes, owners, backfilled,
-            migrated);
+        return new LoadResult(Math.max(0, version), loaded, ok, mtimes, owners, backfilled,
+            migrated, false, tailDropped);
     }
 
     // ------------------------------------------------------------------ 增量

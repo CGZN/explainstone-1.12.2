@@ -21,8 +21,9 @@ import com.google.gson.GsonBuilder;
  * 被删掉的东西不在事实里；这个账本恰恰记的是"已经不存在的那些"。两者混在一起，
  * 一次索引重写/迁移就可能把账本一起丢掉，而它丢了的后果是"提交时不再提示"，属于静默退化。
  *
- * <p><b>行格式</b>（4.2.7 起）：
+ * <p><b>行格式</b>：
  * <pre>
+ *   {"op":"v","v":1}                               ← 压缩恒写：空账本也不是 0 字节
  *   {"op":"add","id":"&lt;sha1&gt;","name":"x.ogg"}
  *   {"op":"del","id":"&lt;sha1&gt;"}
  * </pre>
@@ -36,6 +37,17 @@ final class DeletedIndex {
 
     private static final String OP_ADD = "add";
     private static final String OP_DELETE = "del";
+    private static final String OP_VERSION = "v";
+
+    /**
+     * 压缩时**无论有没有记录**都先写的那一行。
+     *
+     * <p>空账本压缩出来本来是 0 字节，于是"0 字节"既是"没有记录"也是"被外部清空"，
+     * 两者分不开——账本被清空时不会有任何提示，删过的歌下次上传就悄悄复活。
+     * 恒写这一行之后，磁盘上正常的账本永远不是 0 字节：读到 0 字节就是被清空 / 截断，
+     * 可以报警并按"空账本"重建（同 {@code index.ndjson} 的 {@code v} 行）。
+     */
+    private static final String MARKER = "{\"op\":\"" + OP_VERSION + "\",\"v\":1}\n";
 
     private static final Gson GSON = new GsonBuilder().create();
 
@@ -53,28 +65,47 @@ final class DeletedIndex {
      */
     static Load load() {
         File ndjson = file();
-        // **0 字节就是"空账本"，不回退旧格式**：空账本压缩出来本来就是 0 字节（没有版本行可写），
-        // 与"被外部清空"无法区分；而账本丢了只影响"上传时要不要提示删过"，不像索引那样一丢就是
-        // 列表全空（那边的 0 字节防御见 {@link CatalogIndex#load}）。若在这里回退，迁移后旧文件
-        // 还在，空账本会让旧账本每次启动都被重新读回来。
+        // **0 字节 = 被清空**：压缩无论有没有记录都会先写一行标记（{@link #MARKER}），
+        // 所以正常的账本永远不可能是 0 字节。看到 0 字节就报一行 error，并让调用方重写一份
+        // 带标记的空账本——不回退旧格式：迁移后旧 `deleted.json` 还在，一回退就每次都读回来。
         if (ndjson.isFile()) {
+            if (Ndjson.sizeOf(ndjson) == 0L) {
+                Log.error("deleted empty file, treating as wiped file="
+                    + ndjson.getAbsolutePath());
+                return new Load(new DeletedTracks(), false, true, true);
+            }
             return replay(ndjson);
         }
         File legacy = WriteQueue.legacyFile(WriteQueue.Kind.DELETED);
         if (legacy.isFile()) {
             return migrate(legacy);
         }
-        return new Load(new DeletedTracks(), false);
+        return new Load(new DeletedTracks(), false, true, false);
     }
 
     /** 读盘结果 + 是否需要迁移。 */
     static final class Load {
         final DeletedTracks tracks;
         final boolean migrated;
+        /**
+         * 读出来了吗。{@code false} = 文件在、但读失败（占用 / 权限 / 盘错）：此时 {@link #tracks}
+         * 是空账本，**不能拿它去落盘**——一次压缩就会把盘上真实的那份账本覆盖成空。
+         */
+        final boolean ok;
 
-        Load(DeletedTracks tracks, boolean migrated) {
+        /**
+         * 文件在、但是 0 字节：账本被清空 / 截断了（正常压缩一定写出标记行）。
+         *
+         * <p>调用方要重写一份带标记的空账本，让下一次启动能区分"没有记录"与"又被清空"。
+         * 它不影响 {@link #ok}：账本丢了只少一句"这首歌被删过"的提示，不值得为此禁写整台服。
+         */
+        final boolean emptyFile;
+
+        Load(DeletedTracks tracks, boolean migrated, boolean ok, boolean emptyFile) {
             this.tracks = tracks;
             this.migrated = migrated;
+            this.ok = ok;
+            this.emptyFile = emptyFile;
         }
     }
 
@@ -82,7 +113,7 @@ final class DeletedIndex {
         List<String> lines = Ndjson.readLines(file);
         if (lines == null) {
             Log.warn("deleted read failed file=" + file.getAbsolutePath());
-            return new Load(new DeletedTracks(), false);
+            return new Load(new DeletedTracks(), false, false, false);
         }
         DeletedTracks tracks = new DeletedTracks();
         int bad = 0;
@@ -96,6 +127,10 @@ final class DeletedIndex {
             }
             if (line == null || line.op == null) {
                 bad++;
+                continue;
+            }
+            if (OP_VERSION.equals(line.op)) {
+                // 压缩写的标记行（{@link #MARKER}）：不是记录，也不算坏行
                 continue;
             }
             TrackId id = TrackId.parseOrNull(line.id);
@@ -117,7 +152,7 @@ final class DeletedIndex {
         if (bad > 0) {
             Log.warn("deleted rows skipped count=" + bad + " file=" + file.getAbsolutePath());
         }
-        return new Load(tracks, false);
+        return new Load(tracks, false, true, false);
     }
 
     /** 迁移路径：4.2.6 的 `<sha1>\t<名字>` 一行一条。 */
@@ -125,12 +160,12 @@ final class DeletedIndex {
         List<String> lines = Ndjson.readLines(file);
         if (lines == null) {
             Log.warn("deleted read failed file=" + file.getAbsolutePath());
-            return new Load(new DeletedTracks(), false);
+            return new Load(new DeletedTracks(), false, false, false);
         }
         DeletedTracks tracks = DeletedTracks.fromLines(new java.util.ArrayList<String>(lines));
         Log.info("deleted legacy migrated records=" + tracks.size()
             + " file=" + file.getAbsolutePath());
-        return new Load(tracks, true);
+        return new Load(tracks, true, true, false);
     }
 
     // ------------------------------------------------------------------ 增量
@@ -182,7 +217,9 @@ final class DeletedIndex {
         return new WriteQueue.Snapshot() {
             @Override
             public byte[] encode() {
-                StringBuilder builder = new StringBuilder(records.size() * 80);
+                StringBuilder builder = new StringBuilder(MARKER.length() + records.size() * 80);
+                // 空账本也要有这一行，否则它和"被清空"长得一模一样
+                builder.append(MARKER);
                 for (DeletedTracks.Record record : records) {
                     if (record.id() == null) {
                         continue;

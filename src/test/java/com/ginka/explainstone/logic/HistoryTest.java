@@ -172,6 +172,7 @@ public class HistoryTest {
             assertSame(kind, History.Kind.byId(kind.id().toUpperCase(java.util.Locale.ROOT)));
         }
         assertNull(History.Kind.byId("cooked"));
+        assertNull(History.Kind.byId("cleared"));
         assertNull(History.Kind.byId(null));
     }
 

@@ -33,7 +33,7 @@ import net.minecraft.util.text.TextComponentString;
 public class CommandExplainstoneServer implements ICommand {
 
     private static final String USAGE =
-        "/explainstone <whoami|usage|purge|del <name|sha1>>";
+        "/explainstone <whoami|usage|purge|rescan|adopt|del <name|sha1>>";
 
     @Override
     public String getName() {
@@ -80,7 +80,7 @@ public class CommandExplainstoneServer implements ICommand {
     public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender,
                                           String[] args, BlockPos pos) {
         if (args.length == 1) {
-            return Arrays.asList("whoami", "usage", "purge", "del", "server");
+            return Arrays.asList("whoami", "usage", "purge", "rescan", "adopt", "del", "server");
         }
         int actionIndex = 0;
         String first = args[0].toLowerCase(Locale.ROOT);
@@ -88,7 +88,7 @@ public class CommandExplainstoneServer implements ICommand {
             actionIndex = 1;
         }
         if (args.length == actionIndex + 1) {
-            return Arrays.asList("whoami", "usage", "purge", "del", "delete");
+            return Arrays.asList("whoami", "usage", "purge", "rescan", "adopt", "del", "delete");
         }
         // delete 的下一个词是曲目名：给出列表里的名字（服务端才是权威，这里只是省打字）
         if (args.length == actionIndex + 2 && isDelete(args[actionIndex])) {

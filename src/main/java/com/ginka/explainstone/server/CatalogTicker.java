@@ -75,7 +75,7 @@ public final class CatalogTicker {
         // 扫投放口：新文件入队，下一 tick 开始算
         CatalogStore.refreshIfChanged();
         // 扫描路径这 2 秒里可能登记了十几首（每首都只标记了"要写盘"）：这里把攒下的脏 id
-        // **编成增量行**交出去；文件长了该压缩时才拍一份全量快照（4.2.7）。序列化 + 写 + 改名
+        // **编成增量行**交出去；文件长了该压缩时才拍一份全量快照。序列化 + 写 + 改名
         // 都在 explainstone-writer 上，并且再叠 1–2 秒 debounce（内容一直变也不会被饿死，见 WriteSchedule）
         CatalogStore.flushDeferred();
         // 这 2 秒里登记了几个文件也只广播一次——不然客户端会被十几次"有新版本"轰一遍
@@ -100,6 +100,10 @@ public final class CatalogTicker {
             Permissions.level(player), Protocol.SESSION_NONE, Protocol.SERVER_FEATURES));
         CatalogStore.ensureScanned();
         PacketCatalogDigest.announce(player);
+        // 玩家进入时也扫一次 `store/` 的孤儿（残片 / 没被引用的实体 → `rejected/`）。
+        // 用登录这种"人员变动"的时刻而不是每 2 秒一次：`store/` 可能有几千个文件，
+        // 一趟 listFiles 不该挂在扫描节拍上
+        CatalogStore.sweepOrphans("login");
         // **不在这里塞删除账本**：老客户端不认识 id 27，被动收到会直接断线。新客户端看到
         // 握手的能力位之后自己会发 id 28 来要（见 ClientSession），一样是当场拿到
     }
@@ -115,6 +119,9 @@ public final class CatalogTicker {
             DeletedSync.forget((EntityPlayerMP) event.player);
             // 分片额度也一起摘：下次进服从满额度开始，不带着上一局的计数
             ChunkBudget.forget(event.player.getUniqueID());
+            // 下线时清一次 `store/` 的孤儿。放在 cancel 之后：他正在传的那份 `.part`
+            // 已经被删或至少不在写了，清扫不会撞上一个还开着的句柄
+            CatalogStore.sweepOrphans("logout");
         }
     }
 }

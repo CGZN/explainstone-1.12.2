@@ -48,6 +48,15 @@ public class PacketRejected implements IMessage {
      */
     public static final byte EMPTY_TRACKS = 5;
 
+    /**
+     * 服务端目录暂不可用（索引文件不见了 / 读不出来），写列表的动作一律不受理。
+     *
+     * <p>detail = {@code index-missing} 或 {@code unreadable}（只给日志看，文案里不出现）。
+     * 这一条的意义是**当场说清楚**：目录不可用时界面能做的事本来就只有"等管理员"，
+     * 静静收下会得到一堆"已不在目录"的死行，而且是写进存档的。
+     */
+    public static final byte CATALOG_UNAVAILABLE = 6;
+
     private byte code;
     private String detail = "";
 
@@ -80,6 +89,8 @@ public class PacketRejected implements IMessage {
                 return "msg.explainstone.reject.bad_name";
             case EMPTY_TRACKS:
                 return "msg.explainstone.reject.empty_tracks";
+            case CATALOG_UNAVAILABLE:
+                return "msg.explainstone.reject.catalog_unavailable";
             case MALFORMED:
             default:
                 return "msg.explainstone.reject.malformed";

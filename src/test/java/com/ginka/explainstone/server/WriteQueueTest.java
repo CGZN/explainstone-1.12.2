@@ -2,9 +2,11 @@ package com.ginka.explainstone.server;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -65,6 +67,9 @@ public class WriteQueueTest {
 
     private static void clear(WriteQueue.Kind kind) throws Exception {
         Files.deleteIfExists(WriteQueue.file(kind).toPath());
+        // 4.3.13：大小基线是**跨用例的静态状态**。文件都删了，基线不跟着归零的话，
+        // 下一条用例的追加会被"基线丢了"挡住（它判的是真的盘，不是这个用例的意图）
+        WriteQueue.noteBaseline(kind);
     }
 
     /** 停服路径：追加之后 flushAndWait 回来，盘上就该有这份内容。 */
@@ -233,6 +238,218 @@ public class WriteQueueTest {
         WriteQueue.flushAndWait(5000L);
         WriteQueue.append(WriteQueue.Kind.INDEX, new byte[64 * 1024 + 1], false);
         assertTrue(WriteQueue.shouldCompact(WriteQueue.Kind.INDEX));
+    }
+
+    /**
+     * 目标写不进去时，**追加的字节不会丢**（4.3.8 / 审计 F3）。
+     *
+     * <p>以前"连续两次失败"之后字节留在累积器里、调度位却已经不 pending，`flushAndWait` 的判据
+     * 看不见它——关服那一下这批变更就静默留在内存里。现在 `hasUnwrittenBytes()` 为真、`isIdle()`
+     * 为假，关服 flush 会再试一次；盘恢复之后下一次追加连它一起写出去。
+     */
+    @Test
+    public void droppedAppendsSurviveUntilDiskRecovers() throws Exception {
+        clear(WriteQueue.Kind.INDEX);
+        File target = WriteQueue.file(WriteQueue.Kind.INDEX);
+        target.getParentFile().mkdirs();
+        assertTrue(target.mkdirs());          // 用目录占住路径：任何写都失败
+        WriteQueue.append(WriteQueue.Kind.INDEX, bytes("a\n"), false);
+        WriteQueue.flushAndWait(5000L);        // 失败 → 重试 → 再失败 → 放弃自动重试
+        WriteQueue.flushAndWait(5000L);        // 关服那次：再试一次，仍失败 → gave up
+        assertTrue(WriteQueue.hasUnwrittenBytes());
+        assertFalse(WriteQueue.isIdle());
+        // 盘"恢复"：删掉占位目录，再来一条新变更——旧的字节要连它一起写出去
+        assertTrue(target.delete());
+        WriteQueue.append(WriteQueue.Kind.INDEX, bytes("c\n"), true);
+        WriteQueue.flushAndWait(5000L);
+        assertEquals("a\nc\n", read(WriteQueue.Kind.INDEX));
+        assertTrue(WriteQueue.isIdle());
+    }
+
+    /**
+     * 压缩失败两次之后，**那份全量留在槽里**（4.3.8 / 审计 F5）。
+     *
+     * <p>`compact()` 提交时已经把累积器清空了，快照再丢，那批变更就只剩内存。这里验的是
+     * "盘恢复之后，关服 flush 能凭槽里的快照把它写出去"。
+     */
+    @Test
+    public void compactFailureKeepsSnapshotUntilDiskRecovers() throws Exception {
+        clear(WriteQueue.Kind.HISTORY);
+        File target = WriteQueue.file(WriteQueue.Kind.HISTORY);
+        target.getParentFile().mkdirs();
+        // 用一个**非空目录**占住 `.tmp` 路径：压缩要先写临时文件，这一步必然失败，而且
+        // `replace` 清理临时文件时删不掉它（所以不会"失败一次就把障碍物自己清了"）。
+        // 不能用"目标本身就是目录"那招：Windows 上 `Files.move(REPLACE_EXISTING)` 真能把
+        // 空目录换成文件，压缩会"成功"，测的就不是失败路径了
+        File obstacle = new File(target.getPath() + ".tmp");
+        assertTrue(obstacle.mkdirs());
+        File keep = new File(obstacle, "keep");
+        Files.write(keep.toPath(), new byte[] {1});
+        WriteQueue.compact(WriteQueue.Kind.HISTORY, new Fixed(bytes("snap\n")), true);
+        WriteQueue.flushAndWait(5000L);
+        WriteQueue.flushAndWait(5000L);
+        assertTrue(WriteQueue.hasUnwrittenBytes());
+        assertTrue(keep.delete());
+        assertTrue(obstacle.delete());
+        WriteQueue.flushAndWait(5000L);
+        assertEquals("snap\n", read(WriteQueue.Kind.HISTORY));
+        assertTrue(WriteQueue.isIdle());
+    }
+
+    /**
+     * 写线程被中断退出后，**下一次提交要能重新拉起线程**（4.3.8 / 审计 F4）。
+     *
+     * <p>以前 `worker` 引用非空就不再新建：线程被中断之后落盘链永久停摆，`flushAndWait` 只能
+     * 等超时，而日志里什么都没有。
+     */
+    @Test
+    public void writerRestartsAfterInterrupt() throws Exception {
+        clear(WriteQueue.Kind.DELETED);
+        WriteQueue.append(WriteQueue.Kind.DELETED, bytes("x\n"), true);
+        WriteQueue.flushAndWait(5000L);
+        Thread first = workerThread();
+        assertNotNull("写线程应该已经起来了", first);
+        first.interrupt();
+        // 退出时会把引用清掉（最多等 2 秒）
+        long deadline = System.currentTimeMillis() + 2000L;
+        while (workerThread() == first && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L);
+        }
+        assertTrue("写线程应当已经退出并清掉引用", workerThread() != first);
+        WriteQueue.append(WriteQueue.Kind.DELETED, bytes("y\n"), true);
+        WriteQueue.flushAndWait(5000L);
+        assertEquals("x\ny\n", read(WriteQueue.Kind.DELETED));
+    }
+
+    /**
+     * 迁移的 ndjson **整份写成功之后**才删旧格式文件（4.3.9）。
+     *
+     * <p>这条守的是顺序：先删后写的话，压缩一旦失败就两份都没了；所以标记只能由"压缩成功"
+     * 这一条路消费。
+     */
+    @Test
+    public void legacyFileIsRemovedOnlyAfterCompactSucceeds() throws Exception {
+        clear(WriteQueue.Kind.INDEX);
+        File legacy = WriteQueue.legacyFile(WriteQueue.Kind.INDEX);
+        legacy.getParentFile().mkdirs();
+        Files.write(legacy.toPath(), bytes("{\"version\":1}\n"));
+        assertTrue(legacy.isFile());
+        WriteQueue.dropLegacyWhenWritten(WriteQueue.Kind.INDEX);
+        WriteQueue.compact(WriteQueue.Kind.INDEX, new Fixed(bytes("{\"op\":\"v\",\"v\":1}\n")),
+            true);
+        WriteQueue.flushAndWait(5000L);
+        assertEquals("{\"op\":\"v\",\"v\":1}\n", read(WriteQueue.Kind.INDEX));
+        assertFalse("ndjson 已经写成功，旧文件不该再留着", legacy.isFile());
+    }
+
+    /**
+     * 压缩失败时旧文件**必须还在**：它是最后一份完整数据（4.3.9）。
+     *
+     * <p>盘恢复之后的那次成功压缩才删得掉——顺带验"标记没被失败消费掉"。
+     */
+    @Test
+    public void legacyFileSurvivesWhenCompactFails() throws Exception {
+        clear(WriteQueue.Kind.HISTORY);
+        File legacy = WriteQueue.legacyFile(WriteQueue.Kind.HISTORY);
+        legacy.getParentFile().mkdirs();
+        Files.write(legacy.toPath(), bytes("{\"version\":1}\n"));
+        File target = WriteQueue.file(WriteQueue.Kind.HISTORY);
+        // 非空目录占住 `.tmp`：压缩必失败，而且 replace 清理临时文件时删不掉这个障碍物
+        File obstacle = new File(target.getPath() + ".tmp");
+        assertTrue(obstacle.mkdirs());
+        File keep = new File(obstacle, "keep");
+        Files.write(keep.toPath(), new byte[] {1});
+        WriteQueue.dropLegacyWhenWritten(WriteQueue.Kind.HISTORY);
+        WriteQueue.compact(WriteQueue.Kind.HISTORY, new Fixed(bytes("snap\n")), true);
+        WriteQueue.flushAndWait(5000L);
+        WriteQueue.flushAndWait(5000L);
+        assertTrue("压缩没写成功，旧文件是唯一一份完整数据，不能删", legacy.isFile());
+        // 盘恢复：下一次成功压缩才删
+        assertTrue(keep.delete());
+        assertTrue(obstacle.delete());
+        WriteQueue.flushAndWait(5000L);
+        assertEquals("snap\n", read(WriteQueue.Kind.HISTORY));
+        assertFalse(legacy.isFile());
+    }
+
+    /** ndjson 已是权威来源时，残留的旧文件立刻删（上一次迁移写完、进程先退了）。 */
+    @Test
+    public void staleLegacyIsRemovedImmediately() throws Exception {
+        clear(WriteQueue.Kind.DELETED);
+        File ndjson = WriteQueue.file(WriteQueue.Kind.DELETED);
+        ndjson.getParentFile().mkdirs();
+        Files.write(ndjson.toPath(), bytes("{\"op\":\"add\"}\n"));
+        File legacy = WriteQueue.legacyFile(WriteQueue.Kind.DELETED);
+        Files.write(legacy.toPath(), bytes("old\n"));
+        WriteQueue.dropLegacyNow(WriteQueue.Kind.DELETED);
+        assertFalse(legacy.isFile());
+    }
+
+    /**
+     * ndjson 是空的、旧文件却有内容时**不删**：这是"ndjson 被截断"的样子，
+     * 旧文件可能是唯一一份完整数据（4.3.9）。
+     */
+    @Test
+    public void emptyNdjsonKeepsLegacyWithContent() throws Exception {
+        clear(WriteQueue.Kind.DELETED);
+        File ndjson = WriteQueue.file(WriteQueue.Kind.DELETED);
+        ndjson.getParentFile().mkdirs();
+        Files.write(ndjson.toPath(), new byte[0]);
+        File legacy = WriteQueue.legacyFile(WriteQueue.Kind.DELETED);
+        Files.write(legacy.toPath(), bytes("old\n"));
+        WriteQueue.dropLegacyNow(WriteQueue.Kind.DELETED);
+        assertTrue("ndjson 空而旧文件有内容：不能删", legacy.isFile());
+        // 清理，免得影响别的用例
+        assertTrue(legacy.delete());
+    }
+
+    /**
+     * **索引被删之后，追加不再往空文件里写碎行**（4.3.13）。
+     *
+     * <p>V67 第 1 条的症状是"隔一段时间整个列表变成已删除"：运行中 `index.ndjson` 被删 / 被截断，
+     * 下一次变更沿追加路径在 0 字节上重建了一个只包含后几行的文件——重启时 {@code CatalogIndex.load}
+     * 读得出来（{@code ok=true}），于是绕过"索引丢了"的闸，只剩下那几条，其余条目静默丢失。
+     *
+     * <p>这里验三步：写前比大小 → 这次追加被退回（盘上仍然没有文件）→ 调用方拍全量之后恢复正常。
+     */
+    @Test
+    public void appendRefusedWhenFileShrankBelowBaseline() throws Exception {
+        clear(WriteQueue.Kind.INDEX);
+        WriteQueue.compact(WriteQueue.Kind.INDEX,
+            new Fixed(bytes("{\"op\":\"v\",\"v\":1}\n{\"base\":1}\n")), true);
+        WriteQueue.flushAndWait(5000L);
+        WriteQueue.noteBaseline(WriteQueue.Kind.INDEX);
+        assertFalse(WriteQueue.baselineLost(WriteQueue.Kind.INDEX));
+
+        // 外部把索引删掉（就是 V67 那种做法）
+        assertTrue(WriteQueue.file(WriteQueue.Kind.INDEX).delete());
+        assertTrue(WriteQueue.baselineLost(WriteQueue.Kind.INDEX));
+
+        WriteQueue.append(WriteQueue.Kind.INDEX, bytes("{\"late\":1}\n"), true);
+        WriteQueue.flushAndWait(5000L);
+        assertFalse("基线丢了就不能写碎文件：盘上不该冒出只有后几行的 index.ndjson",
+            WriteQueue.file(WriteQueue.Kind.INDEX).isFile());
+        assertTrue("写线程发现了基线丢失，要报给调用方", WriteQueue.rebuildNeeded(WriteQueue.Kind.INDEX));
+
+        // 调用方（CatalogStore.flushDeferred）看到标记后拍一份全量：文件必须恢复成完整快照。
+        // 不断言逐字内容——那批"发不出去"的 late 行会放回累积器（宁可重复一行也不丢），
+        // 压缩写完之后它可能再接在快照后面（与 4.2.8 的既有取舍同源）
+        WriteQueue.compact(WriteQueue.Kind.INDEX,
+            new Fixed(bytes("{\"op\":\"v\",\"v\":1}\n{\"base\":1}\n")), true);
+        WriteQueue.flushAndWait(5000L);
+        assertTrue(WriteQueue.file(WriteQueue.Kind.INDEX).isFile());
+        String text = read(WriteQueue.Kind.INDEX);
+        assertTrue("重写出来的必须是完整快照（带 v 行）", text.contains("\"op\":\"v\""));
+        assertTrue(text.contains("\"base\":1"));
+        assertFalse(WriteQueue.baselineLost(WriteQueue.Kind.INDEX));
+        assertTrue(WriteQueue.isIdle());
+    }
+
+    /** 写线程的引用（测试要"打断它"）。 */
+    private static Thread workerThread() throws Exception {
+        Field field = WriteQueue.class.getDeclaredField("worker");
+        field.setAccessible(true);
+        return (Thread) field.get(null);
     }
 
     private static WriteQueue.Snapshot counting(final AtomicInteger counter, final String text) {

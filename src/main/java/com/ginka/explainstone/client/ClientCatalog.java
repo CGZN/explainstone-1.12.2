@@ -63,8 +63,21 @@ public final class ClientCatalog {
      * 「应用更改」若只盯着版本号就会一直等下去，直到超时。计数一变就说明"问过、答了"。
      */
     private static long answers;
+    /** 已经被丢弃的"版本倒退"值（日志按它去重，见 {@link #apply}）。 */
+    private static int ignoredRewind = Integer.MIN_VALUE;
     /** 最后一次收到答复的墙上时间：界面打开时据此判断"要不要问"。 */
     private static volatile long lastAnswerMs;
+    /**
+     * 服务端**明确表示"现在给不了目录"**。
+     *
+     * <p>判据只有一处：我们连一份列表都没有（{@link #UNKNOWN}），而服务端回的是
+     * {@link PacketCatalogDigest#UNCHANGED}——正常情况下"你手上就是最新的"要求我们手上有东西，
+     * 所以这个组合只可能是服务端自己的基线不可信（它拒绝发空表，见 {@code sendCatalog}）。
+     *
+     * <p>用途只有一个：界面据此把"服务端还没有音频文件"换成"服务端目录暂不可用"。
+     * 两者对玩家的下一步完全不同——前者是"往里放歌"，后者是"找管理员处理索引"。
+     */
+    private static volatile boolean unavailable;
     private ClientCatalog() {
     }
 
@@ -75,6 +88,11 @@ public final class ClientCatalog {
 
     public static boolean isKnown() {
         return version != UNKNOWN;
+    }
+
+    /** 服务端是否明确说过"目录现在给不了"（见 {@link #unavailable}）。 */
+    public static boolean isUnavailable() {
+        return unavailable;
     }
 
     /** 收到的答复次数（见字段注释）。界面用它判断"我刚要的那份回来了没有"。 */
@@ -124,6 +142,9 @@ public final class ClientCatalog {
             wantRefresh = false;
             answers++;
             lastAnswerMs = System.currentTimeMillis();
+            // 手上根本没有列表却被告知"就是最新的"：服务端自己也没有可信目录。
+            // 它拒绝发空表，正是为了不让客户端把方块的列表整片标成"已不在目录"
+            unavailable = version == UNKNOWN;
             return;
         }
         if (message.total() == PacketCatalogDigest.ANNOUNCE) {
@@ -150,9 +171,39 @@ public final class ClientCatalog {
         }
     }
 
+    /**
+     * 这份整份列表是不是"版本倒退"：手上已经有一份，而它比手上那份还旧。
+     *
+     * <p>同一次连接内服务端版本只增不减，倒退只可能是它把内存表清空了（基线不可信、正在等
+     * 重读）。这种包必须丢掉——收下它等于把玩家眼前的目录整片抹掉。{@code held} 为
+     * {@link #UNKNOWN} 时永远不算倒退（那是"第一次拿到"，无论版本是多少都该收）。
+     *
+     * <p>抽成静态方法是为了让判据能单测（{@code ClientCatalogTest}），不掺客户端状态。
+     */
+    static boolean isRewind(int held, int incoming) {
+        return held != UNKNOWN && incoming >= 0 && incoming < held;
+    }
+
     private static void apply(int newVersion, List<TrackEntry> received) {
+        if (isRewind(version, newVersion)) {
+            // **版本倒退的整份列表不收**。同一次连接内服务端版本只增不减，倒退只可能是
+            // 它把内存表清空了（基线不可信、正在等重读）。收下这份空或半份的表，等于把玩家已经
+            // 看到的目录整片抹掉——界面上每一首都会变成"已不在目录"。
+            //
+            // 保留手上那份：等它回到 >= 版本时自然会换。日志按版本去重，免得每 40 tick 刷一行
+            answers++;
+            lastAnswerMs = System.currentTimeMillis();
+            wantRefresh = false;
+            if (ignoredRewind != newVersion) {
+                ignoredRewind = newVersion;
+                Log.warn("catalog rewind ignored from=" + version + " to=" + newVersion
+                    + " tracks=" + received.size() + " (client keeps its list)");
+            }
+            return;
+        }
         answers++;
         lastAnswerMs = System.currentTimeMillis();
+        unavailable = false;
         // 同一版重复到达（进服时"登录补推"与"我自己去要"会各回一份）：
         // 内容一样就只更新指针，不重复打日志、不重复触发引擎重扫
         boolean unchanged = newVersion == version && received.size() == entries.size();
@@ -242,5 +293,7 @@ public final class ClientCatalog {
         wantRefresh = false;
         lastRequestTick = Long.MIN_VALUE;
         lastAnswerMs = 0L;
+        unavailable = false;
+        ignoredRewind = Integer.MIN_VALUE;
     }
 }

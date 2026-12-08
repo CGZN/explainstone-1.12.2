@@ -19,11 +19,12 @@ import com.google.gson.GsonBuilder;
  * <p><b>只是 IO，规矩不在这里</b>：分组、容量、事件类型全在 {@link History}（纯逻辑、有单测）。
  *
  * <p><b>为什么这份最适合追加写</b>：它本来就是"只加不减"的事件流水（除了容量淘汰）。
- * 4.2.6 以前每记一条事件就要把整份分组结构重写一遍——事件越多、写得越贵，方向是反的。
+ * 每记一条事件就重写整份分组结构的话，事件越多、写得越贵，方向是反的。
  * 现在一条事件就是一行，写成本与历史总量无关。
  *
  * <p>行格式：
  * <pre>
+ *   {"op":"v","v":1}                                    ← 压缩恒写：空历史也不是 0 字节
  *   {"op":"ev","id":"&lt;sha1&gt;","earlier":0,"at":1764000000000,"kind":"uploaded",
  *    "name":"x.ogg","who":"Steve"}
  * </pre>
@@ -36,11 +37,22 @@ import com.google.gson.GsonBuilder;
  * <p>压缩时同组每条事件都写同一个（最终的）{@code earlier}，重放结果与内存完全一致。
  *
  * <p><b>不下发、不进协议</b>：客户端不需要它，也不该为它多一次同步。认不出的 `kind` 只会被跳过
- * 并记一行日志——将来加了事件类型，旧版本读新文件不至于整份丢掉。
+ * 并记一行日志——将来加了事件类型，旧版本读新文件不至于整份丢掉。{@code cleared} 是退役的旧名字
+ * （见 {@link History.Kind}），单独认出来静默跳掉：它不该被记成坏行，也不该每次启动都告警。
  */
 final class HistoryIndex {
 
     private static final String OP_EVENT = "ev";
+    private static final String OP_VERSION = "v";
+
+    /**
+     * 压缩时**无论有没有事件**都先写的那一行。
+     *
+     * <p>空历史压缩出来本来是 0 字节，于是"0 字节"既是"还没有事件"也是"被外部清空"，
+     * 两者分不开——时间线被清空时不会有任何提示。恒写这一行之后，正常的历史文件永远不是
+     * 0 字节：读到 0 字节就是被清空 / 截断，可以报警（同 {@code index.ndjson} 的 {@code v} 行）。
+     */
+    private static final String MARKER = "{\"op\":\"" + OP_VERSION + "\",\"v\":1}\n";
 
     private static final Gson GSON = new GsonBuilder().create();
 
@@ -58,27 +70,47 @@ final class HistoryIndex {
      */
     static Load load() {
         File ndjson = file();
-        // **0 字节就是"空历史"**：空历史压缩出来就是 0 字节，与"被外部清空"无法区分；
-        // 历史丢了只影响管理员回看，不像索引那样一丢就是列表全空（见 {@link CatalogIndex#load}）。
-        // 在这里回退旧格式的话，迁移后旧 `history.json` 还在，空历史会让它每次启动都被重新读回来。
+        // **0 字节 = 被清空**：压缩无论有没有事件都会先写一行标记（{@link #MARKER}），
+        // 所以正常的历史文件永远不可能是 0 字节。看到 0 字节就报一行 error，并让调用方
+        // 重写一份带标记的空历史——不回退旧格式：迁移后旧 `history.json` 还在，一回退就每次都读回来。
         if (ndjson.isFile()) {
+            if (Ndjson.sizeOf(ndjson) == 0L) {
+                Log.error("history empty file, treating as wiped file="
+                    + ndjson.getAbsolutePath());
+                return new Load(new History(), false, true, true);
+            }
             return replay(ndjson);
         }
         File legacy = WriteQueue.legacyFile(WriteQueue.Kind.HISTORY);
         if (legacy.isFile()) {
             return migrate(legacy);
         }
-        return new Load(new History(), false);
+        return new Load(new History(), false, true, false);
     }
 
     /** 读盘结果 + 是否需要迁移。 */
     static final class Load {
         final History history;
         final boolean migrated;
+        /**
+         * 读出来了吗。{@code false} = 文件在、但读失败（占用 / 权限 / 盘错）：此时是空历史，
+         * **不能拿它去落盘**——一次压缩就会把盘上真实时间线覆盖成"只剩新事件"。
+         */
+        final boolean ok;
 
-        Load(History history, boolean migrated) {
+        /**
+         * 文件在、但是 0 字节：时间线被清空 / 截断了（正常压缩一定写出标记行）。
+         *
+         * <p>调用方要重写一份带标记的空历史。不影响 {@link #ok}：时间线丢了只影响管理员回看，
+         * 不值得为此禁写整台服。
+         */
+        final boolean emptyFile;
+
+        Load(History history, boolean migrated, boolean ok, boolean emptyFile) {
             this.history = history;
             this.migrated = migrated;
+            this.ok = ok;
+            this.emptyFile = emptyFile;
         }
     }
 
@@ -93,7 +125,7 @@ final class HistoryIndex {
         List<String> lines = Ndjson.readLines(file);
         if (lines == null) {
             Log.warn("history read failed file=" + file.getAbsolutePath());
-            return new Load(new History(), false);
+            return new Load(new History(), false, false, false);
         }
         Map<String, Acc> byId = new LinkedHashMap<String, Acc>();
         int bad = 0;
@@ -105,7 +137,15 @@ final class HistoryIndex {
                 bad++;
                 continue;
             }
-            if (line == null || line.op == null || !OP_EVENT.equals(line.op)) {
+            if (line == null || line.op == null) {
+                bad++;
+                continue;
+            }
+            if (OP_VERSION.equals(line.op)) {
+                // 压缩写的标记行（{@link #MARKER}）：不是事件，也不算坏行
+                continue;
+            }
+            if (!OP_EVENT.equals(line.op)) {
                 bad++;
                 continue;
             }
@@ -116,6 +156,11 @@ final class HistoryIndex {
                 continue;
             }
             if (kind == null) {
+                if (isRetiredKind(line.kind)) {
+                    // 退役类型：认得、但不是事件，静默丢掉。记成坏行会让每次启动都告警，
+                    // 而它本来就没有对应的动作，没有丢失可言。
+                    continue;
+                }
                 // 认不出的事件类型：跳过这一条，不影响同组其它事件（将来加类型时的前向兼容）。
                 // **必须说清是哪个 kind**：静默丢掉的话，手改文件或版本错配时看起来就是"没生效"。
                 bad++;
@@ -145,7 +190,19 @@ final class HistoryIndex {
         }
         Log.info("history loaded groups=" + history.groupCount()
             + " events=" + history.eventCount() + " file=" + file.getAbsolutePath());
-        return new Load(history, false);
+        return new Load(history, false, true, false);
+    }
+
+    /**
+     * 已退役的 {@code kind}：读得出、但不是事件。
+     *
+     * <p>`cleared` 是"子页面作废"那个动作的名字，而那个动作不做。旧文件里若还有这一行，静默跳过——
+     * 记成坏行会让每次启动都告警，当成未知类型又会提示"版本错配"，两者都不对。
+     *
+     * <p>名单只有这一个名字：它不是"将来废弃类型的登记处"，多了就得跟着容量与文档一起维护。
+     */
+    private static boolean isRetiredKind(String kind) {
+        return kind != null && "cleared".equalsIgnoreCase(kind.trim());
     }
 
     /** 迁移路径：4.2.6 的 {@code { version, groups:[{id,earlier,events:[…]}] }}。 */
@@ -157,14 +214,14 @@ final class HistoryIndex {
             model = GSON.fromJson(text, Model.class);
         } catch (java.io.IOException e) {
             Log.warn("history read failed", e);
-            return new Load(new History(), false);
+            return new Load(new History(), false, false, false);
         } catch (RuntimeException e) {
             Log.warn("history corrupt, starting empty", e);
-            return new Load(new History(), false);
+            return new Load(new History(), false, false, false);
         }
         History history = new History();
         if (model == null || model.groups == null) {
-            return new Load(history, true);
+            return new Load(history, true, true, false);
         }
         int skipped = 0;
         for (GroupRow row : model.groups) {
@@ -197,7 +254,7 @@ final class HistoryIndex {
         }
         Log.info("history legacy migrated groups=" + history.groupCount()
             + " events=" + history.eventCount() + " file=" + file.getAbsolutePath());
-        return new Load(history, true);
+        return new Load(history, true, true, false);
     }
 
     // ------------------------------------------------------------------ 增量
@@ -264,7 +321,9 @@ final class HistoryIndex {
         return new WriteQueue.Snapshot() {
             @Override
             public byte[] encode() {
-                StringBuilder builder = new StringBuilder(groups.size() * 800);
+                StringBuilder builder = new StringBuilder(MARKER.length() + groups.size() * 800);
+                // 空历史也要有这一行，否则它和"被清空"长得一模一样
+                builder.append(MARKER);
                 for (GroupCopy group : groups) {
                     for (History.Event event : group.events) {
                         builder.append("{\"op\":\"").append(OP_EVENT).append("\",\"id\":\"")

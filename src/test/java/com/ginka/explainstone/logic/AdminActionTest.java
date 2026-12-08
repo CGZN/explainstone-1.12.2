@@ -62,6 +62,24 @@ public class AdminActionTest {
     }
 
     @Test
+    public void rescanIsReachableAndNeedsOp() {
+        // 4.3.9：手动重扫会改变"列表里出现什么"（登记新文件 / 摘死条目），与下架同级
+        assertEquals(AdminAction.RESCAN, AdminAction.byId("rescan"));
+        assertEquals(AdminAction.RESCAN, AdminAction.byId("RESCAN"));
+        assertEquals(AdminAction.OP_LEVEL, AdminAction.RESCAN.minLevel());
+    }
+
+    @Test
+    public void adoptIsReachableAndNeedsOp() {
+        // 4.3.10：认领写的是索引本身（没有索引时的唯一出路），门槛只能与下架同级
+        assertEquals(AdminAction.ADOPT, AdminAction.byId("adopt"));
+        assertEquals(AdminAction.ADOPT, AdminAction.byId("ADOPT"));
+        assertEquals(AdminAction.OP_LEVEL, AdminAction.ADOPT.minLevel());
+        // 不是别名：`adopt` 只能拼成这一个词，别把别人的拼写错误悄悄当成认领
+        assertNull(AdminAction.byId("adoptstore"));
+    }
+
+    @Test
     public void resultFailureClassification() {
         // 审计按这个分类选日志级别：拒绝/参数错/失败才算"没做成"
         assertFalse(AdminResult.OK.isFailure());

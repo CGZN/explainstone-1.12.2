@@ -16,8 +16,8 @@ import net.minecraft.util.math.BlockPos;
  * <p>**草稿（界面上的勾选）不在这里丢**：那是界面状态，动作层不该认识 {@code TrackSelection}；
  * 主界面调完这里之后自己 {@code selection.clear()}（见 {@code SpeakerScreen#forceRefresh}）。
  *
- * <p>为什么单独一个类：这条动作原先只写在 {@code /es reload} 里面（命令类直接调七个静态方法）。
- * 4.3.0 起左栏也有一个同名按钮，两处各写一遍就迟早不一致——界面里再抄一份 `rescan + refresh`
+ * <p>为什么单独一个类：这条动作被命令与界面按钮共用，不能只写在 {@code /es reload} 里（命令类直接调七个静态方法）。
+ * 左栏也有一个同名按钮，两处各写一遍就迟早不一致——界面里再抄一份 `rescan + refresh`
  * 的话，"刷新"到底是重扫本地还是重取目录，两个入口会给出不同答案。§4.12 的分工本来就是
  * **界面只调动作层**，这里就是那个动作层。
  *

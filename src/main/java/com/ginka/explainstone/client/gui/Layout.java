@@ -3,27 +3,22 @@ package com.ginka.explainstone.client.gui;
 /**
  * **两页共用的几何**：竖排标题列、左栏宽度、右侧内容区矩形、左栏底部的输入框、底部状态行与列表下沿。
  *
- * <p>全部是纯算术、不碰渲染，所以能单测——上一版 {@code StatusLayout} 只算了状态行一件事，
- * 结果两页各写一套 {@code listTop/listBottom}，改一处忘一处。
+ * <p>全部是纯算术、不碰渲染，所以能单测。只算状态行的 {@code StatusLayout} 解决不了
+ * "两页各写一套 {@code listTop/listBottom}、改一处忘一处"，所以版面算术都收到这里。
  *
- * <p><b>4.3.1 的两处口径变化</b>：
+ * <p><b>几条版面口径</b>：
  * <ol>
  *   <li><b>上边缘对齐</b>：左栏第一格与右侧内容区从同一条线（{@link #SIDE_TOP}）开始，
  *       列表行的网格再往下让 1px，让列表边框正好压在那条线上（{@link #ROW_TOP}）。</li>
- *   <li><b>输入框搬进左栏</b>：音量 / 范围不再横在右侧内容区的底部，而是钉在左栏最下面。
- *       于是右侧只剩"状态行 + 列表"，{@link #listBottom} 不再有"给输入框让位"这回事。</li>
+ *   <li><b>输入框在左栏底部</b>：音量 / 范围钉在左栏最下面，所以右侧只剩"状态行 + 列表"，
+ *       {@link #listBottom} 不需要给输入框让位。</li>
+ *   <li><b>标题在最左一列竖排</b>（{@link #TITLE_W}），两页的最小宽度都含这一列；列表背景框
+ *       只包住整数行（{@link #rowsBottom}），底部不留只有底色的空行。</li>
+ *   <li><b>标题是整串旋转 270°</b>（见 {@code ChromeText#drawVertical}），所以顶部没有标题带：
+ *       {@link #SIDE_TOP} = {@link #PAD}，四条边一样宽。</li>
+ *   <li><b>输入框的宽扣掉 {@link #FIELD_FRAME}</b>：{@code GuiTextField} 会在 width 之外
+ *       多画一圈 1px 边框，不扣就比按钮的右边缘多伸出去 1～2px。</li>
  * </ol>
- *
- * <p><b>4.3.4</b>：窗口标题从页面顶部居中挪到**最左边竖排**，于是左栏整体让出 {@link #TITLE_W}
- * 一列，两页的最小宽度跟着加这一列；列表背景框改为只包住整数行（{@link #rowsBottom}），
- * 不再在底部留一条只有底色的空行。
- *
- * <p><b>4.3.5</b>：标题改成"横排文本框整体旋转 270°"并上下居中（见 {@code ChromeText#drawVertical}），
- * 顶部不再需要那条 22px 的标题带——{@link #SIDE_TOP} 降到 {@link #PAD}，左右两栏的上留白
- * 与下留白（输入框 / 状态行贴底）都是 {@link #PAD}，四条边一样宽。
- *
- * <p><b>4.3.6</b>：输入框的宽扣掉 {@link #FIELD_FRAME}——{@code GuiTextField} 会在 width 之外
- * 多画一圈 1px 边框，不扣就比按钮的右边缘多伸出去 1～2px。
  *
  * <p>自底向上分配（右侧）：底部先让给状态行，剩下的才是列表；状态行折成多行时向上长，列表跟着让。
  */
@@ -49,7 +44,7 @@ public final class Layout {
     /**
      * 左栏第一格与右侧内容区的**公共顶边**：从这里往下才是内容。
      *
-     * <p>4.3.5 起等于 {@link #PAD}：标题挪成最左边一列竖排后，顶部不再有横排标题占着，
+     * <p>等于 {@link #PAD}：标题挪成最左边一列竖排后，顶部不再有横排标题占着，
      * 于是上留白与下留白（输入框 / 状态行贴住 {@code height - PAD}）一样宽。
      */
     public static final int SIDE_TOP = PAD;
@@ -79,7 +74,7 @@ public final class Layout {
      *       "看得见的右边缘"比它的盒子小 1px，分隔线也是按这一条收的（见 {@link Sidebar#DIV_INSET_X}）。</li>
      * </ol>
      *
-     * <p>不扣就是"输入框比按钮伸出去一截"（4.3.6 实测到的）。
+     * <p>不扣就是"输入框比按钮伸出去一截"。
      */
     public static final int FIELD_FRAME = 2;
     /** 输入框自身的宽：列宽减掉标签，再减掉上面那 2px。 */
@@ -151,7 +146,7 @@ public final class Layout {
      *
      * <p>为什么单列一个：{@code listBottom - listTop} 一般除不尽 {@link #ROW_H}（222 高时余 11px），
      * 背景框若一直画到 {@code listBottom}，底下就多出一条**只有底色、没有任何内容**的地方——
-     * 11px 与 12px 的行高看起来就是"多了一行空的"（4.3.3 实测到的）。
+     * 11px 与 12px 的行高看起来就是"多了一行空的"。
      *
      * <p>点击 / 滚动的命中范围也跟着用这个值，否则空白那一条点下去还会切换列表里不存在的行。
      */
@@ -162,7 +157,7 @@ public final class Layout {
     /**
      * 同上，但列表的起点由调用方给。
      *
-     * <p>两页的起点在 4.3.7 之后是同一条线（{@link #contentTop()} + {@link #ROW_TOP}），所以页面
+     * <p>两页的起点是同一条线（{@link #contentTop()} + {@link #ROW_TOP}），所以页面
      * 一般直接用 {@link #rowsBottom}；这个重载留给"列表不从内容区顶边开始"的页面与单测。
      */
     public static int rowsBottomFrom(int listTop, int height, int statusLines) {

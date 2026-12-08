@@ -86,6 +86,11 @@ public class PacketCatalogDigest implements IMessage {
     /** 通知这个玩家"有新版本"，不带载荷。 */
     public static void announce(EntityPlayerMP player) {
         CatalogStore.ensureScanned();
+        if (!CatalogStore.isTrusted()) {
+            // 基线不可信：连"有新版本"都不要喊（版本此刻是 0，喊了只会把客户端引得白问一趟，
+            // 见 sendCatalog 那段注释）。恢复可信后第一次恢复登记会把 dirty 置上，那时才通告
+            return;
+        }
         ModNetwork.sendTo(player, new PacketCatalogDigest(CatalogStore.version(), ANNOUNCE, 0, null));
     }
 
@@ -100,6 +105,18 @@ public class PacketCatalogDigest implements IMessage {
      */
     public static void sendCatalog(EntityPlayerMP player, int knownVersion, int capabilities) {
         CatalogStore.ensureScanned();
+        if (!CatalogStore.isTrusted()) {
+            // **基线不可信时没有"可信的目录"**。这时内存里的表是空的（或只有半份），
+            // 但"空"不等于"服务端真的没有歌"：发给客户端会把方块列表里的每一首都标成
+            // "已不在目录"，而服务端 5 秒后重读一次，下一秒可能又是另一份。
+            //
+            // 回"你手上就是最新的"（UNCHANGED）：客户端保留它已经拿到的那份列表，什么都不改。
+            // 从没拿到过列表的客户端会保持"未知"，每 40 tick 再问一次——界面显示"服务端目录
+            // 暂不可用"，管理员据此去处理索引（/explainstone adopt 或放回备份）。
+            ModNetwork.sendTo(player,
+                new PacketCatalogDigest(CatalogStore.version(), UNCHANGED, 0, null));
+            return;
+        }
         int version = CatalogStore.version();
         if (version == knownVersion) {
             ModNetwork.sendTo(player, new PacketCatalogDigest(version, UNCHANGED, 0, null));

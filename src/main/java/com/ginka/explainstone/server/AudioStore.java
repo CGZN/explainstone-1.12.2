@@ -105,7 +105,14 @@ public final class AudioStore {
             return canonical;
         }
         File source = name == null ? null : new File(musicDir(), name);
-        return isServable(source) ? source : null;
+        if (isServable(source)) {
+            return source;
+        }
+        // 到这里：实体发不出去，而且没有可用的原件——上传来的内容坏在盘上（断电留下的 0 字节、
+        // 或盘满写的半截）。交给下一轮实体审计：它会摘掉条目（记删除账本 + 历史），名字随之释放，
+        // 玩家重传一次就回来了。不摘的话这首歌永远"在列表里、永远下载失败、重传又被判重复"。
+        CatalogStore.suspectBrokenEntity(id);
+        return null;
     }
 
     /**

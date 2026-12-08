@@ -2,6 +2,7 @@ package com.ginka.explainstone;
 
 import com.ginka.explainstone.client.ClientSetup;
 import com.ginka.explainstone.net.ModNetwork;
+import com.ginka.explainstone.server.CatalogStore;
 import com.ginka.explainstone.server.ServerState;
 import com.ginka.explainstone.server.command.CommandExplainstoneServer;
 
@@ -48,7 +49,7 @@ public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "4.3.7";
+    public static final String VERSION = "4.3.17";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";
@@ -82,6 +83,10 @@ public class Explainstone {
     @Mod.EventHandler
     public void serverStarting(FMLServerStartingEvent event) {
         event.registerServerCommand(new CommandExplainstoneServer());
+        // 启动时清扫一次 `store/`——残片（`.part` / `.copy`）与没有任何条目引用的实体
+        // 挪进 `rejected/`（不是删：它们可能是某次事故里唯一一份真身）。
+        // 索引丢了（闸触发）时只挪残片，实体一个都不动，见 CatalogStore#sweepOrphans
+        CatalogStore.sweepOrphans("startup");
     }
 
     /**

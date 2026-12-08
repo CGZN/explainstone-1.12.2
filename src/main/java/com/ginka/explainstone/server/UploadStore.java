@@ -70,7 +70,8 @@ public final class UploadStore {
     /**
      * 上传残片后缀：`store/<id>.<owner8>.ogg.part`。不以 `.ogg` 结尾，所以扫描/告警都看不见它。
      *
-     * <p>与 {@link CatalogStore#COPY_SUFFIX} 一起构成本类要清的两类残片（{@link #discardPartials}）。
+     * <p>与 {@link CatalogStore#COPY_SUFFIX} 一起构成本类的两类残片：正常取消由本类删，
+     * 崩溃残留由 {@link CatalogStore#sweepOrphans(String)} 挪进 `rejected/`。
      */
     private static final String PART_SUFFIX = ".ogg.part";
 
@@ -80,7 +81,7 @@ public final class UploadStore {
         final UUID uuid;
         final String playerName;
         /**
-         * 这次上传的关联标识，来自客户端那条 {@link PacketUploadQuery}（4.2.11）。
+         * 这次上传的关联标识，来自客户端那条 {@link PacketUploadQuery}。
          *
          * <p>会话建立之后**所有**回执（受理 / 收片失败 / 收尾 / 超时）都带着它回去，
          * 客户端据此丢掉"上一首的迟到回话"。0 表示对端是老客户端，照旧不校验。
@@ -120,56 +121,7 @@ public final class UploadStore {
         return new File(CatalogStore.audioDir(), id.hex() + "." + who + PART_SUFFIX);
     }
 
-    /**
-     * 启动时清掉上一个进程留下的残片：上传的 `store/<id>.<owner8>.ogg.part`，以及拷贝实体的
-     * `store/<id>.ogg.copy`。
-     *
-     * <p>上传**不支持续传**（续传只做下载，`.part` 在客户端的 `cache/` 里，决策 AP），所以进程重启后
-     * 这些半截文件谁也接不上：留着只是占盘，而且摆在那里像"服务端有一份残缺的歌"。正常断线由
-     * {@link #cancel} 删，这里兜的是"服务端崩了 / 被 kill / 停电"，保证**盘上没有超过一次会话的残片**。
-     *
-     * <p>`.ogg.copy` 是 {@code CatalogStore.copy} 的中间文件（先写它再原子改名，避免让
-     * 半截内容落到正式文件名上）。崩在拷贝途中时它会留下来，而**下次会直接从原件重拷**，所以这份
-     * 也纯是垃圾；不清的话它会一直躺在 `store/` 里，谁也认不出它属于哪次事故。
-     *
-     * <p>**不取本类的锁**：它只碰文件、不碰 {@link #JOBS}，而调用方 {@code CatalogStore.ensureLoaded}
-     * 正握着目录的锁——两把锁反着拿就是给以后埋死锁。
-     */
-    public static int discardPartials() {
-        File dir = CatalogStore.audioDir();
-        File[] files = dir.isDirectory() ? dir.listFiles() : null;
-        if (files == null) {
-            return 0;
-        }
-        int parts = 0;
-        int copies = 0;
-        for (File file : files) {
-            if (file == null || !file.isFile()) {
-                continue;
-            }
-            String name = file.getName();
-            boolean part = name.endsWith(PART_SUFFIX);
-            boolean copy = name.endsWith(CatalogStore.COPY_SUFFIX);
-            // 两个都不是就不碰：`store/` 里还有正式的 `<id>.ogg`，误删就是丢歌
-            if (!part && !copy) {
-                continue;
-            }
-            if (file.delete()) {
-                if (part) {
-                    parts++;
-                } else {
-                    copies++;
-                }
-            }
-        }
-        if (parts > 0 || copies > 0) {
-            Log.info("upload discard part-files=" + parts + " copy-files=" + copies
-                + " dir=" + dir.getAbsolutePath());
-        }
-        return parts + copies;
-    }
-
-    /** 服务端每 tick 调一次（由 {@link CatalogTicker} 带着走）：清掉过期会话与残片。 */
+    /** 服务端每 tick 调一次（由 {@link CatalogTicker} 带着走）：清掉过期会话。 */
     public static synchronized void tick() {
         tick++;
         Iterator<Map.Entry<UUID, Job>> it = JOBS.entrySet().iterator();
@@ -223,7 +175,8 @@ public final class UploadStore {
      * 时这些句柄不释放，Windows 上会阻止同名 `.part` 被删除/覆盖，下一次进存档就会看到
      * "上传一开始就 IO_ERROR"。
      *
-     * <p>剩下的残片 {@link #discardPartials()} 会在下一次加载目录时兜掉，所以这里删失败也不致命。
+     * <p>剩下的残片由下一次 {@link CatalogStore#sweepOrphans(String)}（启动 / 玩家进出时跑）
+     * 挪进 `rejected/`，所以这里删失败也不致命。
      *
      * @return 作废的会话数（只为日志/测试）
      */
@@ -254,6 +207,14 @@ public final class UploadStore {
         // 一条包就能换一次小文件创建/删除 + 一行日志（见 ChunkBudget.QUERIES_PER_TICK）。
         // **静默丢弃**：回任何一句都会让客户端立刻重问，反而更糟；它自己有超时路径
         if (!ChunkBudget.allowQuery(uuid)) {
+            return;
+        }
+        // 基线没读出来：现在收下这一份也登记不了——写入被 CatalogStore 禁着，传完就是
+        // "传成功了但列表里没有"。直接拒，客户端会显示失败并可重试；服务端每 5 秒重试一次读盘
+        if (!CatalogStore.isTrusted()) {
+            send(player, new PacketUploadReply(PacketUploadReply.IO_ERROR), token);
+            Log.warn("upload refused (catalog unreadable) name=" + message.trackName()
+                + " by=" + playerName);
             return;
         }
 
@@ -377,8 +338,8 @@ public final class UploadStore {
             warnNoSession(uuid, player, message.rawId());
             return;
         }
-        // **收尾必须对得上号**（4.2.11）：先看这条 Done 说的是不是当前这一份。
-        // 原先无条件 `JOBS.remove(uuid)`——上一首超时之后才到的 Done 会把**当前那一份**连会话带
+        // **收尾必须对得上号**：先看这条 Done 说的是不是当前这一份。
+        // 无条件 `JOBS.remove(uuid)` 的话，上一首超时之后才到的 Done 会把**当前那一份**连会话带
         // 残片一起收掉（finish 拿到 SHORT 就把 B 判死），而它自己那首早就没会话了。
         // onChunk 一直有这个校验（错了就 abort），onDone 漏了。
         TrackId claimed = message.trackId();
@@ -439,6 +400,12 @@ public final class UploadStore {
             } else {
                 Files.move(job.session.part().toPath(), target.toPath(),
                     StandardCopyOption.REPLACE_EXISTING);
+                // 落地之后再量一次：盘满 / 配额 / 网络盘截断都可能让"移动成功但只有半截"。
+                // 不查的话，索引里就多一条"说有、却永远发不出去"的歌——而玩家重传还会被判重复
+                if (target.length() != job.session.totalBytes()) {
+                    throw new IOException("entity truncated after move: "
+                        + target.length() + "/" + job.session.totalBytes());
+                }
             }
         } catch (IOException e) {
             job.session.part().delete();
@@ -488,7 +455,7 @@ public final class UploadStore {
     }
 
     /**
-     * 回一句，并把这个回执绑到某一次上传上（4.2.11）。
+     * 回一句，并把这个回执绑到某一次上传上。
      *
      * <p>token 显式传，**不从会话里查**：`abort` 与超时路径都是先把 {@link Job} 从表里摘掉
      * 再回话的，查表会得到 null，于是悄悄退回 0——那正是"迟到的回话打到下一首上"的老毛病。

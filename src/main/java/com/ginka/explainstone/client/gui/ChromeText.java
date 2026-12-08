@@ -15,8 +15,8 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * 缩到 0.75 会让笔画略软，但这是唯一能在不改字体贴图的前提下改字号的办法；0.75 在 GUI 缩放
  * 2～3 倍下仍然清楚（0.5 就糊成一片了）。
  *
- * <p>4.3.4 起这里还多了竖排标题（{@link #drawVertical}）：那是**原字号**，
- * 不走上面那套缩放——标题该和正文一样大。4.3.5 起整串只旋转一次，不再逐字换行。
+ * <p>竖排标题（{@link #drawVertical}）用**原字号**，不走上面那套缩放——标题该和正文一样大。
+ * 整串只旋转一次，不逐字换行。
  */
 @SideOnly(Side.CLIENT)
 public final class ChromeText {
@@ -47,10 +47,10 @@ public final class ChromeText {
     /**
      * 以 {@code centerX} 为中心画一行字（与 {@code Gui.drawCenteredString} 同义，只是缩过）。
      *
-     * <p><b>4.3.6：{@code centerX} 收 float，并且只用精确宽度算、最后才取整一次</b>。
-     * 原来分两步取整——先 {@code width()} 把 13.5 舍成 14，再 {@code centerX - 14/2} 又舍一次——
+     * <p><b>{@code centerX} 收 float，并且只用精确宽度算、最后才取整一次</b>。
+     * 分两步取整（先 {@code width()} 把 13.5 舍成 14，再 {@code centerX - 14/2} 又舍一次）的话，
      * 21 宽的按钮里两次都往下舍，字心落到 9.4 附近，而贴图中心在 10.5，看上去就是"字没居中、偏左"。
-     * 现在按 {@code getStringWidth × 0.75} 算真正的一半，只在落笔时 round 一次。
+     * 所以按 {@code getStringWidth × 0.75} 算真正的一半，只在落笔时 round 一次。
      */
     public static void drawCentered(FontRenderer font, String text, float centerX, int y, int color) {
         if (font == null || text == null) {
@@ -61,12 +61,12 @@ public final class ChromeText {
     }
 
     /**
-     * **竖排标题**（4.3.5）：整串横排文字**顺时针旋转 270°**，贴着界面最左边，
+     * **竖排标题**：整串横排文字**顺时针旋转 270°**，贴着界面最左边，
      * 且上下留白相等（整块以页面中线为轴）。
      *
      * <p>旋转的是**一张横排文本框**，不是逐个字换行：{@link FontRenderer#drawString} 只画一次，
      * 整串像一个词那样转过去，字与字的间距、连字、抗锯齿都还是字体自己的，不会像逐字画那样
-     * 每个字单独对基线（4.3.4 那版就是那样，字距看着忽宽忽窄）。
+     * 每个字单独对基线。
      *
      * <p><b>方向</b>：转身后第一个字在底部、整串往上读，字头朝左（与"顺时针 270°"一致，
      * 也就是常见的书脊字）。文字沿屏幕 y 轴的跨度 = {@code getStringWidth(text)}。

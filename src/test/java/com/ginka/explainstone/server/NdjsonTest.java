@@ -1,6 +1,7 @@
 package com.ginka.explainstone.server;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -68,6 +69,47 @@ public class NdjsonTest {
     public void readLinesMissingFileIsEmpty() {
         List<String> lines = Ndjson.readLines(temp("does-not-exist.ndjson"));
         assertTrue(lines.isEmpty());
+    }
+
+    /**
+     * 末行有没有换行收尾要能看出来：索引靠它区分"崩溃留下的半行"与"文件中间真的坏了"。
+     */
+    @Test
+    public void readReportsUnterminatedTail() throws Exception {
+        File tail = temp("tail.ndjson");
+        Files.write(tail.toPath(), bytes("a\nb"));
+        Ndjson.Lines read = Ndjson.read(tail);
+        assertTrue(read.tailUnterminated);
+        assertEquals(2, read.lines.size());
+
+        File closed = temp("closed.ndjson");
+        Files.write(closed.toPath(), bytes("a\nb\n"));
+        assertFalse(Ndjson.read(closed).tailUnterminated);
+
+        // 末尾只有空白：那一行根本没被当成记录，也就不算半行
+        File blank = temp("blank-tail.ndjson");
+        Files.write(blank.toPath(), bytes("a\n   "));
+        Ndjson.Lines blankRead = Ndjson.read(blank);
+        assertEquals(1, blankRead.lines.size());
+        assertFalse(blankRead.tailUnterminated);
+    }
+
+    /**
+     * 记事本一类编辑器加的 UTF-8 BOM 要剥掉：留着它第一行必然解析失败，而"第一行坏了"在索引那边
+     * 是"内容缺了一块"的信号——一个 BOM 就足以让整份索引禁写。
+     */
+    @Test
+    public void readStripsUtf8Bom() throws Exception {
+        File file = temp("bom.ndjson");
+        byte[] bom = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+        byte[] text = bytes("{\"op\":\"v\"}\n");
+        byte[] all = new byte[bom.length + text.length];
+        System.arraycopy(bom, 0, all, 0, bom.length);
+        System.arraycopy(text, 0, all, bom.length, text.length);
+        Files.write(file.toPath(), all);
+        List<String> lines = Ndjson.readLines(file);
+        assertEquals(1, lines.size());
+        assertEquals("{\"op\":\"v\"}", lines.get(0));
     }
 
     /**

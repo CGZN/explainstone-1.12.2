@@ -27,9 +27,13 @@ import java.util.List;
  * 一条坏行变成两条。所以 {@link #append} 在写之前先看末尾字节，不是 {@code \n} 就先补一个。
  * 补出来的那个换行让"半行"独立成行，读端按坏行跳过，只丢那一条。
  *
- * <p><b>读端不假设文件完整</b>：任何一行解析失败都只丢那一行（{@link #readLines} 只负责切行，
+ * <p><b>读端不假设文件完整</b>：任何一行解析失败都只丢那一行（{@link #read} 只负责切行，
  * 解析在各 Index 类里做，异常各自吞掉并记账）。这是 NDJSON 相对单个大 JSON 的最大好处：
  * 大 JSON 破一个字节整份作废，行式文件破一行只丢一行。
+ *
+ * <p><b>但"丢哪一行"要紧</b>：末尾那一条半行是正常的崩溃残留（下一次追加前补的换行也是为它），
+ * 文件中间的坏行则是"内容缺了一块"——索引要靠 {@link Lines#tailUnterminated} 把这两种分开，
+ * 否则要么把常见的残留当成坏文件、要么让真损坏静默通过。
  */
 final class Ndjson {
 
@@ -40,14 +44,31 @@ final class Ndjson {
     }
 
     /**
+     * 读盘结果：切出来的行 + **末行是不是没有换行符**。
+     *
+     * <p>后者是判"这行坏了该不该紧张"的唯一依据：上一进程写最后一行时被强杀 / 磁盘写满，
+     * 留下的正是"有内容、没有 {@code \n}"。文件**中间**的坏行不是这么来的（追加写只会毁末尾那一条），
+     * 所以那是真的坏了，调用方要按"内容缺了一块"处理。
+     */
+    static final class Lines {
+        final List<String> lines;
+        final boolean tailUnterminated;
+
+        Lines(List<String> lines, boolean tailUnterminated) {
+            this.lines = lines;
+            this.tailUnterminated = tailUnterminated;
+        }
+    }
+
+    /**
      * 读全部行：按 {@code \n} 切、去掉行尾 {@code \r}、**跳过空行**。
      *
-     * @return 行文本（不含换行符）；文件不存在返回空列表；读取失败返回 {@code null}
+     * @return 行文本（不含换行符）与末行标志；文件不存在返回空结果；读取失败返回 {@code null}
      *         （调用方要区分"空文件"与"读不了"：前者是正常状态，后者不该被当成"没有数据"覆盖掉）
      */
-    static List<String> readLines(File file) {
+    static Lines read(File file) {
         if (file == null || !file.isFile()) {
-            return new ArrayList<String>();
+            return new Lines(new ArrayList<String>(), false);
         }
         byte[] bytes;
         try {
@@ -55,9 +76,18 @@ final class Ndjson {
         } catch (IOException e) {
             return null;
         }
+        // 记事本一类编辑器会给 UTF-8 文件加 BOM。不剥掉的话第一行必然解析失败——而"第一行坏了"
+        // 在别处是"文件中间有坏行"的信号，一个 BOM 就足以把整份索引变成不可信
+        int begin = 0;
+        if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB
+            && (bytes[2] & 0xFF) == 0xBF) {
+            begin = 3;
+        }
+        boolean terminated = bytes.length == 0 || bytes[bytes.length - 1] == '\n';
         List<String> lines = new ArrayList<String>();
-        int start = 0;
-        for (int i = 0; i <= bytes.length; i++) {
+        boolean tail = false;
+        int start = begin;
+        for (int i = begin; i <= bytes.length; i++) {
             if (i < bytes.length && bytes[i] != '\n') {
                 continue;
             }
@@ -72,11 +102,21 @@ final class Ndjson {
                 // 把一行"  "当成一条记录会变成一条必然解析失败的坏行，白白刷日志
                 if (!line.trim().isEmpty()) {
                     lines.add(line);
+                    // 走到文件末尾、又没有换行收尾：这一条就是那个半行
+                    if (i == bytes.length && !terminated) {
+                        tail = true;
+                    }
                 }
             }
             start = i + 1;
         }
-        return lines;
+        return new Lines(lines, tail);
+    }
+
+    /** 只要行文本（不关心末行标志的调用方用这个）。 */
+    static List<String> readLines(File file) {
+        Lines read = read(file);
+        return read == null ? null : read.lines;
     }
 
     /**

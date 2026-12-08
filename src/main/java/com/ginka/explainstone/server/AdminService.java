@@ -51,9 +51,9 @@ public final class AdminService {
 
         int level = Permissions.level(sender);
         if (level < action.minLevel()) {
-            // **参数顺序**：文案是「等级 %2$s 及以上，你当前的等级是 %1$s」。这里曾把
-            // action.id() 塞进 %1$s，非 OP 敲 purge 时看到的是"你当前的等级是 purge"——
-            // 一个能让玩家以为"我是不是哪里打错了"的句子。
+            // **参数顺序**：文案是「等级 %2$s 及以上，你当前的等级是 %1$s」。把 action.id() 塞进
+            // %1$s 的话，非 OP 敲 purge 会看到"你当前的等级是 purge"——一个能让玩家以为
+            // "我是不是哪里打错了"的句子。
             reply(sender, "msg.explainstone.admin.denied", level, action.minLevel());
             AuditLog.record(actor, action, AdminResult.DENIED,
                 "level=" + level + " need=" + action.minLevel());
@@ -74,6 +74,12 @@ public final class AdminService {
                     return;
                 case DELETE_TRACK:
                     deleteOne(sender, actor, action, args);
+                    return;
+                case RESCAN:
+                    rescan(sender, actor, action);
+                    return;
+                case ADOPT:
+                    adopt(sender, actor, action);
                     return;
                 default:
                     // 枚举加了新动作却忘了在这里接：当成"做不到"，别静默成功
@@ -112,6 +118,58 @@ public final class AdminService {
             + " bytes=" + usage.bytes + " limit=" + usage.limitBytes
             + " reject-files=" + rejected.files + " reject-bytes=" + rejected.bytes
             + " reject-limit=" + rejected.limitBytes);
+    }
+
+    /**
+     * 立刻重扫投放口与实体目录：等于是把每 2 秒的自动扫描提前跑一次，外加一次实体审计。
+     *
+     * <p>回话里的数字都是"这一次看到的"：投放口文件数、新排队待哈希数、`store/` 缺 / 补 / 摘 /
+     * 暂缓数。**不给"已登记 N 首"**——哈希按 tick 摊开，命令返回的那一刻还没算完，报一个会变的
+     * 数字只会让人以为重扫丢了歌。
+     */
+    private static void rescan(ICommandSender sender, String actor, AdminAction action) {
+        CatalogStore.RescanResult result = CatalogStore.rescanNow();
+        if (!result.ok) {
+            // 两种"不能扫"分开说：索引丢了要管理员拍板（adopt / 恢复备份），
+            // 读盘失败只要等 5 秒自动重试——把两者回成同一句话，人会照着错的那条去处置
+            reply(sender, result.indexMissing
+                ? "msg.explainstone.admin.rescan_index_missing"
+                : "msg.explainstone.admin.rescan_blocked");
+            AuditLog.record(actor, action, AdminResult.FAILED,
+                result.indexMissing ? "index-missing" : "baseline-unreadable");
+            return;
+        }
+        reply(sender, "msg.explainstone.admin.rescan",
+            String.valueOf(result.files), String.valueOf(result.queued),
+            String.valueOf(result.missing), String.valueOf(result.restored),
+            String.valueOf(result.dropped), String.valueOf(result.deferred));
+        AuditLog.record(actor, action, AdminResult.OK,
+            "files=" + result.files + " queued=" + result.queued
+                + " missing=" + result.missing + " restored=" + result.restored
+                + " dropped=" + result.dropped + " deferred=" + result.deferred);
+    }
+
+    /**
+     * 认领 `store/` 里的实体：只在索引文件丢失、服务端禁写时才有事可做。
+     *
+     * <p>三种结果分开回话——"没有可认领的状态"（索引好好的 / 本来就是新装的服）与
+     * "`store/` 读不出名单"（什么都别动）是完全不同的处境，回同一句会让人以为命令坏了。
+     */
+    private static void adopt(ICommandSender sender, String actor, AdminAction action) {
+        CatalogStore.AdoptResult result = CatalogStore.adoptStore();
+        if (!result.ok) {
+            reply(sender, result.unreadable
+                ? "msg.explainstone.admin.adopt_failed"
+                : "msg.explainstone.admin.adopt_not_needed");
+            AuditLog.record(actor, action, AdminResult.FAILED,
+                result.unreadable ? "store-unreadable" : "not-applicable");
+            return;
+        }
+        reply(sender, "msg.explainstone.admin.adopt", result.adopted, result.dropped,
+            result.cleared, result.named);
+        AuditLog.record(actor, action, AdminResult.OK,
+            "adopted=" + result.adopted + " dropped=" + result.dropped
+                + " cleared=" + result.cleared + " named=" + result.named);
     }
 
     /**

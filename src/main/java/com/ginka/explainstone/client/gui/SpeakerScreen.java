@@ -31,13 +31,12 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  *   <li>**提交后以回执为准**：收到 {@code PlaylistCommitted} 就把勾选换成回执那一份，不做乐观更新。</li>
  * </ol>
  *
- * <p><b>4.3.0 的改版</b>：动作全部收进左栏（{@link Sidebar}），右侧只剩列表 + 状态行。
- * 左栏自上而下分四组：刷新 / 播放三键 → 勾选三键 → 提交 / 提交并播放 → 播放模式 / 新增音频文件。
+ * <p><b>布局</b>：动作全部在左栏（{@link Sidebar}），右侧只剩列表 + 状态行。左栏自上而下分四组：
+ * 刷新 / 播放三键 → 勾选三键 → 提交 / 提交并播放 → 播放模式 / 新增音频文件。
  *
- * <p><b>4.3.1 的版式调整</b>：左栏整体缩一档（{@link Chrome}），三连按钮铺满整列、与其它按钮
- * 左右边缘对齐；音量 / 范围从右侧内容区搬到**左栏底部**；播放模式从右上角搬进左栏、紧挨在
- * 「新增音频文件」之上（两页左栏都没再加分隔线）。按钮列的位置由 {@link Sidebar} 算，
- * 内容区由 {@link Layout} 算，这个类只管"点下去做什么"。
+ * <p>左栏跟 {@link Chrome} 一起缩一档，三连按钮铺满整列、与其它按钮左右边缘对齐；音量 / 范围在
+ * **左栏底部**；播放模式在「新增音频文件」之上（左栏没有再加分隔线）。按钮列的位置由
+ * {@link Sidebar} 算，内容区由 {@link Layout} 算，这个类只管"点下去做什么"。
  *
  * <p>不做的事：分页（Edit / Latest / NowPlaying 三合一）、本地独有曲目进列表、「应用更改」/
  * 「加载当前播放列表」/「全部缓存」、冲突子页面、删除记录提示。完整界面见 PLAN 的 U13。
@@ -57,11 +56,11 @@ public class SpeakerScreen extends GuiScreen {
     /**
      * 「新增音频文件」：进上传页（{@link UploadScreen}）。
      *
-     * <p>4.3.0 起它是**唯一的**上传入口——原来那个「上传…」按钮与它是一回事，两个名字只会让人
-     * 以为这是两件事。原本的「添加音乐」（打开本机文件夹）也并进了上传页的「打开文件夹」。
+     * <p>它是**唯一的**上传入口——「上传…」与它是同一件事，两个名字只会让人以为这是两件事。
+     * 「添加音乐」（打开本机文件夹）并进上传页的「打开文件夹」。
      */
     private static final int BTN_ADD_AUDIO = 10;
-    /** 播放模式切换（顺序 / 单曲循环）：4.3.1 起在左栏、「新增音频文件」之上。 */
+    /** 播放模式切换（顺序 / 单曲循环）：在左栏、「新增音频文件」之上。 */
     private static final int BTN_MODE = 11;
 
     private static final int ROW_H = Layout.ROW_H;
@@ -91,7 +90,7 @@ public class SpeakerScreen extends GuiScreen {
      * 输入框（块高 26，上沿在 {@code height-32}）：222 高时 186 ≤ 190，刚好不叠。这与 1.1.7 起
      * 一直的口径一致（U13 的硬约束：不放宽下限）。
      *
-     * <p>4.3.4 起标题竖排到最左边，左栏整体让出 {@link Layout#TITLE_W} 一列，所以宽度加这一列：
+     * <p>标题竖排到最左边，左栏整体让出 {@link Layout#TITLE_W} 一列，所以宽度加这一列：
      * 190 + 12 = 202。**高度不变**——标题是竖着排的，多出来的那一列只吃宽度。
      */
     private static final int MIN_W = 190 + Layout.TITLE_W;
@@ -103,9 +102,9 @@ public class SpeakerScreen extends GuiScreen {
     private final BlockPos pos;
     /** 勾选（草稿）与显示行：全在 {@link TrackSelection} 里，这里只问结论。 */
     private final TrackSelection selection = new TrackSelection();
-    /** 左栏（4.3.0）。位置由它自己算，见 {@link Sidebar}。 */
+    /** 左栏。位置由它自己算，见 {@link Sidebar}。 */
     private Sidebar sidebar;
-    /** 播放模式按钮：文案随快照变，所以要留引用（4.3.1 起在左栏里）。 */
+    /** 播放模式按钮：文案随快照变，所以要留引用（在左栏里）。 */
     private GuiButton modeButton;
     /**
      * 「提交并播放」按钮：勾选为空时要置灰，得留引用。
@@ -118,8 +117,8 @@ public class SpeakerScreen extends GuiScreen {
     /**
      * 底部那行「刚才做了什么」（刷新 / 全选 / 提交…）。**到期会自己撤掉**，见 {@link TransientStatus}。
      *
-     * <p>4.3.2 之前它是裸 {@code String}：一旦设上就再没人清，于是「已请求刷新…（答复稍后到）」
-     * 会一直挂着，底部永远回不到「正在播放 / 已暂停」（V56 ③ 实测到的就是这个）。
+     * <p>不用裸 {@code String}：设上就再没人清的话，「已请求刷新…（答复稍后到）」会一直挂着，
+     * 底部永远回不到「正在播放 / 已暂停」。
      */
     private final TransientStatus status = new TransientStatus();
     /** 折行缓存（键 = 界面宽度 + 原文）：{@link #statusLines()} 每帧会被调多次，不该每帧重折。 */
@@ -133,9 +132,17 @@ public class SpeakerScreen extends GuiScreen {
      * 服务端不区分也不该为一句文案加字段，所以由客户端记住自己刚点了哪个。
      */
     private boolean submitPlays;
+    /**
+     * 这次等回执的是"点掉一首已经不在目录里的歌"：回执到了要在状态行说出它的名字。
+     *
+     * <p>{@code null} = 普通提交。文案由本地记住的这个名字来选，因为回执本身只有"现在有几首"。
+     */
+    private String removingName;
     private long submitDeadline;
     private long nextRefresh;
     private List<String> lastServerNames = new ArrayList<String>();
+    /** 上次重算时目录可不可信（不可信 → 可信的这一刻也要重算一次，见 {@link #refreshRows}）。 */
+    private boolean lastCatalogKnown;
 
     private GuiTextField volumeField;
     private GuiTextField rangeField;
@@ -211,7 +218,7 @@ public class SpeakerScreen extends GuiScreen {
      * 左栏：9 个按钮格、3 条分隔线（版式见 {@link Sidebar}）。
      *
      * <p>播放模式夹在最后一条分隔线与「新增音频文件」之间，**不再单独加线**：它和"新增音频文件"
-     * 都属于"准备下一首"这一组，中间再切一刀只会让本来就短的一列更碎（4.3.1 的要求）。
+     * 都属于"准备下一首"这一组，中间再切一刀只会让本来就短的一列更碎。
      */
     private Sidebar buildSidebar() {
         return new Sidebar(Layout.sideLeft(), Layout.SIDE_TOP)
@@ -232,7 +239,7 @@ public class SpeakerScreen extends GuiScreen {
     }
 
     /**
-     * 音量 / 范围两个框：钉在**左栏底部**（4.3.1 从右侧内容区搬过来），上下排两行。
+     * 音量 / 范围两个框：钉在**左栏底部**，上下排两行。
      *
      * <p><b>坐标是"÷0.75"之后的值</b>：{@code GuiTextField} 只会按自己的坐标系画与判点击，
      * 想让它跟着字号一起缩，只能把逻辑坐标换算给它，再由 {@link ChromeText#drawField} 整体缩放画
@@ -310,31 +317,73 @@ public class SpeakerScreen extends GuiScreen {
         if (screen != null) {
             screen.submitting = false;
             screen.submitPlays = false;
+            // 被拒的若是「点掉缺失项」，那一行本地已经没了：按快照填回去（见 rollbackRemovedMissing）
+            screen.rollbackRemovedMissing();
             // 拒收原因要读清楚：挂久一点（10 秒）
             screen.setStatus(message, STATUS_LONG_TICKS);
         }
     }
 
+    /**
+     * 撤回一次「点掉缺失项」：勾选按方块快照还原。
+     *
+     * <p>点缺失项是**本地先把它从行里去掉**再发整份提交（{@link #removeMissing}）：只要回执没回来，
+     * 那一行就再也看不见了——{@link TrackSelection#seed(List)} 只种一次，重开界面才恢复。
+     * 拒收与超时是同一件事的两面：没有回执就没有乐观状态，方块那份列表没变，而手上这份草稿
+     * 已经和它不一致，只能拿快照填回去。
+     *
+     * <p>**只撤这一种**：普通提交被拒时玩家的勾选要留着让他改完重发，那不是"看不见的行"。
+     */
+    private void rollbackRemovedMissing() {
+        if (removingName == null) {
+            return;
+        }
+        removingName = null;
+        ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
+        if (snapshot == null) {
+            // 没有快照就没有可还原的凭据：不动手，别拿一张空表把勾选抹了
+            return;
+        }
+        selection.replaceWith(snapshot.tracks);
+        // 缺失项又回到列表末尾：重排一次（scroll 由 refreshRows 一起夹回范围）
+        refreshRows(true);
+        if (sendPlayButton != null) {
+            sendPlayButton.enabled = !selection.isEmpty();
+        }
+    }
+
     private void applyCommitted(List<String> tracks) {
+        String removed = removingName;
+        removingName = null;
         selection.replaceWith(tracks);
         submitting = false;
         // 回执可能带回目录里没有的名字（服务端保留的缺失项）：重排一次，免得它们看不见
         refreshRows(true);
-        // 两种动作的回执是同一个包，文案按本地记住的不是哪一个动作来选
-        // （服务端"勾选与列表一致→按普通播放处理"时也回这份回执，所以文案只说"已请求播放"）
-        setStatus(I18n.format(submitPlays
-            ? "gui.explainstone.simple.committed_play"
-            : "gui.explainstone.simple.committed", String.valueOf(tracks.size())));
+        if (removed != null) {
+            // 点掉的缺失项走的是同一条回执，但要说"移除"而不是"提交"
+            setStatus(I18n.format("gui.explainstone.simple.removed", removed,
+                String.valueOf(tracks.size())));
+        } else {
+            // 两种动作的回执是同一个包，文案按本地记住的不是哪一个动作来选
+            // （服务端"勾选与列表一致→按普通播放处理"时也回这份回执，所以文案只说"已请求播放"）
+            setStatus(I18n.format(submitPlays
+                ? "gui.explainstone.simple.committed_play"
+                : "gui.explainstone.simple.committed", String.valueOf(tracks.size())));
+        }
         submitPlays = false;
     }
 
     private void refreshRows(boolean force) {
+        boolean catalogKnown = ClientCatalog.isKnown();
         List<String> names = ClientCatalog.names();
-        if (!force && names.equals(lastServerNames)) {
+        if (!force && catalogKnown == lastCatalogKnown && names.equals(lastServerNames)) {
             return;
         }
+        lastCatalogKnown = catalogKnown;
         lastServerNames = new ArrayList<String>(names);
-        selection.updateCatalog(names);
+        // 目录未知时**不下"缺失"结论**：名字集合空着，勾选项会全部被标成
+        // "已不在目录"——而真相是"列表还没到"。等服务端真的给出列表，下一次才判定
+        selection.updateCatalog(names, catalogKnown);
         int maxScroll = Math.max(0, selection.rows().size() - visibleRows());
         if (scroll > maxScroll) {
             scroll = maxScroll;
@@ -426,6 +475,8 @@ public class SpeakerScreen extends GuiScreen {
         if (submitting && now > submitDeadline) {
             submitting = false;
             submitPlays = false;
+            // 超时与拒收同性质：方块没回执，它那份列表就没变（见 rollbackRemovedMissing）
+            rollbackRemovedMissing();
             setStatus(I18n.format("gui.explainstone.simple.submit_timeout"), STATUS_LONG_TICKS);
         }
     }
@@ -494,10 +545,15 @@ public class SpeakerScreen extends GuiScreen {
     private void forceRefresh() {
         ClientRefresh.forceAll();
         ClientRefresh.forceBlockState(pos);
-        // 草稿是"还没提交的勾选"：刚按了同步，手上这份与方块对不上，丢掉重新勾
-        selection.clear();
+        // 草稿是"还没提交的勾选"：刚按了同步，手上这份与方块对不上，丢掉重新勾。
+        // **但"已提交"的列表不能跟着消失**：只调 clear() 的话 seeded 仍是 true，
+        // 而 seed() 的判据是"只填一次、且只在玩家没动过时"——空草稿会被当成"玩家把勾选全取消了"，
+        // 从此再也不填，界面永远是 0 首。
+        // resetDraft() 一并放掉 seeded，下面的快照（或界面 tick 里补的那份）把它填回来。
+        selection.resetDraft();
+        seedCheckedFromSnapshot();
         if (sendPlayButton != null) {
-            sendPlayButton.enabled = false;
+            sendPlayButton.enabled = !selection.isEmpty();
         }
         nextRefresh = 0L;
         refreshRows(true);
@@ -544,6 +600,7 @@ public class SpeakerScreen extends GuiScreen {
         send(PacketSpeakerAction.tracks(pos, wanted));
         submitting = true;
         submitPlays = false;
+        removingName = null;
         submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
         setStatus(I18n.format("gui.explainstone.simple.submitting"));
     }
@@ -568,6 +625,7 @@ public class SpeakerScreen extends GuiScreen {
         send(PacketSpeakerAction.tracksAndPlay(pos, selection.list()));
         submitting = true;
         submitPlays = true;
+        removingName = null;
         submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
         setStatus(I18n.format("gui.explainstone.simple.submitting_play"));
     }
@@ -611,8 +669,49 @@ public class SpeakerScreen extends GuiScreen {
         if (index < 0 || index >= rows.size()) {
             return;
         }
-        selection.toggle(rows.get(index));
+        String name = rows.get(index);
+        if (selection.isMissing(name)) {
+            if (submitting) {
+                // 上一份还在等回执：这时再发一条，两份回执会互相覆盖。这一下不算数，行也别勾掉
+                setStatus(I18n.format("gui.explainstone.simple.submitting"));
+                return;
+            }
+            removeMissing(name);
+            return;
+        }
+        selection.toggle(name);
         sendPlayButton.enabled = !selection.isEmpty();
+    }
+
+    /**
+     * 点一行「已不在目录」：**取消勾选并立刻从方块列表里移除**。
+     *
+     * <p>为什么只是勾掉不够：这一行本来就来自方块的列表（快照里的名字），勾掉只是一份本地草稿；
+     * 关掉界面再打开，{@link TrackSelection#seed(List)} 又把它从快照里填回来——玩家看到的就是
+     * "怎么删都删不掉"。要它不再出现，只有把方块那份列表改掉：这里直接发一次 {@code SET_TRACKS}
+     * （内容 = 剩下的草稿），仍以回执为准（{@link #applyCommitted}）。
+     *
+     * <p>代价（写在这里，免得以后当成 bug）：线上只有"整份列表"这一种写法，所以这一下会把
+     * **当前草稿整体**提交上去，不只是这一首。回执文案直接说"方块现在有 N 首"，玩家一眼能看出
+     * 自己那份草稿也一起落下去了。
+     *
+     * <p>**回执不来就撤回去**：这一行在本地已经从行里消失了，服务端要是拒收或超时，它就会一直
+     * 隐身到重开界面（{@link TrackSelection#seed(List)} 只种一次）。收场在
+     * {@link #rollbackRemovedMissing()}。
+     */
+    private void removeMissing(String name) {
+        selection.toggle(name);
+        sendPlayButton.enabled = !selection.isEmpty();
+        int maxScroll = Math.max(0, selection.rows().size() - visibleRows());
+        if (scroll > maxScroll) {
+            scroll = maxScroll;
+        }
+        send(PacketSpeakerAction.tracks(pos, selection.list()));
+        submitting = true;
+        submitPlays = false;
+        removingName = name;
+        submitDeadline = currentTick() + SUBMIT_TIMEOUT_TICKS;
+        setStatus(I18n.format("gui.explainstone.simple.removing", name));
     }
 
     @Override
@@ -766,7 +865,7 @@ public class SpeakerScreen extends GuiScreen {
                 width / 2, height / 2 - 4, 0xD0D0D0);
             return;
         }
-        // 标题竖排在界面最左边、上下居中（4.3.5）：整串横排文字旋转 270°，不是逐字换行
+        // 标题竖排在界面最左边、上下居中：整串横排文字旋转 270°，不是逐字换行
         drawVerticalTitle(blockTitle());
 
         super.drawScreen(mouseX, mouseY, partialTicks);
@@ -781,8 +880,11 @@ public class SpeakerScreen extends GuiScreen {
             listLeft() + listWidth() + 1, listRowsBottom() + 1, 0x66000000);
         List<String> rows = selection.rows();
         if (rows.isEmpty()) {
-            drawWrapped(I18n.format(ClientCatalog.isKnown()
-                    ? "gui.explainstone.simple.empty" : "gui.explainstone.waiting_catalog"),
+            drawWrapped(I18n.format(ClientCatalog.isUnavailable()
+                    ? "gui.explainstone.catalog_unavailable"
+                    : ClientCatalog.isKnown()
+                        ? "gui.explainstone.simple.empty"
+                        : "gui.explainstone.waiting_catalog"),
                 listLeft() + 3, listTop() + 3, 0xA0A0A0);
         }
         int top = listTop();
@@ -827,7 +929,7 @@ public class SpeakerScreen extends GuiScreen {
     }
 
     /**
-     * 音量 / 范围：钉在左栏底部（4.3.1 从右侧内容区搬过来），标签在框左侧、与框垂直居中。
+     * 音量 / 范围：钉在左栏底部，标签在框左侧、与框垂直居中。
      *
      * <p>字号与框一起缩一档，所以标签用 {@link ChromeText} 画、框用 {@link ChromeText#drawField}。
      */
@@ -863,7 +965,7 @@ public class SpeakerScreen extends GuiScreen {
     }
 
     /**
-     * 竖排标题（4.3.5）：整串横排文字顺时针旋转 270°，贴界面最左边、上下居中
+     * 竖排标题：整串横排文字顺时针旋转 270°，贴界面最左边、上下居中
      * （见 {@link ChromeText#drawVertical}）。
      *
      * <p>字号保持原样不缩：它仍然是"玩家一眼要找的标题"，不是控件上的字。
@@ -873,16 +975,28 @@ public class SpeakerScreen extends GuiScreen {
         ChromeText.drawVertical(fontRenderer, text, Layout.titleLeft(), height, 0xFFFFFF);
     }
 
-    /** 没有临时文案时显示：正在播什么 / 勾了几首（暂停时补一句是谁按的）。 */
+    /**
+     * 没有临时文案时显示：正在播什么 / 勾了几首（暂停时补一句是谁按的）。
+     *
+     * <p><b>停止态不念曲名</b>：停止时服务端把下标归零（{@code tile.stop()}），
+     * 若照着 {@code current} 取名字，"刚点了停止""这块从来没播过"都会说"正在播放：第一首"
+     * ——**没有在播，却点了一首的名**。所以只有真的在播（{@link PlaybackState#hasProgress()}，
+     * 即播放中或暂停）才念曲名；停止态说"未播放"，暂停态也不说"正在播放"，单独一句"已暂停"。
+     */
     private String currentLine() {
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
         if (snapshot == null) {
             return I18n.format("gui.explainstone.simple.no_snapshot");
         }
+        String count = String.valueOf(selection.size());
+        if (!snapshot.state.hasProgress() || snapshot.tracks.isEmpty()) {
+            return I18n.format("gui.explainstone.simple.line_stopped", count);
+        }
         String track = snapshot.current >= 0 && snapshot.current < snapshot.tracks.size()
             ? snapshot.tracks.get(snapshot.current) : "—";
-        String line = I18n.format("gui.explainstone.simple.line", track,
-            String.valueOf(selection.size()));
+        String line = I18n.format(snapshot.state == PlaybackState.PAUSED
+            ? "gui.explainstone.simple.line_paused"
+            : "gui.explainstone.simple.line", track, count);
         // 「由 X 暂停」：只在真的暂停且知道是谁的时候加。播放中/停止时没有归属可谈
         if (snapshot.state == PlaybackState.PAUSED && !snapshot.operator.isEmpty()) {
             line = line + " " + I18n.format("gui.explainstone.simple.by", snapshot.operator);

@@ -10,9 +10,9 @@ import java.util.Set;
 /**
  * **主界面的勾选（草稿）**：哪几行、勾了哪些、哪些已经不在服务端目录里。
  *
- * <p>为什么单独一个类：这三件事原本散在 `SpeakerScreen` 里（`rows` / `checked` / `missing` 三个
- * 字段 + 每处都要自己维护它们的一致性），4.3.0 又加了「全选 / 清除选择 / 反向选择」三个按钮，
- * 再塞进界面就会变成"点一下按钮，四行代码改三个集合"。这里把它们收成一份状态，界面只问结果。
+ * <p>为什么单独一个类：这三件事散在 `SpeakerScreen` 里就是 `rows` / `checked` / `missing` 三个
+ * 字段 + 每处都要自己维护一致性；再加上「全选 / 清除选择 / 反向选择」三个按钮，就会变成
+ * "点一下按钮，四行代码改三个集合"。这里把它们收成一份状态，界面只问结果。
  *
  * <p><b>仍是草稿</b>（决策 BG）：不落盘、不发包，关界面即丢；提交后以服务端回执为准
  * （{@link #replaceWith(List)}）。
@@ -31,10 +31,19 @@ public final class TrackSelection {
     private final List<String> rows = new ArrayList<String>();
     /** {@link #rows} 里"勾着但目录里没有"的那些。 */
     private final Set<String> missing = new HashSet<String>();
+    /**
+     * 手上这份目录**可不可信**。
+     *
+     * <p>不可信 = 客户端还没拿到过列表，或服务端明确说"现在给不了"（{@code ClientCatalog}）。
+     * 这时名字集合是空的，**不能**据此把勾选项判成"已不在目录"——"目录里没有"和"目录没到"
+     * 长得一样，含义完全不同。判据只在前者成立时才下。
+     */
+    private boolean catalogKnown;
     private boolean seeded;
 
-    /** 换一份目录（服务端列表变了）。勾选与缺失项按新目录重算，已有的勾选一条都不丢。 */
-    public void updateCatalog(List<String> names) {
+    /** 换一份目录（服务端列表变了），并声明这份目录可不可信。 */
+    public void updateCatalog(List<String> names, boolean trusted) {
+        catalogKnown = trusted;
         catalog.clear();
         known.clear();
         if (names != null) {
@@ -47,10 +56,24 @@ public final class TrackSelection {
         rebuildRows();
     }
 
+    /** 换一份目录（默认可信）。单测与老调用点用它。 */
+    public void updateCatalog(List<String> names) {
+        updateCatalog(names, true);
+    }
+
     private void rebuildRows() {
         rows.clear();
         rows.addAll(catalog);
         missing.clear();
+        if (!catalogKnown) {
+            // 目录不可信：勾选项照常占一行，但不标缺失（见字段注释）
+            for (String name : checked) {
+                if (!known.contains(name)) {
+                    rows.add(name);
+                }
+            }
+            return;
+        }
         for (String name : checked) {
             if (!known.contains(name)) {
                 rows.add(name);
@@ -86,7 +109,13 @@ public final class TrackSelection {
         return new ArrayList<String>(checked);
     }
 
-    /** 点一行：勾上 / 取消。取消一个缺失项会顺手把它从列表里去掉（它已经没有理由占一行）。 */
+    /**
+     * 点一行：勾上 / 取消。取消一个缺失项会顺手把它从列表里去掉（它已经没有理由占一行）。
+     *
+     * <p>界面把"取消缺失项"当**请求移除**（{@code SpeakerScreen#removeMissing}）：
+     * 光勾掉只是草稿，重新打开界面又会被快照种回来，所以点完会立刻发一次整份提交。
+     * 这个类仍然只做草稿，发包的事在界面层。
+     */
     public void toggle(String name) {
         if (name == null) {
             return;
@@ -108,6 +137,22 @@ public final class TrackSelection {
     /** 清除选择：一首都不勾，缺失项也随之从列表里消失。 */
     public void clear() {
         checked.clear();
+        rebuildRows();
+    }
+
+    /**
+     * 「全局同步」：丢掉**未提交**的草稿，但把"已提交"的那一份留给快照重新填回来。
+     *
+     * <p>不能只调 {@link #clear()}：它清的是勾选，`seeded` 仍是 true，而 {@link #seed(List)}
+     * 的判据是"只填一次、且只在玩家没动过时"——空草稿会被当成"玩家已经把勾选全取消了"，
+     * 从此再也不填。于是按一下全局同步，界面就永远是 0 首，只有关掉重开才恢复。
+     *
+     * <p>这里把 `seeded` 一起放掉：全局同步会立刻请求一份方块快照，下一次 {@code seed} 用
+     * 方块的实际列表把勾选填回来。未提交的改动仍然被丢弃——那是这个按钮本来的语义。
+     */
+    public void resetDraft() {
+        checked.clear();
+        seeded = false;
         rebuildRows();
     }
 

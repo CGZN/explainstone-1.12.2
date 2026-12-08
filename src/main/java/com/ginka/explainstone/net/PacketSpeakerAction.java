@@ -35,7 +35,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  * <p><b>服务端一律不信任客户端</b>：距离、方块类型、方块实体类型、曲目名合法性、列表长度
  * 全部在这里复核；数值越界由 {@code SpeakerTileEntity} 的 setter 再 clamp 一次。
  *
- * <p><b>不合格就整包拒收</b>：包畸形、动作号不认识、名单超长 / 超量 / 含非法名字，
+ * <p><b>不合格就整包拒收</b>：包畸形、动作号不认识、名单超长 / 超量 / 含非法名字、目录不可信时还想改列表，
  * 一律**在改动任何状态之前**拒收——服务端一个字段都不改，日志一行 WARN，回一条
  * {@link PacketRejected} 让玩家当场知道"这次没生效、为什么"。
  * 把不合格的包"能救就救"（超长当空列表、超量截断、非法名只丢那一条）只会得到
@@ -344,6 +344,18 @@ public class PacketSpeakerAction implements IMessage {
                 return;
             }
             incoming = parsed.names();
+        }
+
+        // **目录不可用时拒收"写列表"的两个动作**。方块那份列表存在方块实体的 NBT 里，
+        // **不经过索引**：闸拦得住索引落盘，拦不住它。目录不可信的时候收下客户端手里那份旧列表，
+        // 等于把一批服务端解析不出来的名字写进存档——等 `/es server adopt` 重建完目录，它们全是
+        // "已不在目录"的死行。客户端此时看到的也正是"目录暂不可用"，两边口径一致。
+        // （PLAY 不在这里拦：它只在服务端还没有列表时才采纳客户端那份，而且目录不可用时
+        // 一首也解析不出来，起播本来就无从谈起）
+        if ((action == SET_TRACKS || action == SET_TRACKS_AND_PLAY) && !CatalogStore.isTrusted()) {
+            reject(player, PacketRejected.CATALOG_UNAVAILABLE,
+                CatalogStore.indexMissing() ? "index-missing" : "unreadable");
+            return;
         }
 
         // 归属：只有"动过它"才算——要快照、查状态、报时长都不算，

@@ -56,7 +56,7 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
  *   /es target x y z      直接指定坐标
  *   /es list [页码]       音频文件列表（带编号）
  *   /es add 1 3           把编号 1、3 加进目标方块
- *   /es add all           把全部音频文件加进目标方块（4.3.3 起；原 /es all）
+ *   /es add all           把全部音频文件加进目标方块
  *   /es del 2             从列表里去掉编号 2
  *   /es none              清空目标方块的列表
  *   /es show              目标方块的列表（* = 当前）
@@ -69,12 +69,14 @@ import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
  *   /es upload C418.ogg   把本设备 music/ 里的文件上传到服务端（b3）
  *   /es upload C418.ogg confirm  服务端删过这首时，确认后重传
  *   /es server del <名字|sha1>   下架一首（仅管理员；sha1 可以是完整串或前 8 位）
+ *   /es server rescan          立刻重扫服务端投放口，并审计 store/（仅管理员 / 控制台）
+ *   /es server adopt           索引丢了时认领 store/ 里的实体（仅管理员 / 控制台）
  *   /es reload            重扫音频文件目录
  * </pre>
  *
  * <p><b>下架只有 {@code /es server del} 一条路</b>：它删的是服务端的两处文件 + 条目（谁那儿都
  * 播不了），与 {@code /es del}（只改这块方块的列表）是两件事。顶级不再有 {@code /es delete}——
- * 那条只差三个字母的别名曾让人以为"下架"与"移出方块"是同一件事。
+ * 那条只差三个字母的别名会让人以为"下架"与"移出方块"是同一件事。
  */
 public class CommandExplainstone implements ICommand {
 
@@ -125,7 +127,7 @@ public class CommandExplainstone implements ICommand {
                 cmdList(player, args);
                 return;
             case "add":
-                // 「全部加入」是 add 的一种实参（4.3.3 起）：/es add all，不再有顶级的 /es all
+                // 「全部加入」是 add 的一种实参：/es add all，不再有顶级的 /es all
                 if (isAllArg(args)) {
                     cmdSelectAll(player, true);
                 } else {
@@ -190,7 +192,7 @@ public class CommandExplainstone implements ICommand {
                 cmdServer(args);
                 return;
             case "reload":
-                // 与界面的「全局同步」同一个动作（4.3.0）：命令与按钮都只调动作层，
+                // 与界面的「全局同步」同一个动作：命令与按钮都只调动作层，
                 // 免得两个入口给出不同的"刷新"含义（见 ClientRefresh）
                 ClientRefresh.forceAll();
                 reply(player, "msg.explainstone.reload.done",
@@ -659,7 +661,7 @@ public class CommandExplainstone implements ICommand {
      * 立刻拿一次时长：本设备缓存里有就**顺手补报**并返回；没有就发起扫描并返回 0。
      *
      * <p>时机很关键：必须在打印之前调用，否则玩家看到的就是 `0:00/?`，
-     * 得再查一次才变成 `0:00/1:49`（用户实测的两段式，见 D.27）。
+     * 得再查一次才变成 `0:00/1:49`（两段式，见 D.27）。
      */
     private long measureNow(EntityPlayer player, SpeakerTileEntity tile, BlockPos pos) {
         ClientSpeakerCache.Snapshot snapshot = ClientSpeakerCache.get(pos);
@@ -917,7 +919,7 @@ public class CommandExplainstone implements ICommand {
         }
         if (args.length == 2 && ("server".equalsIgnoreCase(args[0])
             || "admin".equalsIgnoreCase(args[0]))) {
-            return Arrays.asList("whoami", "usage", "purge", "del", "delete");
+            return Arrays.asList("whoami", "usage", "purge", "rescan", "adopt", "del", "delete");
         }
         if (args.length == 3 && ("server".equalsIgnoreCase(args[0])
             || "admin".equalsIgnoreCase(args[0]))
@@ -928,7 +930,7 @@ public class CommandExplainstone implements ICommand {
         }
         if (args.length >= 2 && ("add".equalsIgnoreCase(args[0]) || "del".equalsIgnoreCase(args[0]))) {
             List<String> out = new ArrayList<String>();
-            // 只有 add 认 "all"（4.3.3）——del 的 "all" 是一个曲目名，不该被当成关键字补全
+            // 只有 add 认 "all"——del 的 "all" 是一个曲目名，不该被当成关键字补全
             if (args.length == 2 && "add".equalsIgnoreCase(args[0])) {
                 out.add("all");
             }

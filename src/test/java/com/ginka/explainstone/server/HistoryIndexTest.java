@@ -1,6 +1,7 @@
 package com.ginka.explainstone.server;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -121,6 +122,27 @@ public class HistoryIndexTest {
         assertEquals(2, group.size());
     }
 
+    /**
+     * 退役的 `cleared` 行：认得出、静默丢——不记坏行、也不算事件，同组其它事件照常恢复。
+     *
+     * <p>判据是 `eventCount`：这一行若被当成事件就会多一条；同组另外两条必须原样留下。
+     */
+    @Test
+    public void retiredClearedRowIsIgnored() throws Exception {
+        Files.deleteIfExists(HistoryIndex.file().toPath());
+        String a = hex('b');
+        write(event(a, 0, 1L, "uploaded", "b.ogg") + "\n"
+            + event(a, 0, 2L, "cleared", "b.ogg") + "\n"
+            + event(a, 0, 3L, "deleted", "b.ogg") + "\n");
+        HistoryIndex.Load load = HistoryIndex.load();
+        assertTrue(load.ok);
+        assertEquals(2, load.history.eventCount());
+        History.Group group = load.history.group(TrackId.parseOrNull(a));
+        assertEquals(2, group.size());
+        assertEquals(History.Kind.UPLOADED, group.events().get(0).kind());
+        assertEquals(History.Kind.DELETED, group.events().get(1).kind());
+    }
+
     /** 增量：`delta` 编出去的事件，重放回来就是同一条时间线。 */
     @Test
     public void deltaRoundTrip() throws Exception {
@@ -142,5 +164,40 @@ public class HistoryIndexTest {
         assertEquals("e.ogg", group.events().get(0).name());
         assertEquals("Steve", group.events().get(0).who());
         assertEquals(1000L, group.events().get(0).atMs());
+    }
+
+    /**
+     * 压缩**恒写**一行标记：这样"0 字节"只可能是被外部清空。
+     *
+     * <p>不写的话空历史压缩出来就是 0 字节，"还没有事件"与"时间线被清空"长得一模一样。
+     */
+    @Test
+    public void compactedOutputCarriesMarker() throws Exception {
+        byte[] empty = HistoryIndex.compacted(new History()).encode();
+        assertEquals("{\"op\":\"v\",\"v\":1}", new String(empty, StandardCharsets.UTF_8).trim());
+
+        Files.deleteIfExists(HistoryIndex.file().toPath());
+        TrackId id = TrackId.parseOrNull(hex('f'));
+        History history = new History();
+        history.record(id, History.Kind.UPLOADED, "f.ogg", "Steve", 1L);
+        write(new String(HistoryIndex.compacted(history).encode(), StandardCharsets.UTF_8));
+
+        HistoryIndex.Load load = HistoryIndex.load();
+        assertTrue(load.ok);
+        assertFalse(load.emptyFile);
+        // 标记行不是事件：重放里不该多出一条
+        assertEquals(1, load.history.eventCount());
+    }
+
+    /** 0 字节 = 被清空：报 {@code emptyFile}，调用方据此重写一份带标记的空历史。 */
+    @Test
+    public void emptyFileIsReportedAsWiped() throws Exception {
+        Files.deleteIfExists(HistoryIndex.file().toPath());
+        write("");
+        HistoryIndex.Load load = HistoryIndex.load();
+        // 只是少一段回看，不值得为此禁写整台服
+        assertTrue(load.ok);
+        assertTrue(load.emptyFile);
+        assertEquals(0, load.history.eventCount());
     }
 }

@@ -22,12 +22,14 @@ import com.ginka.explainstone.util.Log;
  * <ul>
  *   <li>统计与删除只认 {@code .ogg} 与它的半成品 {@code .ogg.copy}；别的文件（说明、备份、误放的
  *       {@code .mp3}）**不计入投放口用量**——它们马上会被挪进 {@code rejected/}（见下一条）；</li>
- *   <li>**格式错误的一律挪进 {@code rejected/}**（4.2.8）：投放口只收 `limit.json` 里
+ *   <li>**格式错误的一律挪进 {@code rejected/}**：投放口只收 `limit.json` 里
  *       {@code dropFormats} 列出的扩展名（默认 {@code ogg}），别的文件（mp3 / flac / wav / 说明书 / 录像）
  *       在下一轮扫描时挪走并记一行 WARN。判据是 {@code logic/DropFormats}，**不读文件头**——
  *       每 2 秒给整个目录读一遍头是 IO 风暴，而"格式"这一层正是管理员在配置里看得见的东西；</li>
- *   <li>**绝不碰 {@code store/}**：列表的真身在那里，删掉 {@code store/<sha1>.ogg} 等于悄悄下架
- *       一首歌；投放口只是"还能重建实体"的原件副本（PLAN 决策 AF / AI）；</li>
+ *   <li>**本类自己不碰 {@code store/}**：列表的真身在那里，删掉 {@code store/<sha1>.ogg} 等于悄悄下架
+ *       一首歌；投放口只是"还能重建实体"的原件副本（PLAN 决策 AF / AI）。
+ *        {@link CatalogStore#sweepOrphans(String)} 会把 `store/` 里**没有被任何条目引用**的
+ *       文件送进 {@code rejected/}（经 {@link #moveToReject}）——那是调用方判定的孤儿，不是本类去猜；</li>
  *   <li>淘汰**只发生在超总量时**，且按 {@code index.ndjson} 的加入时间从最老的开始（判据在
  *       {@link DropCapacity}，那里有单测）；</li>
  *   <li>拒收区 {@code rejected/} 也有总量上限（默认 512 MiB）：它收"超过单文件上限"和"格式不对"
@@ -147,7 +149,7 @@ public final class DropStore {
     }
 
     /**
-     * 拒收区占用（现算）。**所有普通文件都算**：4.2.8 起这里不只收 `.ogg`，
+     * 拒收区占用（现算）。**所有普通文件都算**：这里不只收 `.ogg`，
      * 「格式不对」的 mp3 / flac / wav 也会被挪进来，只统计 `.ogg` 会让上限形同虚设。
      *
      * <p>目录不存在时返回 0/0（跟 {@link #usage()} 一样不抛异常）。
@@ -193,7 +195,7 @@ public final class DropStore {
      * {@link #rejectInvalid} 盖成了"被拒收的时刻"，所以按它排序 = 按拒收先后。
      * 留下的永远是最近拒的那几份——人回头要找的多半是刚拷错的那一版。
      *
-     * <p>**只按"普通文件"筛选，不按扩展名**：4.2.8 起格式不对的 mp3 / flac 也在这里，
+     * <p>**只按"普通文件"筛选，不按扩展名**：格式不对的 mp3 / flac 也在这里，
      * 若还只认 `.ogg`，它们既不计入上限也不会被淘汰，`rejected/` 就会无限长。
      * 代价是管理员自己塞进这个目录的文件同样计入上限、同样会被从旧的删起——这个目录本身
      * 就是"隔离区"，不是给人存东西的。
@@ -248,7 +250,7 @@ public final class DropStore {
     }
 
     /**
-     * 把**不合格**的文件挪进 {@code rejected/}：格式不在名单里的（4.2.8）与超过单文件上限的（U4）。
+     * 把**不合格**的文件挪进 {@code rejected/}：格式不在名单里的与超过单文件上限的（U4）。
      *
      * <p>**为什么不直接删**：这些文件不是"老"，是"不合格"——管理员可能只是拷错了码率或格式，
      * 挪走之后还能自己看一眼；直接删掉就没人知道刚才那份哪去了。挪走同样能腾出容量。
@@ -406,13 +408,13 @@ public final class DropStore {
      * 清空投放口**与拒收区**：{@code music/} 里受管的原件 + {@code rejected/} 里所有普通文件。
      *
      * <p><b>为什么拒收区也一起清</b>：{@code rejected/} 里放的全是"不合格"的失败品——超单文件上限的、
-     * 格式不在 {@code dropFormats} 里的（4.2.8）。它们不影响播放，但会一直占到拒收区上限（默认 512 MiB）
+     * 格式不在 {@code dropFormats} 里的。它们不影响播放，但会一直占到拒收区上限（默认 512 MiB）
      * 才被挤掉；管理员真正想腾地方时，"清投放口"与"清失败品"是同一个念头。
      *
      * <p>两处都不碰 {@code store/}，也都不是列表的真身：删掉之后重新拷一份原件就能重建，所以这条命令
      * 仍然不需要二次确认码。
      *
-     * <p>**拒收区删的是全部普通文件，不按扩展名筛**——4.2.8 起那里本就收 mp3 / flac / 说明书，
+     * <p>**拒收区删的是全部普通文件，不按扩展名筛**——那里本就收 mp3 / flac / 说明书，
      * 上限也按全部文件算（见 {@link #enforceRejectLimit}）。同理，管理员自己塞进去的文件也会被清掉：
      * 那个目录是隔离区，不是给人存东西的。子目录不递归删除（不是我们放的东西，也不在统计口径里）。
      *
@@ -462,8 +464,13 @@ public final class DropStore {
         return new PurgeResult(files, bytes, rejectFiles, rejectBytes);
     }
 
-    /** 这个文件最近还在被写吗（`mtime` 落在 {@link #SETTLE_MS} 窗口内）。 */
-    private static boolean isSettling(File file) {
+    /**
+     * 这个文件是不是"可能还在被拷贝"（mtime 在 {@link #SETTLE_MS} 以内）。
+     *
+     * <p>`store/` 的孤儿清扫也用它：`.ogg.copy` / `.ogg.part` 正在被写时 mtime 一直在动，
+     * 挪走就是把一次复制 / 上传打断。共用一个判据，免得两边各自定一个窗口。
+     */
+    public static boolean isSettling(File file) {
         long mtime = file.lastModified();
         return mtime > 0L && System.currentTimeMillis() - mtime < SETTLE_MS;
     }
@@ -501,5 +508,45 @@ public final class DropStore {
     /** {@code config/explainstone/}；`music/`、`store/`、`rejected/` 都挂在它下面。 */
     private static File modDir() {
         return new File(Explainstone.configDir, Explainstone.MODID);
+    }
+
+    /**
+     * 把一个"不该留在原处"的文件挪进 {@code rejected/}。
+     *
+     * <p>给 {@link CatalogStore#sweepOrphans(String)} 复用：建目录、重名改名、把 mtime 盖成
+     * "被拒收的时刻"（拒收区的淘汰按它从旧到新，见 {@link DropCapacity#planReject}）这三件事
+     * 只写一遍，免得两个入口给出两种"拒收长什么样"。
+     *
+     * <p>**同盘内是 rename**：`store/` 与 `rejected/` 都挂在同一个 config 目录下，所以这一步几乎
+     * 不花时间，也不复制字节（不会因为盘满而只挪过去半份）。
+     *
+     * @param source 要挪走的文件（必须存在且是普通文件）
+     * @param reason 日志里的稳定词（ASCII，例如 `store-orphan`）
+     * @return 真的挪过去了没有；失败时文件**留在原地**，下一次清扫再试
+     */
+    public static boolean moveToReject(File source, String reason) {
+        if (source == null || !source.isFile()) {
+            return false;
+        }
+        String name = source.getName();
+        long bytes = source.length();
+        File target = rejectTarget(name);
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            Log.warn("store reject dir create failed: " + parent);
+            return false;
+        }
+        try {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            // 与原件的 mtime 无关：拒收区的淘汰问的是"哪份失败品最老"，不是"这首歌多老"
+            target.setLastModified(System.currentTimeMillis());
+            Log.warn("store reject name=" + name + " bytes=" + bytes + " reason=" + reason
+                + " moved-to=" + target.getAbsolutePath());
+            return true;
+        } catch (IOException e) {
+            // 挪不走（被占用 / 权限）就留在原地：不能"假装搬走了"，否则下一次清扫又从头判一遍
+            Log.error("store reject move failed name=" + name + " reason=" + reason, e);
+            return false;
+        }
     }
 }
