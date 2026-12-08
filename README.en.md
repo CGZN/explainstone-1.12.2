@@ -34,7 +34,7 @@ This mod is a from-scratch reimplementation that follows the gameplay of the **n
 | Game version | Minecraft **1.12.2** |
 | Mod loader | Minecraft Forge **14.23.5.2864** (recommended; versions such as 2859 will probably work too) |
 | Java | **Java 8** |
-| Installation | **Required on both client and server** (with one side missing, the handshake rejects you). **Only interoperates with 3.1.9 and later** — see "Known Limitations" below |
+| Installation | **Required on both client and server** (with one side missing, the handshake rejects you). **Only interoperates with 4.0.0 and later; 3.x and 4.x do not connect to each other** — see "Known Limitations" below |
 | Memory | 2 GB or more recommended for the server; the client can use whatever it normally does |
 
 ## Download
@@ -81,7 +81,7 @@ All commands have the short alias `/es`. Most subcommands need a target block se
 | `/es query` | Request a one-off state snapshot of that block from the server (for troubleshooting) |
 | `/es near` | List nearby explainstones (coordinates, current track, volume, whether this device can output sound) |
 | `/es upload <filename>` | Upload **one** song from the local `music/` to the server (`.ogg` may be omitted; one song at a time) |
-| `/es reload` | Rescan the server's `music/` directory |
+| `/es reload` | Rescan the server's `music/` directory and also check `store/` for broken files |
 
 ## Data and configuration
 
@@ -98,6 +98,11 @@ Deleting songs: just remove the file from `music/` — after the next scan (abou
 The content-addressed copy in `store/` is **not deleted automatically for now** (it is the shared copy for everyone); a cleanup command will come in a later version.
 Do not edit `index.json` by hand — the server maintains it.
 
+Self-check: in singleplayer, pressing "Global sync" in the GUI (or running `/es reload`) rescans `music/` and also verifies `store/` —
+if the entity for an indexed track is gone, it is restored from the original in the drop folder; if neither exists, the entry is dropped.
+The result is reported in chat ("Rescanned: N audio files, nothing broken in store/"; when repairs happened, it breaks the count down into restored / dropped / deferred).
+On a multiplayer server a client does not do this on other players' behalf: a dedicated server neither rescans nor audits, and the admin can run `/es server rescan` server-side.
+
 ## Known limitations
 
 - Although it has been tested in practice and code-reviewed, the mod may still contain undiscovered bugs.
@@ -105,11 +110,11 @@ Do not edit `index.json` by hand — the server maintains it.
 - **Only the Ogg container (`.ogg`) is accepted, with Vorbis and Opus codecs**. Files such as mp3 / flac / wav are not converted automatically.
 - **Use mono files if you want positional audio**: OpenAL only spatializes mono sources, so stereo sources sound like background music stuck to your face.
   Convert with `ffmpeg -i in.ogg -ac 1 out.ogg` (mono sources have had real positional audio since 3.0, verified in practice).
-- **Multiplayer only works with 3.1.9 and later**: clients on 3.1.8 and older are rejected at login (the server's
-  `acceptableRemoteVersions` is `[3.1.9,4.0.0)`), and conversely those old servers reject 3.1.9 clients.
+- **Multiplayer requires 4.0.0 or later, and 3.x and 4.x cannot connect to each other**: a 3.x client joining a 4.x server, or a 4.x client joining a 3.x server,
+  is rejected at login (the server's `acceptableRemoteVersions` is `[4.0.0,5.0.0)`), so both ends must be upgraded to 4.x together.
   The symptom is a `Server Mod rejections` line in chat when joining, with the versions of both sides — this is not a network problem; upgrade both ends to the same version.
-  The cutoff stays at 3.1.9 because that version redrew Songmelyn on an 11×15 grid and changed its size together with its bounding box; from there up to 3.2.5
-  only textures, GUI text and client playback scheduling changed, so **any mix of 3.1.9–3.2.5 works**.
+  Within 4.x there is no per-version gate any more: **any two versions between 4.0.0 and 4.4.8 can connect**. Capability differences are negotiated in the handshake, and an older end that cannot read a field simply loses that feature.
+  4.0.0 started this compatibility line, which is why any 3.x / 4.x mixture requires upgrading both ends.
 - **Single file limit 32 MiB**; a block's list holds at most **256 tracks**.
 
 ## Building from source
