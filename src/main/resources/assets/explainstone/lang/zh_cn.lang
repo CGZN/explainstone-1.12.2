@@ -114,9 +114,16 @@ msg.explainstone.audible.starting=正在起播
 msg.explainstone.rescan.done=已重扫：%1$s 个音频文件，store 里没有失效的
 msg.explainstone.rescan.fixed=已重扫：%1$s 个音频文件；store 里 %2$s 份失效（补齐 %3$s、下架 %4$s、待补 %5$s）
 msg.explainstone.rescan.blocked=没有重扫：音频目录暂不可用（索引文件不见了或读不出来）
+# 把 cache/ 收进曲库（U34）
+msg.explainstone.adoptcache.done=已收进曲库 %1$s 首（%2$s 份已从 cache/ 移走）。曲库本来就有 %3$s 首，略过 %4$s 个文件，%5$s 首失败
+msg.explainstone.adoptcache.done_unnamed=已收进曲库 %1$s 首（%2$s 份已从 cache/ 移走）。曲库本来就有 %3$s 首，略过 %4$s 个文件，%5$s 首失败；其中 %6$s 首没有名字，先用哈希文件名登记
+msg.explainstone.adoptcache.empty=没有可收的曲目：cache/ 里 %1$s 个文件都不是能用的内容
+msg.explainstone.adoptcache.blocked=没有收：索引文件不见了或读不出来，现在不能写曲库。先用 /es server adopt 认领，或把备份的 index.ndjson 放回去再重启
+msg.explainstone.adoptcache.singleplayer_only=这个动作只在单人存档里做：多人的曲库在服务端那台机器上
+msg.explainstone.adoptcache.host_only=只有房主能把本机 cache/ 收进这个存档的曲库
 
 # ---- 上传（/es upload） ----
-msg.explainstone.usage=/explainstone <target|list|add|del|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload|server>（别名 /es）
+msg.explainstone.usage=/explainstone <target|list|add|del|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload|adoptcache|server>（别名 /es）
 msg.explainstone.upload.usage=用法：/es upload <文件名> [confirm]（从本设备的 config/explainstone/music/ 上传到服务端；服务端删过的内容要带 confirm）
 msg.explainstone.upload.usage.sp=用法：/es upload <文件名> [confirm]（删过的内容要带 confirm）
 msg.explainstone.upload.busy=已经有一份在上传：%1$s（等它结束再传下一首）
@@ -204,12 +211,17 @@ gui.explainstone.upload.state.retrying.sp=正在重试
 gui.explainstone.upload.state.queued=等待上传
 gui.explainstone.upload.state.queued.sp=等待添加
 gui.explainstone.upload.state.blocked=不可上传
+gui.explainstone.upload.state.rejected=已拒收
 gui.explainstone.upload.state.ready=可上传
 gui.explainstone.upload.state.ready.sp=可用
 gui.explainstone.upload.blocked.bad_name=文件名不能用：%1$s
 gui.explainstone.upload.blocked.not_ogg=不是 .ogg：%1$s
 gui.explainstone.upload.blocked.empty=空文件：%1$s
 gui.explainstone.upload.blocked.too_large=超过单文件上限 %2$s MiB：%1$s
+gui.explainstone.upload.rejected.not_ogg=已拒收：%1$s（不是 .ogg 文件）。文件在 config/explainstone/rejected/，转成 ogg 后拖回 music/ 再刷新。
+gui.explainstone.upload.rejected.empty=已拒收：%1$s（空文件）。文件在 config/explainstone/rejected/，换一份完整的回来再刷新。
+gui.explainstone.upload.rejected.too_large=已拒收：%1$s（超过单文件上限 %2$s MiB）。文件在 config/explainstone/rejected/，压缩后拖回 music/ 再刷新。
+gui.explainstone.upload.rejected.detached=已拒收：%1$s（曲目里已经没有它）。文件在 config/explainstone/rejected/，要恢复就拖回 music/ 再刷新。
 gui.explainstone.upload.already=已上传，不能再次上传：%1$s
 gui.explainstone.upload.already.sp=已存在，不能再次点击：%1$s
 gui.explainstone.upload.catalog_pending=尚未收到服务端的音频文件列表，请等待

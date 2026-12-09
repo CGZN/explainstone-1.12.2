@@ -203,7 +203,7 @@ public class StoreAdoptTest {
         // 每 2 秒一次的扫描 + 每 tick 一次的哈希：禁写期间都不该登记任何东西
         for (int i = 0; i < 6; i++) {
             CatalogStore.refreshIfChanged();
-            CatalogStore.hashOnePending();
+            CatalogStore.pumpHashQueue(false);
         }
         assertEquals("禁写期间版本不该变（涨了就说明扫描还在登记）",
             before, CatalogStore.version());

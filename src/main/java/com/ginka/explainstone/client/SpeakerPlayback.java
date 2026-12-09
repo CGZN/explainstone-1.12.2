@@ -848,8 +848,10 @@ public final class SpeakerPlayback {
     /**
      * 曲目名 → 本设备文件；文件不存在返回 null。
      *
-     * <p>解析统一走 {@link TrackLibrary#fileOf}：缓存（{@code cache/<sha1>.ogg}）优先、本地曲源回落。
-     * 引擎不再自己拼 {@code music/<name>}——两处各拼一份的话，下载到缓存里的歌引擎就看不见。
+     * <p>解析统一走 {@link TrackLibrary#fileOf}：按**内容 id** 找
+     * {@code cache/<sha1>.ogg} 或 {@code store/<sha1>.ogg}，**投放口 {@code music/} 不参与**。
+     * 引擎不再自己拼 {@code music/<name>}——按名字拼路径正是"同名换了内容就播错"
+     * 的来源，也是"原件删了、库里明明还有却要重新取一遍"的来源。
      *
      * <p><b>结果按曲目名记忆</b>：这条路径每 5 tick 对每块在播方块都要问一次，而
      * {@code fileOf} 一次最多做四次 {@code isFile/length}。几十块方块一起播时那是每秒上百次

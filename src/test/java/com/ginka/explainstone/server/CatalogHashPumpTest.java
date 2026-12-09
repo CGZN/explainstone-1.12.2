@@ -1,0 +1,180 @@
+package com.ginka.explainstone.server;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
+
+import com.ginka.explainstone.Explainstone;
+import com.ginka.explainstone.media.TrackEntry;
+
+/**
+ * 4.4.10 的哈希队列：**积压时两路并行，但登记必须按投出顺序**。
+ *
+ * <p>为什么这条值得单测：并行之后"谁先算完"取决于文件大小，若按完成顺序登记，一次拖进十首的
+ * 目录次序就会随机；而这个次序会跟着列表提交进方块、进而决定顺序播放的先后。这里用
+ * "第一首特意做得最大"来制造"后投的先算完"，断言登记顺序仍是目录列举顺序。
+ *
+ * <p>不起 Minecraft：{@code CatalogStore} 的状态机与 {@code music/}、{@code store/} 都用临时目录，
+ * 与 {@code StoreAdoptTest} 同一套手法。
+ */
+public class CatalogHashPumpTest {
+
+    private static File root;
+
+    @BeforeClass
+    public static void setUp() throws Exception {
+        root = Files.createTempDirectory("explainstone-hash-pump").toFile();
+        Explainstone.configDir = root;
+    }
+
+    @AfterClass
+    public static void tearDown() throws Exception {
+        CatalogStore.reset();
+        Explainstone.configDir = null;
+        deleteTree(new File(root, Explainstone.MODID));
+        root.delete();
+    }
+
+    @Test
+    public void parallelPumpRegistersInSubmissionOrder() throws Exception {
+        clean();
+        File music = musicDir();
+        // 第一首最大：两路并行时它先投出、后算完，正好逼出"完成顺序与投出顺序相反"
+        Files.write(new File(music, "a-big.ogg").toPath(), vorbisPage(2 * 1024 * 1024, 1));
+        Files.write(new File(music, "b-small.ogg").toPath(), vorbisPage(64, 2));
+        Files.write(new File(music, "c-small.ogg").toPath(), vorbisPage(64, 3));
+
+        assertTrue(CatalogStore.rescanNow().ok);
+        pumpUntilIdle(true);
+
+        assertEquals("三首都该登记上", 3, CatalogStore.size());
+        assertEquals("登记顺序必须是目录列举顺序（a、b、c），不是谁先算完谁在前面",
+            Arrays.asList("a-big.ogg", "b-small.ogg", "c-small.ogg"), names());
+        assertTrue("跑空之后哈希队列应当空闲", CatalogStore.hashQueueIdle());
+    }
+
+    @Test
+    public void singleFileStillWorksAndGoesIdle() throws Exception {
+        clean();
+        Files.write(new File(musicDir(), "only.ogg").toPath(), vorbisPage(64, 4));
+
+        assertTrue(CatalogStore.rescanNow().ok);
+        pumpUntilIdle(true);
+
+        assertEquals(1, CatalogStore.size());
+        assertEquals(Arrays.asList("only.ogg"), names());
+        assertTrue(CatalogStore.hashQueueIdle());
+    }
+
+    /** 串行档（专用服）也要能把队列跑空：两路只是个上限，不是前提。 */
+    @Test
+    public void serialPumpDrainsQueue() throws Exception {
+        clean();
+        File music = musicDir();
+        Files.write(new File(music, "one.ogg").toPath(), vorbisPage(64, 5));
+        Files.write(new File(music, "two.ogg").toPath(), vorbisPage(64, 6));
+
+        assertTrue(CatalogStore.rescanNow().ok);
+        pumpUntilIdle(false);
+
+        assertEquals(Arrays.asList("one.ogg", "two.ogg"), names());
+        assertTrue(CatalogStore.hashQueueIdle());
+    }
+
+    /**
+     * 反复推进队列直到它跑空。
+     *
+     * <p>真实的驱动是每 tick 一次（50ms），这里按 5ms 轮询把测试从"等 3 秒"压到"等几十毫秒"。
+     */
+    private static void pumpUntilIdle(boolean allowParallel) throws Exception {
+        long deadline = System.currentTimeMillis() + 15000L;
+        while (System.currentTimeMillis() < deadline) {
+            CatalogStore.pumpHashQueue(allowParallel);
+            if (CatalogStore.hashQueueIdle()) {
+                return;
+            }
+            Thread.sleep(5L);
+        }
+        fail("哈希队列 15 秒内没跑空");
+    }
+
+    private static List<String> names() {
+        List<String> out = new ArrayList<String>();
+        for (TrackEntry entry : CatalogStore.entries()) {
+            out.add(entry.name());
+        }
+        return out;
+    }
+
+    private static File musicDir() {
+        File dir = new File(configDir(), "music");
+        if (!dir.isDirectory()) {
+            assertTrue(dir.mkdirs());
+        }
+        return dir;
+    }
+
+    private static File configDir() {
+        return new File(root, Explainstone.MODID);
+    }
+
+    private static void clean() {
+        CatalogStore.reset();
+        File dir = configDir();
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isDirectory()) {
+                    deleteTree(file);
+                } else {
+                    file.delete();
+                }
+            }
+        }
+        dir.mkdirs();
+    }
+
+    private static void deleteTree(File dir) {
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isDirectory()) {
+                    deleteTree(file);
+                }
+                file.delete();
+            }
+        }
+        dir.delete();
+    }
+
+    /**
+     * 一个能被 {@code OggCodec.detect} 认出是 Vorbis 的文件：第一页是合法页头，其余补零。
+     *
+     * <p>大小可控是为了造出"大的先投、后算完"的时序；{@code marker} 让每份内容不同——
+     * 内容一样的两首会被判成同一条（内容寻址），测"几首"就永远差一首。
+     */
+    private static byte[] vorbisPage(int size, int marker) {
+        byte[] bytes = new byte[Math.max(size, 64)];
+        bytes[0] = 'O';
+        bytes[1] = 'g';
+        bytes[2] = 'g';
+        bytes[3] = 'S';
+        bytes[4] = 0;            // 页版本必须是 0
+        bytes[26] = 1;           // 段表长度
+        bytes[27] = 7;           // 第一个包 7 字节，且在本页内结束
+        byte[] packet = {1, 'v', 'o', 'r', 'b', 'i', 's'};
+        System.arraycopy(packet, 0, bytes, 28, packet.length);
+        bytes[40] = (byte) marker;   // 只改页头之后的字节：编码判定不受影响，内容哈希各不相同
+        return bytes;
+    }
+}

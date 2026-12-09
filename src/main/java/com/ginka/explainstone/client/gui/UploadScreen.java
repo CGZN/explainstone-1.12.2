@@ -38,6 +38,11 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * <b>不可上传</b>（附原因）/ <b>可上传</b>。点「可上传」那一行就开始传，**可以连着点多首**，
  * 其余进队列；**除它以外一律不发包**，只在状态行说原因。
  *
+ * <p>投放口的行之后还接一段 {@code rejected/} 里的文件（第七态 <b>已拒收</b>，4.4.11）：
+ * 被挪出去的失败品**本该有下落**——否则玩家拖进去一份 mp3、两秒后它自己消失，界面上什么都
+ * 不留。它们排在最后、不可点、不参与「全部上传」，点一下只说清"为什么在这儿、原件在哪"。
+ * 这一格在多人服的本机上不存在，于是那一段自然为空、界面与从前一样。
+ *
  * <p><b>「已上传」在界面上是禁止项</b>：这一行点了不会重传，也不会发出任何包。判定看服务端目录
  * （服务端权威），所以**目录还没到的那一瞬也不许点**——那时候每行都只能算"不知道"，
  * 放行等于让刚传完的歌被再传一遍。两道闸：目录未知 → 一律不传；目录已知但这一首已在
@@ -252,8 +257,10 @@ public class UploadScreen extends GuiScreen {
         LocalMusicIndex.requestRefresh();
         DeletedMirror.request(true);
         rebuildRows();
+        // 只数投放口那几份：拒收区的行也算进来的话，"重新扫描完成：8 个文件"里会有几个
+        // 根本不在 music/ 里，玩家拿这个数去对文件夹会对不上
         setStatus(GuiText.format("gui.explainstone.upload.rescanned",
-            String.valueOf(rows.size())));
+            String.valueOf(LocalMusicIndex.entries().size())));
     }
 
     /** 「打开格式转换网站」：系统浏览器打开 {@link Links#FORMAT_CONVERTER}（动作在 Links，界面不碰进程）。 */
@@ -270,6 +277,9 @@ public class UploadScreen extends GuiScreen {
      *
      * <p>目录扫描与编码判定在 {@link LocalMusicIndex} 的线程里做；这里只是把快照拼成五行状态，
      * 几十行也只是一次内存遍历。所以 0.5 秒重建一次不再有任何系统调用。
+     *
+     * <p>拒收区那几行接在最后（见 {@link LocalTrackStatus#withRejected}）：它们只是"下落说明"，
+     * 与"能传哪几首"不混排。
      */
     private void rebuildRows() {
         List<LocalFile> entries = LocalMusicIndex.entries();
@@ -278,14 +288,15 @@ public class UploadScreen extends GuiScreen {
             codecs.put(entry.name(), entry.codec());
         }
         rows.clear();
-        rows.addAll(LocalTrackStatus.build(entries,
+        // 用**服务端报过的**单文件上限：投放口总上限可能小于 32 MiB，
+        // 拿常量判会让这些文件显示「可上传」，点下去才被拒
+        long limit = Uploader.singleFileLimit();
+        rows.addAll(LocalTrackStatus.withRejected(LocalTrackStatus.build(entries,
             ClientCatalog.isKnown() ? new HashSet<String>(ClientCatalog.names()) : null,
             // 「上传中」只给**真的在发片**的那首；算哈希 / 等确认时报 null，
             // 让这一行走 pendingNames 里的「等待上传」
             Uploader.uploadingName(), Uploader.pendingNames(), failed,
-            // 用**服务端报过的**单文件上限：投放口总上限可能小于 32 MiB，
-            // 拿常量判会让这些文件显示「可上传」，点下去才被拒
-            Uploader.singleFileLimit()));
+            limit), LocalMusicIndex.rejected(), limit));
         int maxScroll = Math.max(0, rows.size() - visibleRows());
         if (scroll > maxScroll) {
             scroll = maxScroll;
@@ -492,6 +503,14 @@ public class UploadScreen extends GuiScreen {
                     row.name, String.format(java.util.Locale.ROOT, "%.0f",
                         Uploader.singleFileLimit() / 1048576.0D)));
                 break;
+            case REJECTED:
+                // 已经在 rejected/ 里：这条不是"能不能传"，而是"它去哪了、原件在哪儿"。
+                // 文案里点名那一格的全路径，玩家不必猜（客户端不自己打开它：点一行就弹文件
+                // 管理器太重，而且这行本来就不是入口）
+                setStatus(GuiText.format("gui.explainstone.upload.rejected." + row.reason,
+                    row.name, String.format(java.util.Locale.ROOT, "%.0f",
+                        Uploader.singleFileLimit() / 1048576.0D)));
+                break;
             default:
                 break;
         }
@@ -612,8 +631,10 @@ public class UploadScreen extends GuiScreen {
             int y = listTop() + i * ROW_H;
             fontRenderer.drawString(stateText(row), contentLeft() + 2, y + 2, stateColor(row.state));
             String size = mib(row.size);
-            // 标出 Opus：不会解码 Opus 的客户端看不到这类曲目，上传者有权知道
-            if (codecs.get(row.name) == Codec.OPUS) {
+            // 标出 Opus：不会解码 Opus 的客户端看不到这类曲目，上传者有权知道。
+            // 拒收区那几行不标——它们的编码没读过（见 LocalMusicIndex.scanReject），
+            // 而这一行也传不了，标上去只是噪音
+            if (row.state != LocalTrackStatus.State.REJECTED && codecs.get(row.name) == Codec.OPUS) {
                 size = size + " · Opus";
             }
             int sizeW = fontRenderer.getStringWidth(size);
@@ -640,6 +661,8 @@ public class UploadScreen extends GuiScreen {
                 return GuiText.format("gui.explainstone.upload.state.queued");
             case BLOCKED:
                 return GuiText.format("gui.explainstone.upload.state.blocked");
+            case REJECTED:
+                return GuiText.format("gui.explainstone.upload.state.rejected");
             default:
                 return GuiText.format("gui.explainstone.upload.state.ready");
         }
@@ -656,6 +679,9 @@ public class UploadScreen extends GuiScreen {
                 return 0xFFAA00;
             case BLOCKED:
                 return 0xFF5555;
+            case REJECTED:
+                // 比「不可上传」暗一点：那一类是"你还能改"，这一类是"它已经被挪走了"
+                return 0xC04040;
             default:
                 return 0xFFFFFF;
         }

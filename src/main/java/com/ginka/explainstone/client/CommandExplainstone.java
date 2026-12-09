@@ -198,12 +198,34 @@ public class CommandExplainstone implements ICommand {
                 reply(player, "msg.explainstone.reload.done",
                     String.valueOf(availableTracks().size()));
                 return;
+            case "adoptcache":
+                cmdAdoptCache(player);
+                return;
             default:
                 replyRaw(player, getUsage(sender));
         }
     }
 
     // ------------------------------------------------------------------ 子命令
+
+    /**
+     * {@code /es adoptcache}：把本机 {@code cache/} 里"曲库没有"的内容收进 {@code store/}（U34）。
+     *
+     * <p>客户端只发一个包，**不自己判改不改**：哪些内容算"曲库没有"、叫什么名字、实体放哪儿，
+     * 全是服务端 {@code CatalogStore#adoptCache} 的账（索引在那边）。单人存档里 {@code cache/}
+     * 与 {@code store/} 就在这台机器上，所以是"客户端发起、服务端执行"——与 {@code /es reload}
+     * 同一条分工。
+     *
+     * <p>多人下在本地就回绝：那边 {@code store/} 在服务端那台机器上，把本机缓存收进去谁都不会读
+     * （服务端还会再拦一次：它不替别人的曲库做决定）。
+     */
+    private void cmdAdoptCache(EntityPlayer player) {
+        if (!GuiText.isSingleplayer()) {
+            reply(player, "msg.explainstone.adoptcache.singleplayer_only");
+            return;
+        }
+        ModNetwork.sendToServer(PacketSpeakerAction.adoptCache());
+    }
 
     /**
      * {@code /es server <动作> [短码]}：管理动作的玩家侧入口。
@@ -826,11 +848,12 @@ public class CommandExplainstone implements ICommand {
     }
 
     /**
-     * **可点曲目的来源**：服务端音频文件列表优先，还没收到就回落本地目录。
+     * **可点曲目的来源**：服务端音频文件列表优先，还没收到就回落投放口目录。
      *
-     * <p>为什么要分两份：`ClientCatalog` 是"服务端有什么"（能点什么），`TrackLibrary` 是"本机磁盘上有什么"
-     * （能不能播）。多人下这两份本来就不一样——回落只发生在"刚进服、列表还没到"那一小段，
-     * 单机则永远是同一份目录，所以行为不变。
+     * <p>为什么要分两份：`ClientCatalog` 是"服务端有什么"（能点什么），`TrackLibrary` 是"本机
+     * 曲库上有什么"（能不能播）。两份本来就不一样——回落只发生在"刚进服、列表还没到"那一小段，
+     * 此时给出的名字只是"投放口里躺着的文件"，**不保证已经登记、也不保证本机有内容**；
+     * "能不能播"只按内容 id 判（{@code TrackLibrary.fileOf}），与名字无关。
      */
     private static List<String> availableTracks() {
         return ClientCatalog.isKnown() ? ClientCatalog.names() : TrackLibrary.tracks();
@@ -901,7 +924,7 @@ public class CommandExplainstone implements ICommand {
         if (args.length == 1) {
             return Arrays.asList("target", "list", "add", "del", "none", "show", "play",
                 "pause", "stop", "vol", "range", "mode", "status", "query", "near",
-                "upload", "reload", "server");
+                "upload", "reload", "adoptcache", "server");
         }
         if (args.length == 2 && "upload".equalsIgnoreCase(args[0])) {
             // 补全本设备 music/ 里的 .ogg：文件名是上传时唯一要填的东西

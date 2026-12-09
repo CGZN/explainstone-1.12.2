@@ -79,7 +79,7 @@ public final class AudioStore {
 
     /** 服务端音频文件目录（与客户端同名，方便管理员直接把歌丢进去）。 */
     public static File musicDir() {
-        return new File(new File(Explainstone.configDir, Explainstone.MODID), "music");
+        return new File(new File(Explainstone.configDir, Explainstone.MODID), Explainstone.MUSIC_DIR);
     }
 
     /**

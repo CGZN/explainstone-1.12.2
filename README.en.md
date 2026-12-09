@@ -23,7 +23,7 @@ This mod is a from-scratch reimplementation that follows the gameplay of the **n
 - **Play music**: these blocks play audio files supplied by the user. Besides play and stop, playback can be paused with progress retained.
 - **Manage playlists**: tick tracks in the GUI, then "Submit and play" does it in one step.
 - **Two playback modes**: sequential (stops at the end) and single-track repeat.
-- **Automatic registration of new songs**: drop `.ogg` files into `music/` — no game restart needed, they show up in the list a few seconds later.
+- **Automatic registration of new songs**: drop `.ogg` files into `music/` — no game restart needed, they usually show up in the list within a second or two. Files with the wrong format or an oversized file are moved into `rejected/`, and the upload page lists them at the bottom with the reason.
 - **Support for a modern codec**: Opus-encoded audio can be played back; it takes little space and sounds good.
 - **Solid multiplayer support**: a client can upload songs from its local `music/` to the server, and also automatically downloads songs queued by other players. The playlist, the current track and the playback position are all decided by the server; everyone standing nearby hears the same position. There are a few compatibility restrictions — please read the documentation carefully.
 
@@ -61,7 +61,7 @@ To build it yourself, see "Building from source" at the end.
 4. You can operate it by right-clicking within 8 blocks; the GUI also lets you adjust **volume** (0–100) and **audible range** (8–48 blocks).
    The button in the top-right corner switches between "sequential" and "single-track repeat".
 
-Tip: songs newly dropped into `music/` are registered automatically within seconds (the server log shows `catalog add …`).
+Tip: songs newly dropped into `music/` are registered automatically within a second or two (the server log shows `catalog add …`).
 
 ## Commands
 
@@ -82,6 +82,7 @@ All commands have the short alias `/es`. Most subcommands need a target block se
 | `/es near` | List nearby explainstones (coordinates, current track, volume, whether this device can output sound) |
 | `/es upload <filename>` | Upload **one** song from the local `music/` to the server (`.ogg` may be omitted; one song at a time) |
 | `/es reload` | Rescan the server's `music/` directory and also check `store/` for broken files |
+| `/es adoptcache` | Move tracks that exist in the local `cache/` but not in the library into `store/` (singleplayer only, including the host of a "Open to LAN" world — see "Data and configuration" below) |
 
 ## Data and configuration
 
@@ -89,14 +90,20 @@ Everything lives under `config/explainstone/`:
 
 | Path | Location | Description |
 | --- | --- | --- |
-| `music/` | Server (main world in singleplayer) | **Drop folder**: `.ogg` files placed here are registered automatically |
-| `store/` | Server | Audio blobs stored by content hash (where downloads and uploads land) |
+| `music/` | Server (main world in singleplayer) | **Drop folder**: `.ogg` files placed here are registered automatically (discovery only; deleting the original does not affect already-registered tracks) |
+| `rejected/` | Server (main world in singleplayer) | **Rejected area**: wrong format, empty files, files over the per-file limit, or leftovers from removal are moved here; the upload page lists them at the bottom |
+| `store/` | Server | Audio blobs stored by content hash (where downloads and uploads land); in singleplayer this is the local library |
 | `index.json` | Server | Track index (name, size, duration, source, codec) |
-| `cache/` | Client | Cache of audio downloaded from the server (`<sha1>.ogg`) |
+| `cache/` | Client | The multiplayer library: cache of audio downloaded from servers (`<sha1>.ogg`); `/es adoptcache` moves the ones the local library lacks into `store/` |
 
-Deleting songs: just remove the file from `music/` — after the next scan (about 2 seconds) it is gone from the catalog.
-The content-addressed copy in `store/` is **not deleted automatically for now** (it is the shared copy for everyone); a cleanup command will come in a later version.
-Do not edit `index.json` by hand — the server maintains it.
+**Deleting songs takes two different actions**:
+
+- Removing the file from `music/` only takes away the copy in the drop folder — an already-registered track keeps playing, because playback reads the content-addressed copy in `store/`.
+- To **unlist** a track from the catalog, use `/es server del <name or sha1>` (admin / console only): it deletes both blobs and the index entry, so nobody can play it any more.
+
+Unreferenced leftovers in `store/` are moved into `rejected/` at startup / login / logout rather than deleted immediately. Do not edit `index.json` by hand — the server maintains it.
+
+**Cache can become library**: songs you played on someone else's server land in the local `cache/`, and are lost when you switch servers or clear it. In singleplayer (including the host of an "Open to LAN" world), run `/es adoptcache` once: anything the library does not have yet is registered as a track and its blob moved into `store/`, after which it shows up in the list as usual. Content already in the library is skipped and non-conforming files stay where they are in `cache/`. Names prefer the last one used before; content never named gets the hash name (`<sha1>.ogg`).
 
 Self-check: in singleplayer, pressing "Global sync" in the GUI (or running `/es reload`) rescans `music/` and also verifies `store/` —
 if the entity for an indexed track is gone, it is restored from the original in the drop folder; if neither exists, the entry is dropped.
@@ -113,8 +120,9 @@ On a multiplayer server a client does not do this on other players' behalf: a de
 - **Multiplayer requires 4.0.0 or later, and 3.x and 4.x cannot connect to each other**: a 3.x client joining a 4.x server, or a 4.x client joining a 3.x server,
   is rejected at login (the server's `acceptableRemoteVersions` is `[4.0.0,5.0.0)`), so both ends must be upgraded to 4.x together.
   The symptom is a `Server Mod rejections` line in chat when joining, with the versions of both sides — this is not a network problem; upgrade both ends to the same version.
-  Within 4.x there is no per-version gate any more: **any two versions between 4.0.0 and 4.4.8 can connect**. Capability differences are negotiated in the handshake, and an older end that cannot read a field simply loses that feature.
+  Within 4.x there is no per-version gate any more: **any two versions between 4.0.0 and 4.4.13 can connect**. Capability differences are negotiated in the handshake, and an older end that cannot read a field simply loses that feature.
   4.0.0 started this compatibility line, which is why any 3.x / 4.x mixture requires upgrading both ends.
+- **In singleplayer, tracks may show as "not playable" for the first few seconds** after loading a world: the list has to arrive from the server first so a name can be mapped to a piece of content. It recovers by itself, no manual refresh needed. The same applies on multiplayer servers, though it is usually not noticeable.
 - **Single file limit 32 MiB**; a block's list holds at most **256 tracks**.
 
 ## Building from source

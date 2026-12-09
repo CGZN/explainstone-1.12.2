@@ -31,13 +31,23 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 @SideOnly(Side.CLIENT)
 public final class ClientSetup {
 
-    /** 与原模组一致的音频文件目录：config/explainstone/music */
+    /**
+     * 投放口：config/explainstone/music。
+     *
+     * <p>**它不是播放源**。放进来只是让扫描按名字登记；播放、提交前判"本机有没有"
+     * 都按内容 id 走曲库（{@link TrackLibrary#fileOf}）。单人存档里这个目录同时是服务端的投放口
+     * ——两端共用同一个 config。
+     */
     public static File musicDir;
     /**
-     * 下载缓存：config/explainstone/cache/{@code <sha1>.ogg}（b2）。
+     * 从别的服取回来的曲库：config/explainstone/cache/{@code <sha1>.ogg}（b2）。
      *
      * <p>为什么不再下进 {@code music/}：那里是"玩家自己的歌"，混进别人服里下发的东西之后
      * 就分不清哪些是本地曲源、哪些是缓存，`/es reload` 与上传源也会互相污染。
+     *
+     * <p>为什么单人不用它：单人存档里服务端就在同一进程，它的实体库（{@code store/}）就是本机
+     * 曲库，客户端直读即可（{@link TrackLibrary#setStoreDir}）；再抄一份到 {@code cache/}
+     * 只是白占一倍盘。
      */
     public static File cacheDir;
     /**
@@ -52,11 +62,12 @@ public final class ClientSetup {
     }
 
     public static void init(File configDir) {
-        musicDir = new File(new File(configDir, "explainstone"), "music");
+        File modDir = new File(configDir, Explainstone.MODID);
+        musicDir = new File(modDir, Explainstone.MUSIC_DIR);
         if (!musicDir.exists() && !musicDir.mkdirs()) {
             Log.error("无法创建音频文件目录: " + musicDir.getAbsolutePath());
         }
-        cacheDir = new File(new File(configDir, "explainstone"), "cache");
+        cacheDir = new File(modDir, Explainstone.CACHE_DIR);
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.error("无法创建下载缓存目录: " + cacheDir.getAbsolutePath());
         }
@@ -71,8 +82,14 @@ public final class ClientSetup {
         // 界面列表的数据源（扫目录，不再生成资源包）；缓存目录给它，用来按 id 找已下载的文件
         TrackLibrary.setMusicDir(musicDir);
         TrackLibrary.setCacheDir(cacheDir);
+        // 内容实体库：单人存档里服务端与客户端共用同一个 config，这里的 store/ 就是服务端那份
+        // （客户端只读）。多人下本机也可能有它（同一实例玩过单人），能命中的话省一次下载
+        TrackLibrary.setStoreDir(new File(modDir, Explainstone.STORE_DIR));
         // 本机目录索引（上传界面 / 自动上传共用的后台扫描）
         LocalMusicIndex.setDir(musicDir);
+        // 拒收区只给上传页看"不见了的那几首"去哪了（§4.13 U32）：直接读 music/ 旁边那一格，
+        // 不建目录——多人服上本机没有它，快照就是空的
+        LocalMusicIndex.setRejectDir(new File(musicDir.getParentFile(), "rejected"));
         ClientCommandHandler.instance.registerCommand(new CommandExplainstone(musicDir));
         MinecraftForge.EVENT_BUS.register(new Ticker());
     }

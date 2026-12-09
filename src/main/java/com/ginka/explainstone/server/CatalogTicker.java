@@ -18,7 +18,12 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * 服务端音频文件列表的**热更新驱动**：定时重扫，变了就喊一嗓子。
  *
  * <p>这条链的出口是"管理员把歌拷进去，两端都不用重启"——那件事只能靠轮询发现，因为文件系统不会
- * 通知我们。2 秒一次（40 tick）是权衡：够快到"拷完就去看列表"；一次重扫只是几百次 `stat`。
+ * 通知我们。重扫间隔按两端分档：**单人（集成服务端）1 秒、专用服 2 秒**。单人只有自己一个人在玩，
+ * 扫描就是几趟目录列举，调快一倍换来"丢完歌就看见"；专用服那边可能是网络盘、几千首、多人同时在线，
+ * 余量留给它们。
+ *
+ * <p>**广播与重扫解耦**：登记一旦完成（哈希队列跑空）当拍就喊，不等重扫节拍；只有在一批文件还在
+ * 陆续登记时才退回按节拍喊（否则客户端会被拉着反复拉整份列表）。见 {@link #onServerTick}。
  *
  * <p><b>广播只发版本号</b>（{@link PacketCatalogDigest#ANNOUNCE}）：真正落后的客户端自己来要全量，
  * 不落后的一个字节都不用收。
@@ -29,8 +34,16 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
 @Mod.EventBusSubscriber(modid = Explainstone.MODID)
 public final class CatalogTicker {
 
-    /** 重扫间隔（tick）。2 秒：补歌后去点列表，基本感觉不到延迟。 */
-    private static final int INTERVAL = 40;
+    /** 专用服的重扫间隔（tick）。2 秒：补歌后去点列表，基本感觉不到延迟。 */
+    private static final int INTERVAL_DEDICATED = 40;
+
+    /**
+     * 单人（集成服务端）的重扫间隔：1 秒。
+     *
+     * <p>一次重扫是"拒收治理 + 限额 + 目录列举"三趟，几百首时不到 1 毫秒，1 秒一次毫无压力。
+     * 收益是把"丢进 music/ → 列表里出现"这头的等待从最多 2 秒压到最多 1 秒。
+     */
+    private static final int INTERVAL_INTEGRATED = 20;
 
     /** 自己数 tick，不去读 `MinecraftServer` 的计数器——那个字段的映射名在各版本里不一样。 */
     private static int tickCounter;
@@ -64,24 +77,34 @@ public final class CatalogTicker {
         }
         // 每 tick 最多算一个文件的 sha1（决策 AG）：摊在 tick 里，秒级出结果又不卡服。
         // 真正的读写发生在内部的后台线程上，这里只做"取一个名字 + 登记上一轮结果"，是几次 isFile()
-        CatalogStore.hashOnePending();
+        CatalogStore.pumpHashQueue(!server.isDedicatedServer());
         // 上传会话的过期清理也走每 tick——它只判断"多久没片了"，不做 IO（b3）
         UploadStore.tick();
         // 删除账本的下发：内部只在第 200 拍（10 秒）比一次版本，变了才推
         DeletedSync.tick();
-        if (++tickCounter % INTERVAL != 0) {
+        tickCounter++;
+        int interval = server.isDedicatedServer() ? INTERVAL_DEDICATED : INTERVAL_INTEGRATED;
+        boolean beat = tickCounter % interval == 0;
+        // 目录变了就喊，**不等重扫节拍**：哈希队列一跑空（这批文件都登记完了）就当拍广播，
+        // 单曲"扫描那一拍 + 2 tick"就能通知到客户端。
+        // 队列还没空时退回按节拍喊：一批十几首同时落进来，若每登记一首就广播，客户端会被拉着
+        // 反复拉整份列表；按节拍则最多 1 秒（单人）/ 2 秒（专用服）见一次进度。
+        if ((beat || CatalogStore.hashQueueIdle()) && CatalogStore.takeDirty()) {
+            announce(server);
+        }
+        if (!beat) {
             return;
         }
         // 扫投放口：新文件入队，下一 tick 开始算
         CatalogStore.refreshIfChanged();
-        // 扫描路径这 2 秒里可能登记了十几首（每首都只标记了"要写盘"）：这里把攒下的脏 id
+        // 扫描路径这一拍里可能登记了十几首（每首都只标记了"要写盘"）：这里把攒下的脏 id
         // **编成增量行**交出去；文件长了该压缩时才拍一份全量快照。序列化 + 写 + 改名
         // 都在 explainstone-writer 上，并且再叠 1–2 秒 debounce（内容一直变也不会被饿死，见 WriteSchedule）
         CatalogStore.flushDeferred();
-        // 这 2 秒里登记了几个文件也只广播一次——不然客户端会被十几次"有新版本"轰一遍
-        if (!CatalogStore.takeDirty()) {
-            return;
-        }
+    }
+
+    /** 喊一嗓子"目录有新版本"，只发版本号；落后的客户端自己来要全量。 */
+    private static void announce(MinecraftServer server) {
         for (EntityPlayerMP player : server.getPlayerList().getPlayers()) {
             PacketCatalogDigest.announce(player);
         }

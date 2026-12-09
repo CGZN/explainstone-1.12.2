@@ -127,6 +127,22 @@ public class PacketSpeakerAction implements IMessage {
      * <p><b>编号 16</b>：0–10 与 14、15 已用；4 退役不复用；11–13 留给 U18 / U19。
      */
     public static final byte RESCAN = 16;
+    /**
+     * 把本机 {@code cache/} 里曲库没有的内容收进 {@code store/}（U34，{@code /es adoptcache}）。
+     *
+     * <p><b>为什么由客户端发</b>：{@code cache/} 是**玩家这台机器**上的目录，只有客户端知道它
+     * 在不在、里面有什么。而"收进曲库"要写服务端索引（{@link CatalogStore#adoptCache} 里那步
+     * {@code register}），那是服务端的账本——所以由客户端发起、服务端执行，与 {@link #RESCAN}
+     * 同一条分工。
+     *
+     * <p><b>只在集成服务端执行</b>：单人存档里两端共用同一个 {@code config/}，所以"本机缓存"与
+     * "服务端曲库"是同一个地方；专用服上玩家的 {@code cache/} 在玩家自己机器上，服务端碰不到，
+     * 收进来也毫无意义。服务端收到后除了判 {@code isDedicatedServer}，还判"是不是房主"——
+     * 局域网里的访客不该替房主改写曲库。
+     *
+     * <p><b>与方块无关</b>：{@link #handle} 开头与 {@link #RESCAN} 一并分流，不参与"8 格内"与归属校验。
+     */
+    public static final byte ADOPT_CACHE = 17;
 
     /** 8 格，与容器交互的常规距离一致。 */
     private static final double MAX_DISTANCE_SQ = 64.0D;
@@ -255,6 +271,14 @@ public class PacketSpeakerAction implements IMessage {
         return new PacketSpeakerAction(BlockPos.ORIGIN, RESCAN, 0, "");
     }
 
+    /**
+     * {@code /es adoptcache}：请服务端把本机 {@code cache/} 收进曲库。**不带方块**
+     * （与 {@link #rescan()} 同理，见 {@link #ADOPT_CACHE}）。
+     */
+    public static PacketSpeakerAction adoptCache() {
+        return new PacketSpeakerAction(BlockPos.ORIGIN, ADOPT_CACHE, 0, "");
+    }
+
     public static PacketSpeakerAction duration(BlockPos pos, int ticks) {
         return new PacketSpeakerAction(pos, REPORT_DURATION, ticks, "");
     }
@@ -328,6 +352,11 @@ public class PacketSpeakerAction implements IMessage {
         // 因此也不参与"8 格内"与"归属"那两条——它做的不是对某个方块的操作。
         if (action == RESCAN) {
             rescanServer(player);
+            return;
+        }
+        // ADOPT_CACHE 同理：它动的是本机的 cache/ 与曲库，与站在哪块方块旁边无关
+        if (action == ADOPT_CACHE) {
+            adoptCacheServer(player);
             return;
         }
         World world = player.world;
@@ -627,9 +656,71 @@ public class PacketSpeakerAction implements IMessage {
     }
 
     /**
+     * `/es adoptcache` 的服务端侧：判完"这件事该不该在这一侧做"，再回结果（U34）。
+     *
+     * <p>三道闸，缺一不可：
+     * <ol>
+     *   <li>**专用服不做**：玩家的 {@code cache/} 在他自己机器上，服务端碰不到；那边的
+     *       {@code store/} 也不该由某个玩家的本地缓存来扩充；</li>
+     *   <li>**局域网访客不做**：集成服务端可能开在局域网上，那时 {@code store/} 是房主的曲库——
+     *       访客按一下就往里塞几十首，这不该由他决定；</li>
+     *   <li>**索引不可信不做**：{@code adoptCache} 自己也会拒（它开头那段），这里只是把话说清楚。</li>
+     * </ol>
+     *
+     * <p>回话一律走聊天栏，并且带上计数：这条命令改的是"列表里有什么"，只说"完成"等于让人
+     * 自己去数。哈希名那一条单独成句——从别人服取回来的内容本地多半没有名字，不解释会被当成故障。
+     */
+    private static void adoptCacheServer(EntityPlayerMP player) {
+        MinecraftServer server = player.getServer();
+        if (server == null) {
+            return;
+        }
+        if (server.isDedicatedServer()) {
+            player.sendMessage(new TextComponentTranslation(
+                "msg.explainstone.adoptcache.singleplayer_only"));
+            return;
+        }
+        String owner = server.getServerOwner();
+        if (owner != null && !owner.isEmpty() && !owner.equalsIgnoreCase(player.getName())) {
+            player.sendMessage(new TextComponentTranslation(
+                "msg.explainstone.adoptcache.host_only"));
+            return;
+        }
+        CatalogStore.CacheAdoptResult result = CatalogStore.adoptCache();
+        if (!result.ok) {
+            player.sendMessage(new TextComponentTranslation(
+                "msg.explainstone.adoptcache.blocked"));
+            return;
+        }
+        if (result.scanned == 0) {
+            player.sendMessage(new TextComponentTranslation(
+                "msg.explainstone.adoptcache.empty", String.valueOf(result.skipped)));
+            return;
+        }
+        if (result.hashNamed > 0) {
+            player.sendMessage(new TextComponentTranslation(
+                "msg.explainstone.adoptcache.done_unnamed",
+                String.valueOf(result.adopted),
+                String.valueOf(result.moved),
+                String.valueOf(result.already),
+                String.valueOf(result.skipped),
+                String.valueOf(result.failed),
+                String.valueOf(result.hashNamed)));
+            return;
+        }
+        player.sendMessage(new TextComponentTranslation(
+            "msg.explainstone.adoptcache.done",
+            String.valueOf(result.adopted),
+            String.valueOf(result.moved),
+            String.valueOf(result.already),
+            String.valueOf(result.skipped),
+            String.valueOf(result.failed)));
+    }
+
+    /**
      * 动作号是不是我们认识的。
      *
-     * <p>0/1/2/3/5/6/7/8/9/10/14/15 有效；4（`CYCLE_MODE`）已退役，11/12/13 留给 U18/U19。
+     * <p>0/1/2/3/5/6/7/8/9/10/14/15/16/17 有效；4（`CYCLE_MODE`）已退役，11/12/13 留给 U18/U19。
      * 发来不认识的号说明对面不是这个版本的客户端，或者是伪造包——**明确拒收**比静默忽略好：
      * 旧客户端至少知道自己没生效。
      */
@@ -648,6 +739,7 @@ public class PacketSpeakerAction implements IMessage {
             case REQUEST_LIST:
             case SET_TRACKS_AND_PLAY:
             case RESCAN:
+            case ADOPT_CACHE:
                 return true;
             default:
                 return false;

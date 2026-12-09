@@ -59,15 +59,16 @@ import com.ginka.explainstone.util.Log;
  *
  * <p><b>但"一次一个"不等于"放在 tick 里"</b>：一趟读满 32MB 再写一份到 {@code store/}，放在
  * 服务端主线程上就是**一整拍都停在那儿**——管理员一次拖进 50 首，就是连续 50 拍的重 IO，
- * 全服跟着一卡一卡。现在这两个动作都在 {@link #HASHER} 这一条后台线程上做，主线程只负责
+ * 全服跟着一卡一卡。现在这两个动作都在 {@link #HASHER} 的后台线程上做，主线程只负责
  * 「取下一个名字」与「把算好的结果登记进内存」，登记前后的状态修改仍然只发生在主线程。
- * 同一时刻只允许一个哈希任务在跑（{@link #hashInFlight}），所以后台不会自己堆成一条长队。
+ * 积压时最多 **{@link #MAX_IN_FLIGHT} 路并行**（只剩一首时仍是一路），线程池大小就是它；
+ * 登记**按投出顺序**进行，所以两路并行不会把后算完的插到前面去——一批导入的先后仍与目录列举顺序一致。
  *
  * <p><b>版本号与指纹不是一回事</b>（决策 AD）：指纹只用来判断"目录变没变"；
  * 对外的 {@link #version()} 是每次登记/改名 +1 的整数——协议要用 `>` 比较，日志要能看出"第几次变更"。
  *
  * <p>线程：对外方法全部在主线程（ServerTick / 登录事件 / 包处理）调用，并且 `synchronized`；
- * 只有 {@link #runHash} 跑在后台线程，它不碰任何静态状态，结果经 {@link #HASHED} 队列交回。
+ * 只有 {@link HashTask} 跑在后台线程，它不碰任何静态状态，结果经 {@link #HASHED} 队列交回。
  * 复制实体（{@link #copy}）可能同时来自后台与主线程，用 {@link #COPY_LOCK} 互斥。
  */
 public final class CatalogStore {
@@ -103,8 +104,8 @@ public final class CatalogStore {
     /** 重扫次数，用来决定多久跑一次"实体审计"（启动时另有一次）。 */
     private static int scanCount;
     /**
-     * 实体审计的间隔（次重扫）。5 × 2 秒 = 10 秒：`store/` 里少了一份，10 秒内就下架，
-     * 又不至于每 tick 都去遍历目录。判"在不在"只看一次 `list()` 的名字集合，不逐条 stat。
+     * 实体审计的间隔（次重扫）。专用服 5 × 2 秒 = 10 秒、单人 5 × 1 秒 = 5 秒：`store/` 里少了一份，
+     * 一两轮扫描内就下架，又不至于每 tick 都去遍历目录。判"在不在"只看一次 `list()` 的名字集合，不逐条 stat。
      */
     private static final int AUDIT_EVERY_SCANS = 5;
     /** 名字 → 已登记的 id，省去每次反查。 */
@@ -124,16 +125,26 @@ public final class CatalogStore {
      */
     private static final LinkedHashSet<String> PENDING = new LinkedHashSet<String>();
     /**
-     * 后台哈希线程：**唯一**一条。
+     * 同时在飞的哈希任务上限。
      *
-     * <p>为什么单线程：一次只处理一个文件，磁盘不会被随机读打散；同时它天然给出"最多一个
-     * 待登记结果"的上界，主线程不必维护队列长度。
+     * <p>2 的理由：一整批导入时，每个任务都是"读一遍源文件 + 写一份实体"，两路刚好把 CPU 与
+     * 磁盘都喂住；再多就会把机械盘 / 网络盘的寻道打散，整批反而更慢。只剩一首时投出去的仍是一路
+     * （见 {@link #pumpHashQueue}），所以单曲的路径与串行时完全一样。
      */
-    private static final ExecutorService HASHER = Executors.newSingleThreadExecutor(
+    private static final int MAX_IN_FLIGHT = 2;
+    /**
+     * 后台哈希线程池：大小 = {@link #MAX_IN_FLIGHT}。
+     *
+     * <p>不是一条线程：那会把整批导入的墙钟时间按"每首一趟整读"线性拉长。线程按需创建、
+     * 常驻两条 daemon，空闲时什么都不做。
+     */
+    private static final ExecutorService HASHER = Executors.newFixedThreadPool(MAX_IN_FLIGHT,
         new ThreadFactory() {
+            private int index;
+
             @Override
-            public Thread newThread(Runnable task) {
-                Thread thread = new Thread(task, "explainstone-hash");
+            public synchronized Thread newThread(Runnable task) {
+                Thread thread = new Thread(task, "explainstone-hash-" + (++index));
                 thread.setDaemon(true);
                 return thread;
             }
@@ -142,10 +153,21 @@ public final class CatalogStore {
     private static final Queue<Hashed> HASHED = new ArrayDeque<Hashed>();
     private static final Object HASH_LOCK = new Object();
     /**
-     * 有一个哈希任务在跑（或者结果还没被主线程登记）。**它同时是限流阀**：为 true 时
-     * {@link #hashOnePending()} 不再取下一个名字，所以后台永远只有一份在途。
+     * 已经投出去、还没登记的名字，**按投出顺序**（同时充当限流阀：{@code size()} 就是在途数）。
+     *
+     * <p>为什么要按顺序记：并行之后结果回来的先后取决于文件大小，若"谁先回来谁先登记"，
+     * 一次拖进十首的目录顺序就会随机；而这个顺序会跟着列表提交进方块，进而决定顺序播放的次序。
+     * 有它就仍然是"谁先被发现谁在前面"。
+     *
+     * <p>顺带顶替了原先的单名字字段：名字从 {@link #PENDING} 取出到登记之间，扫描若再看见它，
+     * 查这里就能跳过，不会把一份 32MB 的文件读两遍。
      */
-    private static boolean hashInFlight;
+    private static final LinkedHashSet<String> SUBMITTED = new LinkedHashSet<String>();
+    /**
+     * 算完但还不能登记的结果（前面还有更早投出的名字没回来）。键集合始终是 {@link #SUBMITTED}
+     * 的子集；登记或丢弃时顺手移除。
+     */
+    private static final Map<String, Hashed> READY = new HashMap<String, Hashed>();
     /**
      * 哈希任务的代次：{@link #reset()} 时 +1。
      *
@@ -154,14 +176,6 @@ public final class CatalogStore {
      * `index.ndjson`）。
      */
     private static int hashEpoch;
-    /**
-     * 正在后台算的那个名字（{@code null} = 没有）。
-     *
-     * <p>为什么要单独记：名字从 {@link #PENDING} 里取出、到结果回来之间有一段时间，这期间
-     * 目录要是被改了一下（管理员又丢了一首），扫描会把"还没登记"的它**再排一次**，于是一份
-     * 32MB 的文件被读两遍。扫描那边查这个字段就能跳过。
-     */
-    private static String hashInFlightName;
     /**
      * 复制实体的互斥。后台哈希线程会顺手把 {@code store/<id>.ogg} 落实体，主线程的
      * {@link #ensureEntity} 也会——两条线同时复制同一个 id 会抢同一个 {@code .ogg.copy} 临时文件，
@@ -308,7 +322,7 @@ public final class CatalogStore {
      * 这里不考虑 0.x 的目录布局，放错地方的文件由 {@link #warnStrayFiles()} 指名报出来。
      */
     public static File audioDir() {
-        return new File(new File(Explainstone.configDir, Explainstone.MODID), "store");
+        return new File(new File(Explainstone.configDir, Explainstone.MODID), Explainstone.STORE_DIR);
     }
 
     // ------------------------------------------------------------------ 加载 / 扫描
@@ -775,10 +789,12 @@ public final class CatalogStore {
         // 不清它，那些文件就再也不会被排进哈希队列（内存已清空，目录又"看着没变"）
         lastFingerprint = Long.MIN_VALUE;
         PENDING.clear();
-        // 正在算的那一条也一并作废：它算完之后若还往刚清空的表里登记，就成了"版本归零后
-        // 又冒出孤零零一首"的来源。结果到达时 drainHashed 按 epoch 丢弃，
-        // 并把 hashInFlight 放开，队列不会因此停摆
+        // 正在算的那几条也一并作废：它们算完之后若还往刚清空的表里登记，就成了"版本归零后
+        // 又冒出孤零零一首"的来源。结果到达时 drainHashed 按 epoch 丢弃；
+        // SUBMITTED 也一起清掉，否则旧名字会永远堵在队头，新的结果全登记不了
         hashEpoch++;
+        SUBMITTED.clear();
+        READY.clear();
         // 账本先读：后面的 auditEntities 会往里记新删的条目；历史同理（只加不减）
         DeletedIndex.Load deletedLoad = DeletedIndex.load();
         deleted = deletedLoad.tracks;
@@ -938,7 +954,7 @@ public final class CatalogStore {
     /**
      * 扫一次投放口，把"新出现或内容变了"的名字排进哈希队列。
      *
-     * <p>这里**不做哈希**——哈希在 {@link #hashOnePending()} 里按 tick 摊开。
+     * <p>这里**不做哈希**——哈希在 {@link #pumpHashQueue} 里按 tick 摊开。
      *
      * @return true = 有新的待处理项
      */
@@ -990,7 +1006,7 @@ public final class CatalogStore {
         lastFingerprint = snapshot.fingerprint;
         boolean queued = false;
         for (CatalogScan.Entry entry : snapshot.entries()) {
-            if (PENDING.contains(entry.name) || entry.name.equals(hashInFlightName)) {
+            if (PENDING.contains(entry.name) || SUBMITTED.contains(entry.name)) {
                 continue;
             }
             TrackId known = IDS.get(entry.name);
@@ -1312,6 +1328,154 @@ public final class CatalogStore {
     }
 
     /**
+     * 一次「把 `cache/` 收进曲库」的结果（{@code /es adoptcache}）。
+     */
+    public static final class CacheAdoptResult {
+        /** {@code false} = 索引不可信，一个文件都没动（见 {@link #indexMissing}）。 */
+        public final boolean ok;
+        public final boolean indexMissing;
+        /** `cache/` 里名字像实体的文件数（子目录与杂物不算）。 */
+        public final int scanned;
+        /** 真正进了列表的份数。 */
+        public final int adopted;
+        /** 曲库本来就有这个 id，跳过的份数。 */
+        public final int already;
+        /** 名字 / 体积 / 页头不合规，留在原地没动的份数。 */
+        public final int skipped;
+        /** 登记失败的份数（复制出错、名字腾不出来）。 */
+        public final int failed;
+        /** 收完之后从 `cache/` 删掉的份数（真的"搬"过去了）。 */
+        public final int moved;
+        /** 其中没有名字、只能挂 `<sha1>.ogg` 的份数。 */
+        public final int hashNamed;
+
+        CacheAdoptResult(boolean ok, boolean indexMissing, int scanned, int adopted,
+                         int already, int skipped, int failed, int moved, int hashNamed) {
+            this.ok = ok;
+            this.indexMissing = indexMissing;
+            this.scanned = scanned;
+            this.adopted = adopted;
+            this.already = already;
+            this.skipped = skipped;
+            this.failed = failed;
+            this.moved = moved;
+            this.hashNamed = hashNamed;
+        }
+    }
+
+    /**
+     * **把本机 `cache/` 里"曲库没有"的内容收进 `store/`**（{@code /es adoptcache}）。
+     *
+     * <p>为什么需要：多人下载落的是 {@code cache/<sha1>.ogg}，那是**别人那个服**在这台机器上的副本，
+     * 只服务于"那个服"，不参与本地列表。玩久了会攒下一批本地曲库没有的内容——换服、清缓存、
+     * 或者只想离线听，它们就跟着没了。收进 `store/` 之后它们才成为"我的曲目"：进列表、能播、
+     * 重启与清扫都不会动它们。
+     *
+     * <p>做法是「登记 + 搬字节」，顺序不能反：
+     * <ol>
+     *   <li>按 id 判曲库有没有（{@link TrackCatalog#entry}）：已经有就跳过，**不改目录、不涨版本**；</li>
+     *   <li>名字优先取内容历史里最后一次用过的那个（{@link #historyNameOf}），没有就退回
+     *       `<sha1>.ogg`——与 {@code /es server adopt} 同一条规则（{@link #adoptedName}）。
+     *       从别的服取回来的内容，本地历史里通常没有名字，所以大多数条目会是哈希名；</li>
+     *   <li>登记走 {@link #register}：它顺手把实体复制进 `store/`（已存在就跳过），并写索引、
+     *       涨版本、标脏——于是 `store/` 里这份**立刻有了索引条目**，不会被
+     *       {@link #sweepOrphans} 当孤儿清走（这是这步必须先登记的原因）；</li>
+     *   <li>复制成功、且 `store/` 那份字节数对得上，才删 `cache/` 那份（"移动"）。删不掉就留着：
+     *       两份内容相同，多占的是缓存，不是数据。</li>
+     * </ol>
+     *
+     * <p>**只收合规的量**（名字 `<sha1>.ogg`、非 0 字节、页头认得出 Vorbis / Opus，
+     * 判据就是 {@link AdoptRules#check}）：不合规的留在 `cache/` 原地——那不是我们的目录，
+     * 替玩家决定"这份没用了"是越界。
+     *
+     * <p>**索引不可信时一个都不收**：与 {@link #rescanNow()} / {@link #sweepOrphans} 同一条底线，
+     * 那时"曲库有没有"这个问题没有答案。
+     */
+    public static synchronized CacheAdoptResult adoptCache() {
+        ensureLoaded();
+        if (!trusted) {
+            return new CacheAdoptResult(false, indexMissing, 0, 0, 0, 0, 0, 0, 0);
+        }
+        File cache = new File(new File(Explainstone.configDir, Explainstone.MODID),
+            Explainstone.CACHE_DIR);
+        String[] names = cache.isDirectory() ? cache.list() : null;
+        if (names == null) {
+            // 目录不在 / 读不出名单：与"空缓存"分开报，但动作本身没有可做的
+            Log.debug("catalog adoptcache no dir=" + cache.getAbsolutePath());
+            return new CacheAdoptResult(true, false, 0, 0, 0, 0, 0, 0, 0);
+        }
+        // 顺序不能由目录列举决定：同一批内容的登记次序会跟着进列表，进而决定顺序播放的先后
+        Arrays.sort(names);
+        int scanned = 0;
+        int adopted = 0;
+        int already = 0;
+        int skipped = 0;
+        int failed = 0;
+        int moved = 0;
+        int hashNamed = 0;
+        for (String fileName : names) {
+            File file = new File(cache, fileName);
+            TrackId id = AdoptRules.idOf(fileName);
+            if (id == null || !file.isFile()) {
+                // 不是内容寻址的名字 / 子目录：不是这条路上该处理的东西，也不删
+                skipped++;
+                continue;
+            }
+            scanned++;
+            if (CATALOG.entry(id) != null) {
+                already++;
+                continue;
+            }
+            long bytes = file.length();
+            Codec codec = bytes > 0L ? OggCodec.detect(file) : Codec.UNKNOWN;
+            if (AdoptRules.check(fileName, bytes, codec) != AdoptRules.Verdict.CLAIM) {
+                skipped++;
+                continue;
+            }
+            String preferred = historyNameOf(id);
+            String name = adoptedName(id, preferred);
+            if (name == null) {
+                // 连 `<sha1>.ogg` 都腾不出来：留着文件，等下一次
+                failed++;
+                continue;
+            }
+            if (name.equals(id.hex() + ".ogg")) {
+                hashNamed++;
+            }
+            // 先登记（它会按需把实体复制进 store/ 并写索引），再谈"移动"
+            register(name, file, id);
+            if (CATALOG.entry(id) == null) {
+                failed++;
+                continue;
+            }
+            adopted++;
+            recordHistory(id, History.Kind.ADOPTED, name, "cache");
+            File entity = new File(audioDir(), id.hex() + ".ogg");
+            if (!entity.isFile() || entity.length() != bytes) {
+                // 实体没落地 / 落地的字节对不上：**不删缓存**，让这份内容至少还有一份
+                Log.warn("catalog adoptcache entity mismatch name=" + name
+                    + " id=" + id.shortHex());
+                continue;
+            }
+            if (file.delete()) {
+                moved++;
+            } else {
+                Log.warn("catalog adoptcache delete failed file=" + file.getAbsolutePath());
+            }
+        }
+        if (adopted > 0) {
+            saveHistoryDeferred();
+        }
+        Log.info("catalog adoptcache scanned=" + scanned + " adopted=" + adopted
+            + " already=" + already + " skipped=" + skipped + " failed=" + failed
+            + " moved=" + moved + " hashNamed=" + hashNamed
+            + " version=" + version + " tracks=" + CATALOG.size()
+            + " dir=" + cache.getAbsolutePath());
+        return new CacheAdoptResult(true, false, scanned, adopted, already, skipped, failed,
+            moved, hashNamed);
+    }
+
+    /**
      * 把一份实体的文件名规范成 `<小写 id>.ogg`；做不到返回 {@code null}。
      *
      * <p>为什么非得改：{@link AdoptRules#idOf} 大小写不敏感（Windows 的文件名可能被改成大写），
@@ -1455,14 +1619,34 @@ public final class CatalogStore {
     }
 
     /**
-     * 推进哈希队列一步（每个 tick 调一次）。
+     * 哈希队列是不是已经跑空：没有待算的名字，也没有在飞的任务（或等主线程登记的结果）。
+     *
+     * <p>{@code CatalogTicker} 用它决定"现在能不能喊一声目录变了"：一批文件同时落进投放口时，
+     * 中途每一次登记都喊，客户端就会被拉着反复拉整份列表；等队列空了再喊，只需一次。
+     *
+     * <p>**别把它当成"目录已经稳定"**——刚算完的这一批是稳定了，但下一拍的重扫随时可能发现新文件。
+     * 它只回答"手上这一批处理完了没有"。
+     */
+    public static synchronized boolean hashQueueIdle() {
+        return PENDING.isEmpty() && SUBMITTED.isEmpty();
+    }
+
+    /**
+     * 推进哈希队列（每个 tick 调一次）。
      *
      * <p>只做三件轻活：登记上一轮算好的结果、取下一个名字、把任务丢给后台。**整读文件与整写
      * 实体都不在这里**——那两步在 {@link #HASHER} 上做，主线程这一段只有几次 `isFile()`。
      *
+     * <p>这一拍能投几个由"还剩多少"决定，不按固定节奏：队列里只有一首就只投一首（单曲路径与
+     * 串行时一字不差），有积压才填满到 {@link #MAX_IN_FLIGHT}。投出去的任务算完不直接登记，
+     * 见 {@link #drainHashed}——登记按投出顺序来。
+     *
      * <p>任何一步失败都只记一行日志并跳过这个名字——**不能让一个坏文件挡住后面几十首**。
+     *
+     * @param allowParallel 允许积压时两路并行。集成服务端为 {@code true}；专用服为 {@code false}
+     *                      ——那边可能是机械盘或网络盘，两路读会把寻道打散，整批反而更慢
      */
-    public static synchronized void hashOnePending() {
+    public static synchronized void pumpHashQueue(boolean allowParallel) {
         ensureLoaded();
         if (!trusted) {
             // 同 {@link #scanOnce}：清表与登记交替的 5 秒循环里，这里再登记一条会让"版本归零"
@@ -1471,21 +1655,21 @@ public final class CatalogStore {
             return;
         }
         drainHashed();
-        if (hashInFlight || PENDING.isEmpty()) {
-            return;
+        int limit = allowParallel ? MAX_IN_FLIGHT : 1;
+        while (SUBMITTED.size() < limit) {
+            String name = pollPending();
+            if (name == null) {
+                return;
+            }
+            File source = new File(musicDir(), name);
+            if (!source.isFile()) {
+                MTIME.remove(name);
+                continue;
+            }
+            SUBMITTED.add(name);
+            Log.debug("hash start name=" + name + " inflight=" + SUBMITTED.size());
+            HASHER.execute(new HashTask(name, source, hashEpoch));
         }
-        String name = pollPending();
-        if (name == null) {
-            return;
-        }
-        File source = new File(musicDir(), name);
-        if (!source.isFile()) {
-            MTIME.remove(name);
-            return;
-        }
-        hashInFlight = true;
-        hashInFlightName = name;
-        HASHER.execute(new HashTask(name, source, hashEpoch));
     }
 
     /** 从队列头取一个名字（{@code LinkedHashSet} 没有 {@code removeFirst}，用迭代器）。 */
@@ -1504,6 +1688,11 @@ public final class CatalogStore {
      *
      * <p>这一段必须在主线程：它改 {@code CATALOG} / {@code IDS} / {@code version}，还会写
      * `index.ndjson`——这些状态没有一处是并发安全的，也不该为了一条后台线程去加锁。
+     *
+     * <p>**登记按投出顺序**：结果先全部收进 {@link #READY}，再从头 {@link #SUBMITTED} 逐个取。
+     * 前面的名字还没回来，后面的就等着——两路并行时"谁先算完"取决于文件大小，不按这个顺序登记
+     * 的话，一次拖进十首的目录次序会随机，而这个次序会跟着列表提交进方块、决定顺序播放的先后。
+     * 代价是慢的那一首会拖住它后面的一首（至多一个任务的时间），换来的是顺序确定。
      */
     private static void drainHashed() {
         Hashed done;
@@ -1512,38 +1701,49 @@ public final class CatalogStore {
                 done = HASHED.poll();
             }
             if (done == null) {
-                return;
+                break;
             }
-            // 结果到手才算"这次任务结束"：在算完的那一刻就放开，会在登记之前又投一个新任务，
-            // 于是两份结果交替登记、后半段还得排队等锁
-            hashInFlight = false;
-            hashInFlightName = null;
-            if (done.epoch != hashEpoch) {
-                // 上一个世界/上一次加载的任务：结果对新世界没有意义，直接丢掉
+            if (done.epoch != hashEpoch || !SUBMITTED.contains(done.name)) {
+                // 上一个世界/上一次加载的任务，或者已经不在队列里的名字：对新表没有意义
                 Log.debug("hash result dropped name=" + done.name + " epoch=" + done.epoch);
                 continue;
             }
-            if (done.error != null) {
-                // 记下这次看到的时间：文件没再被改动就不再反复重试（否则每 2 秒刷一行日志）。
-                // 正在被拷贝的文件大小/mtime 还在变，下一轮自然会重试。
-                MTIME.put(done.name, Long.valueOf(done.mtimeMs));
-                Log.error("hash failed name=" + done.name, done.error);
-                continue;
-            }
-            if (done.id == null) {
-                // 文件在排队与读取之间消失了：当它没出现过，等下一轮扫描重新发现
-                MTIME.remove(done.name);
-                continue;
-            }
-            register(done.name, new File(musicDir(), done.name), done.id);
+            READY.put(done.name, done);
         }
+        while (!SUBMITTED.isEmpty()) {
+            String head = SUBMITTED.iterator().next();
+            Hashed ready = READY.remove(head);
+            if (ready == null) {
+                // 还在算：它后面的先不登记，等下一拍
+                return;
+            }
+            SUBMITTED.remove(head);
+            applyHashed(ready);
+        }
+    }
+
+    /** 登记一条算好的结果（主线程，且已经轮到它）。 */
+    private static void applyHashed(Hashed done) {
+        if (done.error != null) {
+            // 记下这次看到的时间：文件没再被改动就不再反复重试（否则每 2 秒刷一行日志）。
+            // 正在被拷贝的文件大小/mtime 还在变，下一轮自然会重试。
+            MTIME.put(done.name, Long.valueOf(done.mtimeMs));
+            Log.error("hash failed name=" + done.name, done.error);
+            return;
+        }
+        if (done.id == null) {
+            // 文件在排队与读取之间消失了：当它没出现过，等下一轮扫描重新发现
+            MTIME.remove(done.name);
+            return;
+        }
+        register(done.name, new File(musicDir(), done.name), done.id);
     }
 
     /**
      * 后台任务：算 sha1 + 落实体。**不碰任何静态可变状态**，结果只往 {@link #HASHED} 里放一条。
      *
-     * <p>异常必须自己吞掉并交一条"失败结果"回去：漏一条，{@link #hashInFlight} 就永远是 true，
-     * 整个队列从此停摆（而且日志里什么都看不到）。
+     * <p>异常必须自己吞掉并交一条"失败结果"回去：漏一条，它的名字就永远留在 {@link #SUBMITTED}
+     * 里，后面的结果全被它堵住、整个队列从此停摆（而且日志里什么都看不到）。
      */
     private static final class HashTask implements Runnable {
         private final String name;
@@ -1571,7 +1771,7 @@ public final class CatalogStore {
                 // 内存不够、路径非法这类：当成一次失败，队列必须能继续往下走
                 error = new IOException(e.toString(), e);
             } catch (Throwable e) {
-                // Error（OOM 之类）也兜住：漏一条结果，hashInFlight 就永远是 true，队列从此停摆
+                // Error（OOM 之类）也兜住：漏一条结果，它的名字就永远堵在 {@link #SUBMITTED} 里
                 error = new IOException(e.toString());
             }
             synchronized (HASH_LOCK) {
@@ -2194,8 +2394,8 @@ public final class CatalogStore {
         // 后台可能正读着一份文件：代次加一，它回来的结果会被 drainHashed 丢掉，
         // 不会登记进下一个世界的索引里
         hashEpoch++;
-        hashInFlight = false;
-        hashInFlightName = null;
+        SUBMITTED.clear();
+        READY.clear();
         synchronized (HASH_LOCK) {
             HASHED.clear();
         }

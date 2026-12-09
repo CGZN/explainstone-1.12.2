@@ -49,13 +49,40 @@ public class Explainstone {
 
     public static final String MODID = "explainstone";
     public static final String NAME = "Explainstone and Songmelyn";
-    public static final String VERSION = "4.4.8";
+    public static final String VERSION = "4.4.13";
 
     /** 客户端聊天行首的标识。**不翻译**：它是标识不是句子；放在一处，免得两处各写一遍。 */
     public static final String CHAT_PREFIX = "\u00A7b[Explainstone] \u00A7r";
 
     /** preInit 时记录，供客户端初始化使用（1.12.2 没有 FMLPaths）。 */
     public static File configDir;
+
+    /**
+     * 投放口目录名：{@code config/explainstone/music/}。**两端同名**（单人存档里是同一个目录）。
+     *
+     * <p>它只负责"发现"：管理员/玩家把 {@code .ogg} 放进去，扫描按名字登记；播放一律按内容 id
+     * 从曲库取（见 {@link com.ginka.explainstone.logic.LibraryFiles}）。**客户端不把它当播放源**：
+     * 那里面是名字，按名字播会让"同名换了内容"播错，也会让"原件删了、库里明明还有"看不见。
+     */
+    public static final String MUSIC_DIR = "music";
+
+    /**
+     * 内容实体库目录名：{@code config/explainstone/store/}，文件是 {@code <sha1>.ogg}。
+     *
+     * <p>**客户端也会读它**：单人存档里服务端与客户端共用同一个 {@code config/}，那就是本机曲库。
+     * 这个常量放在这里就是为了让两端拼路径只有一处取值——两边各写一个 {@code "store"} 字面量，
+     * 迟早会有一边改名字。
+     */
+    public static final String STORE_DIR = "store";
+
+    /**
+     * 下载缓存目录名：{@code config/explainstone/cache/}，文件同样是 {@code <sha1>.ogg}。
+     *
+     * <p>它只在客户端有意义（服务端从不读它）：从别人的服取回来的内容先落这里，按 id 校验过
+     * 才留下。{@code /es adoptcache} 会把这些内容收进 {@code store/}——两处拼路径读同一个常量，
+     * 免得命令里的目录名与初始化时建的那个对不上。
+     */
+    public static final String CACHE_DIR = "cache";
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {

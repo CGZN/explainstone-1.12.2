@@ -21,6 +21,10 @@ import java.util.Set;
  *   <li>{@link State#READY} 可上传：其余情况——点一下就开始传。</li>
  * </ul>
  *
+ * <p>第七态 {@link State#REJECTED} 不属于投放口：它是 {@code rejected/} 里那些**已经被挪出去**的
+ * 失败品，由 {@link #withRejected} 追加在列表尾部。它不可点、也不参与「全部上传」——只是让
+ * "我拖进去的歌怎么不见了"有个看得见的下落。
+ *
  * <p>为什么"已上传"只看名字：服务端的目录是按名字索引的，同名不同内容在服务端是被
  * {@code NAME_TAKEN} 拒掉的另一回事。界面在这里只需要回答"还要不要我传"，多算一层内容哈希
  * 只会让这一页变慢、并且和"服务端权威"的原则打架。
@@ -36,10 +40,13 @@ public final class LocalTrackStatus {
         RETRYING,
         QUEUED,
         BLOCKED,
-        READY
+        READY,
+        /** 已经在 {@code rejected/} 里：被投放口挪出来的失败品，或下架后剩下的实体。 */
+        REJECTED
     }
 
-    /** 一行：名字、字节数、状态、状态原因（BLOCKED 时是 {@code not_ogg}/{@code bad_name}/{@code empty}/{@code too_large}）。 */
+    /** 一行：名字、字节数、状态、状态原因（BLOCKED 时是 {@code not_ogg}/{@code bad_name}/{@code empty}/{@code too_large}；
+     * REJECTED 时是 {@code not_ogg}/{@code empty}/{@code too_large}/{@code detached}）。 */
     public static final class Row {
 
         public final String name;
@@ -135,5 +142,57 @@ public final class LocalTrackStatus {
             rows.add(new Row(name, size, State.READY, null));
         }
         return rows;
+    }
+
+    /**
+     * 把 {@code rejected/} 里那几份接在投放口的行**后面**（4.4.11）。
+     *
+     * <p>为什么不和投放口混在一起排序：这一格里的东西**传不了**，混进去会让"哪几首能传"变得要靠
+     * 颜色分辨；接在尾部则是一段独立的下落说明，点「全部上传」也永远碰不到它们。
+     *
+     * <p>为什么原因要在这里推：{@code DropStore} 挪文件时只写日志、不落一份"为什么被拒"的清单
+     * （多一份文件就多一处要维护、也可能与磁盘不一致）。而界面上要回答的那句话，恰好都能从
+     * "名字 + 体积"重新算出来——判据与投放口那边同源（都看扩展名与单文件上限）。
+     * 算不出来的一律 {@code detached}：确实在 {@code rejected/} 里，但不在曲库里了
+     * （下架后剩下的实体、或管理员手动挪进去的）。
+     *
+     * @param rows   投放口那几行（{@code null} 视为空）
+     * @param files  拒收区快照（{@code null} 视为空）
+     * @param limitBytes 本服单文件上限；{@code <= 0} 回落到 {@link #MAX_BYTES}
+     */
+    public static List<Row> withRejected(List<Row> rows, List<LocalFile> files, long limitBytes) {
+        List<Row> out = new ArrayList<Row>(rows == null ? 0 : rows.size());
+        if (rows != null) {
+            out.addAll(rows);
+        }
+        if (files == null || files.isEmpty()) {
+            return out;
+        }
+        long limit = limitBytes > 0L ? limitBytes : MAX_BYTES;
+        for (LocalFile file : files) {
+            if (file == null) {
+                continue;
+            }
+            // 名字照抄磁盘上的那个：这一行点到的作用是"让你在 rejected/ 里找得到它"，
+            // sanitize 之后反而对不上文件夹里看到的名字
+            String raw = file.name() == null ? "?" : file.name();
+            out.add(new Row(raw, file.sizeBytes(), State.REJECTED,
+                rejectReason(raw, file.sizeBytes(), limit)));
+        }
+        return out;
+    }
+
+    /** 从"名字 + 体积"反推它当初为什么被挪出去；判不出原因就是 {@code detached}。 */
+    private static String rejectReason(String name, long size, long limit) {
+        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".ogg")) {
+            return "not_ogg";
+        }
+        if (size <= 0L) {
+            return "empty";
+        }
+        if (size > limit) {
+            return "too_large";
+        }
+        return "detached";
     }
 }

@@ -114,9 +114,16 @@ msg.explainstone.audible.starting=Starting
 msg.explainstone.rescan.done=Rescanned: %1$s audio files, nothing broken in store/
 msg.explainstone.rescan.fixed=Rescanned: %1$s audio files; %2$s broken in store/ (restored %3$s, dropped %4$s, deferred %5$s)
 msg.explainstone.rescan.blocked=Not rescanned: the audio catalog is unavailable (index.ndjson missing or unreadable)
+# Adopt cache/ into the library (U34)
+msg.explainstone.adoptcache.done=Adopted %1$s track(s) into the library (%2$s moved out of cache/). %3$s were already in the library, %4$s file(s) skipped, %5$s failed
+msg.explainstone.adoptcache.done_unnamed=Adopted %1$s track(s) into the library (%2$s moved out of cache/). %3$s were already in the library, %4$s file(s) skipped, %5$s failed; %6$s of them have no name yet and are listed under their hash name
+msg.explainstone.adoptcache.empty=Nothing to adopt: none of the %1$s file(s) in cache/ is usable content
+msg.explainstone.adoptcache.blocked=Nothing adopted: index.ndjson is missing or unreadable, so the library cannot be written. Run /es server adopt first, or put the index.ndjson backup back and restart
+msg.explainstone.adoptcache.singleplayer_only=This only works in a single-player world: in multiplayer the library lives on the server
+msg.explainstone.adoptcache.host_only=Only the host can pull this machine's cache/ into this world's library
 
 # ---- Upload (/es upload) ----
-msg.explainstone.usage=/explainstone <target|list|add|del|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload|server> (alias /es)
+msg.explainstone.usage=/explainstone <target|list|add|del|none|show|play|pause|stop|vol|range|mode|status|query|near|upload|reload|adoptcache|server> (alias /es)
 msg.explainstone.upload.usage=Usage: /es upload <file name> [confirm] (uploads from this device's config/explainstone/music/ to the server; add confirm for content the server deleted)
 msg.explainstone.upload.usage.sp=Usage: /es upload <file name> [confirm] (add confirm for content that was deleted before)
 msg.explainstone.upload.busy=Another upload is already running: %1$s. Let it finish first
@@ -204,12 +211,17 @@ gui.explainstone.upload.state.retrying.sp=retrying
 gui.explainstone.upload.state.queued=queued
 gui.explainstone.upload.state.queued.sp=waiting to add
 gui.explainstone.upload.state.blocked=blocked
+gui.explainstone.upload.state.rejected=rejected
 gui.explainstone.upload.state.ready=ready
 gui.explainstone.upload.state.ready.sp=available
 gui.explainstone.upload.blocked.bad_name=bad file name: %1$s
 gui.explainstone.upload.blocked.not_ogg=not .ogg: %1$s
 gui.explainstone.upload.blocked.empty=empty file: %1$s
 gui.explainstone.upload.blocked.too_large=over the %2$s MiB per-file limit: %1$s
+gui.explainstone.upload.rejected.not_ogg=rejected: %1$s (not an .ogg file). It is in config/explainstone/rejected/ - convert it to ogg, then drop it back into music/ and refresh.
+gui.explainstone.upload.rejected.empty=rejected: %1$s (empty file). It is in config/explainstone/rejected/ - put a complete copy back and refresh.
+gui.explainstone.upload.rejected.too_large=rejected: %1$s (over the %2$s MiB per-file limit). It is in config/explainstone/rejected/ - compress it, then drop it back into music/ and refresh.
+gui.explainstone.upload.rejected.detached=rejected: %1$s (no longer in the catalog). It is in config/explainstone/rejected/ - drop it back into music/ to restore it.
 gui.explainstone.upload.already=already uploaded; won't be sent again: %1$s
 gui.explainstone.upload.already.sp=already exists; can't be clicked again: %1$s
 gui.explainstone.upload.catalog_pending=The server's track list hasn't arrived yet; please wait

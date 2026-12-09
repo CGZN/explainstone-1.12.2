@@ -13,14 +13,20 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import com.ginka.explainstone.logic.LibraryFiles;
 import com.ginka.explainstone.logic.TrackNames;
 import com.ginka.explainstone.media.TrackEntry;
 import com.ginka.explainstone.media.TrackId;
 
 /**
- * 客户端可见的曲目列表。
+ * 客户端可见的曲目列表，以及"这一首在本机哪儿"。
  *
- * <p>只做"扫目录给列表"这一件事，**没有槽位上限**（不做 64 首截断）。
+ * <p>只做"扫目录给列表"与"按 id 找文件"这两件事，**没有槽位上限**（不做 64 首截断）。
+ *
+ * <p><b>列表与文件是两件事</b>：{@link #tracks()} 扫的是投放口 {@code music/}（"有什么名字"），
+ * {@link #fileOf} 找的是曲库（"有没有这份内容"）。后者**只认内容 id**——
+ * {@code cache/<sha1>.ogg}（从别的服取回来的）与 {@code store/<sha1>.ogg}（内容实体库；
+ * 单人存档里就是服务端那份）。投放口里的原件**不再作为播放源**：它是名字，不是身份。
  *
  * <p><b>磁盘操作全部在客户端主线程之外</b>：目录扫描（{@code listFiles} + 每项 {@code isFile}）
  * 与"这一首本机有没有"（每行两次 {@code isFile/length}）都排进后台单线程。主线程只读内存里的
@@ -38,8 +44,13 @@ public final class TrackLibrary {
     private static final long PLAYABLE_TTL_MS = 1000L;
 
     private static volatile File musicDir;
-    /** 下载缓存目录（{@code cache/<sha1>.ogg}）；没设置时只用本地音频文件目录。 */
+    /** 从别的服取回来的曲库（{@code cache/<sha1>.ogg}）；没设置时这一档为空。 */
     private static volatile File cacheDir;
+    /**
+     * 内容实体库（{@code store/<sha1>.ogg}）。**单人存档里它就是服务端那份**（两端同一个 config），
+     * 客户端只读；多人下命中说明同一实例玩过单人、本机正好有同一份内容，省一次下载。
+     */
+    private static volatile File storeDir;
     /** 当前曲目名单（不可变快照，只由后台扫描线程替换）。 */
     private static volatile List<String> tracks = Collections.emptyList();
     private static volatile long lastCheckMs;
@@ -94,6 +105,17 @@ public final class TrackLibrary {
         resolution++;
     }
 
+    /**
+     * 设置内容实体库目录（{@code store/}）。
+     *
+     * <p>只在客户端初始化时调一次。**不要求目录存在**：多人下本机没有 {@code store/} 是正常的
+     * （它属于单人存档的服务端），那边靠 {@code cache/}。
+     */
+    public static void setStoreDir(File dir) {
+        storeDir = dir;
+        resolution++;
+    }
+
     /** 解析代次：变了就说明"曲目名 → 文件"的答案可能不再是上次那个（见字段注释）。 */
     public static long resolution() {
         return resolution;
@@ -108,11 +130,7 @@ public final class TrackLibrary {
      * 某个 id 的缓存文件路径（不一定存在）。缓存是**内容寻址**的：同一份内容换个名字也算一份。
      */
     public static File cachedFileOf(TrackId id) {
-        File dir = cacheDir;
-        if (dir == null || id == null) {
-            return null;
-        }
-        return new File(dir, id.hex() + ".ogg");
+        return LibraryFiles.child(cacheDir, id);
     }
 
     /** 这个 id 的内容在本设备上已经有了（缓存里有一份非空文件）。 */
@@ -188,40 +206,31 @@ public final class TrackLibrary {
     }
 
     /**
-     * 曲目名 → 本设备文件（可能不存在，调用方自行 {@code isFile()} 判定）。
+     * 曲目名 → 本设备曲库里的文件；没有就返回 null（调用方据此决定"要不要去要一份"）。
      *
-     * <p>两个来源，缓存优先：
-     * <ol>
-     *   <li>{@code cache/<sha1>.ogg}——从服务端下来的（按 id 落地，改名也找得到）；</li>
-     *   <li>{@code music/<name>.ogg}——玩家自己的曲源（单人/离线/上传源）。</li>
-     * </ol>
-     * 名字到 id 的解析走 {@link ClientCatalog}；列表还没到时只有第二项可用——
-     * 这正是单人开局那几秒的正常状态。
+     * <p>**只按内容 id 找，不按名字找**：顺序是
+     * {@code cache/<sha1>.ogg}（从别的服取回来的，落地前校验过）→
+     * {@code store/<sha1>.ogg}（内容实体库；单人存档里就是服务端那一份）。
+     * 具体规则与理由在 {@link LibraryFiles}，这里只是加上"名字 → id"这一步。
      *
-     * <p><b>本地同名文件体积对不上时返回 null</b>：说明手里那份不是列表里的那一份
-     * （多人下最常见：自己目录里躺着一份旧的同名歌）。这时"回落"就会播错内容，而且永远不会自愈。
-     * 返回 null 会让引擎走"本设备没有 → 按 id 去要"，下一次就命中缓存里的正确内容。
-     * 只比体积、不算哈希：这条路径在 tick 里，读整文件是绝不可能接受的。
+     * <p><b>投放口 {@code music/} 不参与</b>。按名字兜底的后果：
+     * ① 同名文件被换掉却体积相同（常见于"重新导出、码率一样"）时会播错内容，而且永远不自愈；
+     * ② 原件删掉后 {@code store/} 明明还有，却要走一遍"按 id 去要"再抄进 {@code cache/}，
+     * 白占一份盘。名字只用来发现与登记，播放必须落在内容身份上。
      *
-     * <p>允许从后台线程调用（后台的"能不能播"检查就走这里）：{@code musicDir} /
-     * {@code cacheDir} 与 {@link ClientCatalog} 的索引都是 volatile 发布，读到的要么是旧快照、
-     * 要么是新快照，不会读到半个表。
+     * <p>代价是"名单还没到"时一律返回 null（原来单人开局那几秒能直接播 {@code music/} 里的
+     * 文件）。这是对的：不知道这首是哪个内容，就不该猜一个文件出来播。名单几十 tick 内就到。
+     *
+     * <p>允许从后台线程调用（后台的"能不能播"检查就走这里）：三个目录字段与
+     * {@link ClientCatalog} 的索引都是 volatile 发布，读到的要么是旧快照、要么是新快照，
+     * 不会读到半个表。
      */
     public static File fileOf(String name) {
-        File dir = musicDir;
-        if (dir == null || name == null) {
-            return null;
-        }
         TrackEntry entry = ClientCatalog.entry(name);
-        File cached = cachedFileOf(entry == null ? null : entry.id());
-        if (cached != null && cached.isFile() && cached.length() > 0L) {
-            return cached;
-        }
-        File local = new File(dir, name);
-        if (entry != null && local.isFile() && local.length() != entry.sizeBytes()) {
+        if (entry == null) {
             return null;
         }
-        return local;
+        return LibraryFiles.resolve(cacheDir, storeDir, entry.id());
     }
 
     /** 最多每 {@link #CHECK_INTERVAL_MS} 让后台查一次目录 mtime；主线程只读一个时间戳。 */

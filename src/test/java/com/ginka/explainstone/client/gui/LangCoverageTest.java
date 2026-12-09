@@ -230,7 +230,7 @@ public class LangCoverageTest {
         }
     }
 
-    /** 顺带钉住键的数量：86 条 gui 文案，别有人手滑删掉一整段。 */
+    /** 顺带钉住键的数量：91 条 gui 文案（86 + 4.4.11 的拒收区 5 条），别有人手滑删掉一整段。 */
     @Test
     public void guiKeyCountStaysWhatTheScreensUse() throws IOException {
         for (String lang : LANGS) {
@@ -241,7 +241,7 @@ public class LangCoverageTest {
                     base++;
                 }
             }
-            assertEquals(lang + " 的 gui 键数变了；删段或加段都该是显式的决定", 86, base);
+            assertEquals(lang + " 的 gui 键数变了；删段或加段都该是显式的决定", 91, base);
         }
     }
 }
